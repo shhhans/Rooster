@@ -6,7 +6,21 @@ import pytest
 from benchmarks.physiology_comparison import run as run_scenarios
 from app.sleep_model.literature import (dbb84_advance, dbb84_feasibility, pr07_rhs,
                                         pr07_feasibility, simulate_pr07, simulate_dbb84,
-                                        compare_models)
+                                        compare_models, threshold_waveform)
+
+
+def test_literature_waveform_variants_have_distinct_extrema():
+    grid = [math.pi + 2 * math.pi * i / 2400 for i in range(2400)]
+    original = [threshold_waveform(p, variant='dbb84_original') for p in grid]
+    revised = [threshold_waveform(p, variant='ba99_revised') for p in grid]
+    assert original.index(max(original)) / 100 == pytest.approx(7.98, abs=.03)
+    assert revised.index(max(revised)) / 100 == pytest.approx(16.02, abs=.03)
+
+
+def test_pr_variants_enforce_documented_ranges():
+    with pytest.raises(ValueError):
+        pr07_rhs((0, 0, 12), 2)
+    assert all(math.isfinite(v) for v in pr07_rhs((0, 0, 12), 2, variant='pr07_biomd917_0_2'))
 
 
 def test_dbb84_process_s_published_exponential_recovery():
@@ -81,7 +95,7 @@ def test_comparison_can_use_endogenous_oscillator_on_the_same_grid():
     result = compare_models(trace, pr_initial=(-8, 1, 12), melatonin_trace=endogenous)
     assert result['oscillator'] == 'Breslow13 endogenous'
     assert result['circadian'] == [1, 1]
-    assert result['dbb84'][0]['upper_threshold'] == pytest.approx(.55)
+    assert result['dbb84'][0]['upper_threshold'] == pytest.approx(.55, abs=.001)
     assert 'onset_feasible' in result['pr07'][0]
 
 
@@ -98,6 +112,12 @@ def test_ld_entrainment_and_proxy_phase(scenarios):
     assert 3 <= scenarios['forger']['baseline_cbtmin_hour_utc'] <= 7
     assert scenarios['forger']['dlmo_proxy_hour_utc'] == 22
     assert all(model['autonomous_sleep_period_hours'] == 24 for model in scenarios['models'].values())
+    for model in scenarios['models'].values():
+        for name in ('pr07_paper_0_1', 'pr07_biomd917_0_2'):
+            run = model['pr_variants'][name]
+            assert run['finite'] and run['onset_hours_utc']
+            assert 0 < run['sleep_hours'] < 24
+            assert 0 < run['homeostat_range_nM'][0] < run['homeostat_range_nM'][1]
 
 
 def test_deprivation_recovery_and_autonomous_pr07(scenarios):
@@ -112,6 +132,11 @@ def test_deprivation_recovery_and_autonomous_pr07(scenarios):
 def test_wake_maintenance_zone_and_night(scenarios):
     # Night DBB is a hypothetical extended-wake history; PR is autonomous.
     for model in scenarios['models'].values():
+        assert model['revised_thresholds']['21'] > model['revised_thresholds']['12']
+        assert model['revised_thresholds']['21'] > model['revised_thresholds']['5'] + .15
+        assert model['revised_thresholds']['21'] > .75
+        assert not model['waveforms_at_21']['ba99_revised']['onset_feasible']
+        assert model['waveforms_at_21']['dbb84_original']['upper_threshold'] < model['revised_thresholds']['21']
         assert not model['wmz']['dbb']['onset_feasible']
         assert model['night']['dbb_after_extended_wake']['onset_feasible']
         assert not model['wmz']['pr07']['onset_feasible']

@@ -5,7 +5,8 @@ Run from the repository root with the 205agent interpreter:
 
 The oscillator projection is C_sleep=(1-x/sqrt(x*x+xc*xc))/2; C_sleep=1 at
 the modeled x minimum. This alignment is a modeling assumption, not a
-clinically calibrated phase conversion. PR07 uses C_wake=1-C_sleep. The
+clinically calibrated phase conversion. PR07 uses C_wake=1-C_sleep in the
+paper variant and 2*(1-C_sleep) in the BIOMD sensitivity variant. The
 Breslow trajectory is endogenous only. Its synthesis crossing and the
 Forger CBTmin-minus-seven-hour proxy are modeled quantities, not measured DLMO.
 PR07 is autonomous and cannot replay prescribed sleep without extra forcing.
@@ -75,8 +76,9 @@ def run():
     result = {}
     for name, data in [('forger', forger), ('breslow', breslow)]:
         c = phase(data)
+        angles = np.arctan2(-data[:, 1], data[:, 0])
         start = perf_counter()
-        dbb = simulate_dbb84(hours, c, asleep, initial_pressure=.2)
+        dbb = simulate_dbb84(hours, c, asleep, initial_pressure=.2, phase_angles=angles, variant='ba99_revised')
         dbb_ms = (perf_counter() - start) * 1000
         start = perf_counter()
         pr = np.asarray(simulate_pr07(hours, 1 - c, (-8., 1., 12.)))
@@ -102,17 +104,21 @@ def run():
         deprived = dbb84_advance(dbb[base]['pressure'], 24, asleep=False)
         recovery = dbb84_advance(deprived, 8, asleep=True)
         result[name] = {
+            'waveforms_at_21': {variant: dbb84_feasibility(dbb[33*24+21]['pressure'], c[33*24+21], phase_rad=angles[33*24+21], variant=variant)
+                                for variant in ('dbb84_original', 'ba99_revised')},
+            'revised_thresholds': {str(hour): dbb84_feasibility(dbb[33*24+hour]['pressure'], c[33*24+hour], phase_rad=angles[33*24+hour], variant='ba99_revised')['upper_threshold'] for hour in (5,12,21,22)},
+            'pr_variants': {},
             'autonomous_sleep_onsets_utc': [int(h % 24) for h in pr_onsets[-3:]],
             'autonomous_sleep_period_hours': int(pr_onsets[-1] - pr_onsets[-2]) if len(pr_onsets) > 1 else None,
             'autonomous_h_nM_at_22_and_05': [float(pr[evening, 2]), float(pr[night, 2])],
-            'wmz': {'hour_utc': 22, 'dbb': dbb84_feasibility(dbb[evening]['pressure'], c[evening]),
+            'wmz': {'hour_utc': 22, 'dbb': dbb84_feasibility(dbb[evening]['pressure'], c[evening], phase_rad=angles[evening], variant='ba99_revised'),
                     'pr07': pr07_feasibility(pr[evening, 2], 1-c[evening])},
-            'night': {'hour_utc': 5, 'dbb_after_extended_wake': dbb84_feasibility(night_s, c[night]),
+            'night': {'hour_utc': 5, 'dbb_after_extended_wake': dbb84_feasibility(night_s, c[night], phase_rad=angles[night], variant='ba99_revised'),
                       'pr07_autonomous': pr07_feasibility(pr[night, 2], 1-c[night])},
             'deprivation': {'dbb_baseline_pressure': dbb[base]['pressure'],
                             'dbb_after_24h_additional_wake': deprived,
-                            'dbb_baseline_onset_margin': dbb84_feasibility(dbb[base]['pressure'], c[base])['onset_margin'],
-                            'dbb_deprived_onset_margin': dbb84_feasibility(deprived, c[base + 24])['onset_margin'],
+                            'dbb_baseline_onset_margin': dbb84_feasibility(dbb[base]['pressure'], c[base], phase_rad=angles[base], variant='ba99_revised')['onset_margin'],
+                            'dbb_deprived_onset_margin': dbb84_feasibility(deprived, c[base + 24], phase_rad=angles[base + 24], variant='ba99_revised')['onset_margin'],
                             'dbb_after_8h_recovery': recovery,
                             'pr07': 'forced deprivation not supported'},
             'stability': {'pr07_all_finite': bool(np.isfinite(pr).all()),
@@ -121,6 +127,17 @@ def run():
                           'dbb_extreme_240h_wake': dbb84_advance(.5, 240, asleep=False)},
             'simulation_ms_45_days': {'dbb84': dbb_ms, 'pr07': pr_ms},
             'simulation_ms_one_day': {'dbb84': dbb_day_ms, 'pr07': pr_day_ms}}
+        for variant, scale in [('pr07_paper_0_1', 1), ('pr07_biomd917_0_2', 2)]:
+            states = np.asarray(simulate_pr07(hours, scale*(1-c), (-8., 1., 12.), variant=variant))
+            sleeping = states[:, 0] > states[:, 1]
+            onsets = [i for i in range(1, switch) if sleeping[i] and not sleeping[i-1]]
+            segment = states[switch-24:switch]
+            result[name]['pr_variants'][variant] = {
+                'onset_hours_utc': [int(x % 24) for x in onsets[-3:]],
+                'sleep_hours': int(sum(sleeping[switch-24:switch])),
+                'homeostat_range_nM': [float(segment[:, 2].min()), float(segment[:, 2].max())],
+                'ma_rate_range_hz': [float(v) for v in (100/(1+np.exp(-(segment[:, 1]-10)/3))).reshape(-1)[[np.argmin(segment[:, 1]), np.argmax(segment[:, 1])]]],
+                'finite': bool(np.isfinite(states).all())}
     output['models'] = result
     return output
 
