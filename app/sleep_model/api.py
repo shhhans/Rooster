@@ -1,22 +1,6 @@
-"""Public pure physiological model API (module decoupling contract step 2).
+"""Physiological simulation, initialization, and observation assimilation.
 
-The formal model entry points live here: ``compute`` (full computation),
-``initialize`` (initial state / checkpoint validation), ``advance_state``
-(observation-assimilation increment with explicit full visible history), the
-standalone search components ``advance_pressure``/``advance_inertia``/
-``burden``/``penalty``, and ``concatenate_traces`` (explicit seam rule).
-
-No planning, preference, product-ranking, constraint or sleep-count policy is
-imported or computed here; composition stays with the callers. The legacy
-``app.sleep_model.evaluate``/``adapter`` paths remain the compatibility
-computation and are behavior-identical for the same physiological parameters:
-this module resolves physiological parameters only and pairs them with the
-current policy defaults via ``compatibility_configuration`` so identity hashes
-(``input_prefix_hash``, ``initialization_id``, ``configuration_hash``) and
-checkpoints stay byte-compatible with the legacy path.
-
-Invalid inputs raise explicit ``ValueError``/``TypeError``; nothing silently
-returns fake scores. Units for every numeric output are declared in ``UNITS``.
+Planning scores and policy parameters are owned by the planning layer.
 """
 import math
 from copy import deepcopy
@@ -26,12 +10,14 @@ from . import pipeline
 from .contracts import (PHYSIOLOGICAL_DEFAULTS, VERSION, compatibility_configuration,
                         digest, physiological_configuration)
 from .homeostat import advance as _homeostat_advance
+from .literature import compare_models, dbb84_feasibility, pr07_feasibility
 from .initialization import build_state, checkpoint_key
 from .melatonin import compute_melatonin
-from .metrics import penalty as _softplus_penalty
 from .normalize import dt, normalize, stamp
 from .simulation import simulate
 from .sleep_forecast import forecast_sleep as _forecast_sleep
+from .sleep_forecast import sleep_hours
+from .simulation import phase_markers
 
 API_VERSION = 'rooster-sleep-model-api-v1'
 
@@ -46,16 +32,12 @@ COMPONENT_DEPENDENCIES = {
     'pressure': (),
     'circadian': (),
     'inertia': (),
-    'burden': ('pressure', 'circadian', 'inertia'),
-    'metrics': ('burden',),
     # Opt-in endogenous-only Breslow13 component (independent oscillator).
     'melatonin': (),
 }
 
-# The frozen default selection: the five legacy components. ``melatonin`` is
-# reachable only by explicit naming, so an omitted/None selection keeps the
-# legacy outputs, hashes and checkpoints byte-identical.
-DEFAULT_COMPONENTS = ('pressure', 'circadian', 'inertia', 'burden', 'metrics')
+# Melatonin is an explicit opt-in component.
+DEFAULT_COMPONENTS = ('pressure', 'circadian', 'inertia')
 
 # Units of every numeric output surface (dimensionless unless stated).
 UNITS = {
@@ -64,17 +46,7 @@ UNITS = {
     'xc': 'dimensionless circadian oscillator state',
     'n': 'dimensionless circadian light adaptation state',
     'inertia': 'dimensionless sleep inertia in [0, 1]',
-    'C': 'dimensionless circadian burden factor in [0, 1] (None while oscillator amplitude < 1e-3)',
-    'burden': 'dimensionless weighted composite (defaults 0.60*S + 0.25*C + 0.15*inertia)',
-    'penalty': 'dimensionless softplus threshold loss in [0, 1] (defaults threshold 0.60, softness 0.05)',
-    'physiological_loss': 'dimensionless weighted penalty composite',
-    'mean_burden': 'dimensionless', 'peak_burden': 'dimensionless', 'minimum_burden': 'dimensionless',
-    'duty_burden': 'dimensionless mean burden over duty segments',
-    'sleep_hours': 'hours', 'actual_sleep_hours': 'hours', 'rolling_actual_sleep_hours': 'hours',
-    'longest_wake_hours': 'hours', 'waso_hours': 'hours', 'above_threshold_hours': 'hours',
-    'duty_hours': 'hours', 'history_observation_coverage': 'fraction of the last 72 hours',
-    'excess_area': 'burden-hours', 'sleep_piece_count': 'count', 'main_count': 'count',
-    'nap_count': 'count', 'fragmentation_interruptions': 'count',
+    'C': 'dimensionless circadian phase factor in [0, 1] (None while oscillator amplitude < 1e-3)',
     'phase_rad': 'radians', 'amplitude': 'dimensionless', 'light_lux': 'photopic lux',
     'time_utc': 'UTC ISO-8601 instant',
 }
@@ -82,7 +54,7 @@ UNITS = {
 _PHYSIOLOGY_ASSUMPTIONS = [
     'unobserved history filled with habit prior',
     'unmeasured light uses declared photopic scenario',
-    'latency and inertia are engineering assumptions; outputs are not fitness-for-duty judgments',
+    'latency and inertia are engineering assumptions, not clinical measurements',
 ]
 
 
@@ -94,7 +66,7 @@ def resolve_components(selection=None):
     errors: components select equations by name only, parameters travel
     through the physiological config.
 
-    ``selection=None`` resolves to the frozen legacy default selection
+    ``selection=None`` resolves to the default selection
     (:data:`DEFAULT_COMPONENTS`); the opt-in ``melatonin`` component is never
     added implicitly.
     """
@@ -166,17 +138,15 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     """Full pure physiological computation over an evaluation window.
 
     Returns normalized inputs, actual/effective/predicted sleeps, the UTC
-    minute-grid trajectory, initial/final states, physiological metrics and
-    loss, units, validity, assumptions and provenance. No product utility,
+    minute-grid trajectory, initial/final states, units, validity, assumptions
+    and provenance. No product utility,
     preferences, constraints, need/excess buckets, sleep-count policy or rank
     weights are computed or returned. In retrospective mode ``sleep_blocks``
-    are validated and normalized but do not become predicted sleep (legacy
-    parity). Invalid inputs raise ``ValueError`` (the legacy ``evaluate``
-    path answers with an ``invalid_input`` dict instead).
+    are validated and normalized but do not become predicted sleep.
+    Invalid inputs raise ``ValueError``.
 
     ``components`` selects the physiological components; an omitted/None
-    selection keeps the five legacy components, so the result is
-    byte-identical to the pre-melatonin behavior and carries no ``melatonin``
+    selection keeps the default components and carries no ``melatonin``
     key. The opt-in ``'melatonin'`` component adds ``result['melatonin']``:
     the independent endogenous-only Breslow13 states, units, validity,
     assumptions, provenance and checkpoints. ``melatonin_config``,
@@ -195,12 +165,9 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     blocks = core['blocks']
     initialization = core['initialization']
     prior_converged = bool(initialization.get('prior_converged', True))
-    loss_available = core['physiological_loss'] is not None
     reasons = []
     if not prior_converged:
         reasons.append('prior_not_converged')
-    if not loss_available:
-        reasons.append('physiological_loss_unavailable')
     status = 'partial' if reasons else 'complete'
     assumptions = list(core['assumptions']) + list(_PHYSIOLOGY_ASSUMPTIONS)
     if not prior_converged:
@@ -208,8 +175,7 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     result = {
         'api_version': API_VERSION, 'model_version': VERSION, 'mode': core['mode'],
         'status': status,
-        'validity': {'status': status, 'physiological_loss_available': loss_available,
-                     'prior_converged': prior_converged, 'partial_reasons': reasons},
+        'validity': {'status': status, 'prior_converged': prior_converged, 'partial_reasons': reasons},
         'components': {'requested': list(requested), 'resolved': list(resolved),
                        'dependencies': {name: list(deps) for name, deps in COMPONENT_DEPENDENCIES.items()},
                        'execution': 'the full physiological solver executes every component; the selection '
@@ -221,7 +187,6 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
         'actual_sleep': core['actual'], 'effective_sleep': core['measured_sleeps'],
         'predicted_sleep': core['predicted'],
         'trace': core['trace'], 'initial_state': core['state'], 'final_state': core['final'],
-        'physiological_metrics': core['metrics'], 'physiological_loss': core['physiological_loss'],
         'units': dict(UNITS), 'assumptions': assumptions,
         'provenance': {
             'model_version': VERSION, 'api_version': API_VERSION,
@@ -313,10 +278,10 @@ def initialize(snapshot, *, cutoff_utc=None, config=None, checkpoint=None):
     """Normalize and validate the initial state at a knowledge cutoff.
 
     ``cutoff_utc`` defaults to ``snapshot['now_utc']`` and must not exceed it.
-    A ``checkpoint`` (legacy ``model_checkpoint`` or a public-API state) is
+    A ``checkpoint`` is
     reused only when its identity matches the visible prefix
     (``checkpoint_key``); derived position/identity keys are always recomputed
-    for the returned state, which is itself a valid legacy checkpoint.
+    for the returned state.
     """
     physio = physiological_configuration(config)
     compat = compatibility_configuration(physio)
@@ -362,14 +327,14 @@ def advance_state(state, snapshot, *, start_utc, end_utc, config=None):
 
     Contract: the state must sit exactly at the window start (``cutoff=start``
     — its ``at_utc`` for public-API states, and the ``at`` embedded in the
-    checkpoint identity for legacy checkpoints), and ``snapshot`` is the FULL
+    checkpoint identity), and ``snapshot`` is the FULL
     visible history as of the window end (never an implicit delta). The
     already-consumed prefix must match the checkpoint identity byte-for-byte;
     stale or revised history (including late reports covering consumed spans,
     or config/profile changes) is rejected and the state must be re-initialized.
     Unobserved spans follow the tagged habit prior; full sleep episode
     continuity is preserved across the seam. The returned state is itself a
-    valid legacy ``model_checkpoint`` at the new position.
+    valid ``model_checkpoint`` at the new position.
     """
     physio = physiological_configuration(config)
     compat = compatibility_configuration(physio)
@@ -479,26 +444,3 @@ def advance_inertia(inertia, hours, *, asleep=False, woken_from_hours=None, conf
             raise ValueError('invalid episode duration')
         return (1 - math.exp(-woken_from_hours / physio['inertia_hours'])) * decay
     return inertia * decay
-
-
-def burden(S, C, inertia, config=None):
-    """Burden composite ``w0*S + w1*C + w2*inertia`` (defaults ``[.6, .25, .15]``).
-
-    Returns ``None`` when the circadian factor is unavailable (oscillator
-    amplitude < 1e-3), mirroring the trajectory semantics."""
-    physio = physiological_configuration(config)
-    if C is None:
-        return None
-    for value in (S, C, inertia):
-        if not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise ValueError('non-finite burden input')
-    weights = physio['burden_weights']
-    return weights[0] * S + weights[1] * C + weights[2] * inertia
-
-
-def penalty(z, config=None):
-    """Softplus threshold penalty in [0, 1] (defaults threshold 0.60, softness 0.05)."""
-    if not isinstance(z, (int, float)) or not math.isfinite(z):
-        raise ValueError('non-finite penalty input')
-    physio = physiological_configuration(config)
-    return _softplus_penalty(z, physio)

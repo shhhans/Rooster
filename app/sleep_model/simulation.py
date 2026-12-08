@@ -84,11 +84,9 @@ def simulate(state, start, end, sleeps, events, profile, config, *, history=Fals
             amplitude = math.hypot(x,xc)
             phase = math.atan2(-xc,x)
             c = (1-math.cos(phase))/2 if amplitude >= 1e-3 else None
-            w = config['burden_weights']
-            burden = w[0]*s+w[1]*c+w[2]*inertia if c is not None else None
             output.append({'time_utc':stamp(t), 'S':s, 'x':x,'xc':xc,'n':n,
                            'phase_rad':phase,'amplitude':amplitude,'C':c,'inertia':inertia,
-                           'burden':burden,'asleep':asleep,'sleep_source':source,
+                           'asleep':asleep,'sleep_source':source,
                            'light_lux':light,'light_source':light_source})
         S = advance(S,duration,asleep,config['tau_w'],config['tau_s'])
         I = 0. if asleep else I*math.exp(-duration/config['inertia_hours'])
@@ -100,10 +98,8 @@ def simulate(state, start, end, sleeps, events, profile, config, *, history=Fals
     # End is retained to integrate the final segment; metrics treat it as the left-hand limit.
     row = dict(output[-1]); amplitude = math.hypot(osc[0],osc[1]); phase = math.atan2(-osc[1],osc[0])
     c = (1-math.cos(phase))/2 if amplitude >= 1e-3 else None
-    w = config['burden_weights']
     row.update(time_utc=stamp(end),S=S,x=float(osc[0]),xc=float(osc[1]),n=float(osc[2]),
-               phase_rad=phase,amplitude=amplitude,C=c,inertia=I,
-               burden=w[0]*S+w[1]*c+w[2]*I if c is not None else None)
+               phase_rad=phase,amplitude=amplitude,C=c,inertia=I)
     output.append(row)
     return output, final
 

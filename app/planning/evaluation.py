@@ -6,12 +6,6 @@ the preference loss, the fixed need/excess buckets, the product weights, the
 utility and the sleep-count compensation are planning policy. No physiology is
 copied here and no model-private internal is reached.
 
-The legacy import paths (``app.sleep_model.evaluate``,
-``app.sleep_model.evaluation``, ``app.sleep_model.adapter``,
-``app.sleep_model.preferences``, ``app.sleep_model.sleep_count``) are lazy
-compatibility bridges to this module and its siblings; their formulas,
-defaults, output dictionaries, hashes and error strings are unchanged (module
-decoupling contract step 3).
 """
 from copy import deepcopy
 
@@ -22,13 +16,15 @@ from app.sleep_model.contracts import SCENARIOS, VERSION, digest
 from .policy import planning_configuration
 from .preferences import evaluate_preferences, sleep_targets
 from .sleep_count import sleep_count_cost
+from .metrics import measure
+from .scoring import burden
 
 # The public model result appends these three documented physiology assumption
 # strings; the legacy path carried its own trio (see ``_legacy_assumptions``).
 PUBLIC_ASSUMPTIONS = (
     'unobserved history filled with habit prior',
     'unmeasured light uses declared photopic scenario',
-    'latency and inertia are engineering assumptions; outputs are not fitness-for-duty judgments',
+    'latency and inertia are engineering assumptions, not clinical measurements',
 )
 LEGACY_ASSUMPTIONS = (
     'unobserved history filled with habit prior',
@@ -85,11 +81,11 @@ def _evaluate(snapshot, blocks, *, start_utc, end_utc, mode, preferences, config
     actual = core['actual_sleep']
     measured = core['effective_sleep']
     predicted = core['predicted_sleep']
-    trace = core['trace']
+    trace = [dict(row, burden=burden(row['S'], row['C'], row['inertia'], policy))
+             for row in core['trace']]
     state = core['initial_state']
     final = core['final_state']
-    metrics = dict(core['physiological_metrics'])
-    phys = core['physiological_loss']
+    metrics, phys = measure(trace, snap, measured, start, end, full, state)
     initialization = core['provenance']['initialization']
 
     requested_preferences = deepcopy(preferences if preferences is not None else snapshot.get('preferences', []))
@@ -157,7 +153,7 @@ def _evaluate(snapshot, blocks, *, start_utc, end_utc, mode, preferences, config
                                   'preferences': resolved_preferences, 'mode': mode,
                                   'start_utc': stamp(start), 'end_utc': stamp(end)}),
             'opportunity_hash': core['provenance']['opportunity_hash'],
-            'trace_hash': core['provenance']['trace_hash'],
+            'trace_hash': digest(trace),
             'initialization': initialization, 'equation_source': 'sources/circadian/manifest.json'},
     }
 

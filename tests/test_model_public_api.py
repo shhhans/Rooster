@@ -20,8 +20,10 @@ import sys
 import pytest
 
 import app.contracts.time as contracts_time
-from app.sleep_model import api, evaluate, experiments
-from app.sleep_model import homeostat, metrics as model_metrics, normalize as legacy_normalize
+from app.sleep_model import api, experiments
+from app.planning.evaluation import evaluate
+from app.planning import metrics as model_metrics
+from app.sleep_model import homeostat, normalize as legacy_normalize
 from app.sleep_model.contracts import DEFAULTS, PHYSIOLOGICAL_DEFAULTS, digest, physiological_configuration
 
 UTC = timezone.utc
@@ -149,19 +151,15 @@ def test_compute_matches_legacy_forecast_physiology_exactly():
     blocks = [block('main', now + timedelta(hours=2), now + timedelta(hours=10))]
     legacy = evaluate(snap, blocks, start_utc=iso(now), end_utc=iso(now + timedelta(days=1)), scenarios=False)
     public = api.compute(snap, blocks, start_utc=iso(now), end_utc=iso(now + timedelta(days=1)))
-    assert public['trace'] == legacy['trace']
+    assert public['trace'] == [{k: v for k, v in row.items() if k != 'burden'} for row in legacy['trace']]
     assert public['initial_state'] == legacy['initial_state']
     assert public['final_state'] == legacy['final_state']
-    metrics_only = {k: v for k, v in legacy['physiological_metrics'].items()
-                    if k not in ('sleep_target_buckets', 'sleep_count_cost')}
-    assert public['physiological_metrics'] == metrics_only
-    assert public['physiological_loss'] == legacy['losses']['physiological']
+    assert 'physiological_loss' not in public
     assert public['predicted_sleep'] == legacy['predicted_sleep']
     assert public['effective_sleep'] == legacy['predicted_sleep']
     assert public['actual_sleep'] == [dict(e, source='observed') for e in public['normalized']['snapshot']['events']
                                       if e['kind'] == 'sleep_actual']
-    assert public['provenance']['trace_hash'] == legacy['provenance']['trace_hash']
-    assert public['provenance']['compatibility_configuration_hash'] == legacy['provenance']['configuration_hash']
+    assert public['provenance']['trace_hash'] == digest(public['trace'])
     assert public['provenance']['snapshot_hash'] == legacy['provenance']['snapshot_hash']
     assert public['provenance']['opportunity_hash'] == legacy['provenance']['opportunity_hash']
     assert public['initial_state']['input_prefix_hash'] == legacy['initial_state']['input_prefix_hash']
@@ -178,11 +176,9 @@ def test_compute_matches_legacy_retrospective_and_ignores_blocks_like_legacy():
     legacy = evaluate(snap, blocks, scenarios=False, **kwargs)
     public = api.compute(snap, blocks, **kwargs)
     assert public['predicted_sleep'] == [] == legacy['predicted_sleep']
-    assert public['trace'] == legacy['trace']
+    assert public['trace'] == [{k: v for k, v in row.items() if k != 'burden'} for row in legacy['trace']]
     assert public['initial_state'] == legacy['initial_state']
-    metrics_only = {k: v for k, v in legacy['physiological_metrics'].items()
-                    if k not in ('sleep_target_buckets', 'sleep_count_cost')}
-    assert public['physiological_metrics'] == metrics_only
+    assert 'physiological_loss' not in public
     with pytest.raises(ValueError, match='overlapping sleep opportunities'):
         api.compute(snap, [block('a', C0 - timedelta(hours=10), C0 - timedelta(hours=4)),
                            block('b', C0 - timedelta(hours=5), C0 - timedelta(hours=1))], **kwargs)
@@ -203,11 +199,10 @@ def test_compute_does_not_mutate_caller_inputs():
 # ---------------------------------------------------------------------------
 
 def test_component_dependency_resolution_and_rejection():
-    requested, resolved = api.resolve_components(['metrics'])
-    assert requested == ['metrics']
-    assert resolved == ['burden', 'circadian', 'inertia', 'metrics', 'pressure']
+    requested, resolved = api.resolve_components(['pressure'])
+    assert requested == resolved == ['pressure']
     requested, resolved = api.resolve_components(None)
-    assert requested == resolved == ['burden', 'circadian', 'inertia', 'metrics', 'pressure']
+    assert requested == resolved == ['circadian', 'inertia', 'pressure']
     with pytest.raises(ValueError, match='unknown components: warp'):
         api.resolve_components(['pressure', 'warp'])
     with pytest.raises(ValueError, match='not a string'):
@@ -219,9 +214,9 @@ def test_component_dependency_resolution_and_rejection():
 def test_compute_reports_requested_and_resolved_components():
     snap = snapshot(C0)
     snap['events'].append(home_environment(C0))
-    result = api.compute(snap, components=['metrics'], end_utc=iso(C0 + timedelta(hours=6)))
-    assert result['components']['requested'] == ['metrics']
-    assert result['components']['resolved'] == ['burden', 'circadian', 'inertia', 'metrics', 'pressure']
+    result = api.compute(snap, components=['pressure'], end_utc=iso(C0 + timedelta(hours=6)))
+    assert result['components']['requested'] == ['pressure']
+    assert result['components']['resolved'] == ['pressure']
     assert result['components']['execution'].startswith('the full physiological solver executes')
 
 
@@ -265,19 +260,16 @@ def test_compute_output_contract_has_no_product_policy():
     for key in ('api_version', 'model_version', 'mode', 'status', 'validity', 'components',
                 'knowledge_cutoff_utc', 'evaluation_start_utc', 'evaluation_end_utc', 'normalized',
                 'actual_sleep', 'effective_sleep', 'predicted_sleep', 'trace', 'initial_state',
-                'final_state', 'physiological_metrics', 'physiological_loss', 'units', 'assumptions',
+                'final_state', 'units', 'assumptions',
                 'provenance'):
         assert key in result, key
     for forbidden in ('utility', 'publishability', 'preference_metrics', 'constraint_report',
                       'resolved_preferences', 'missed_opportunities', 'losses', 'sensitivity_range'):
         assert forbidden not in result, forbidden
-    assert 'sleep_target_buckets' not in result['physiological_metrics']
-    assert 'sleep_count_cost' not in result['physiological_metrics']
-    for unit_key in ('S', 'inertia', 'burden', 'C', 'penalty', 'sleep_hours', 'excess_area',
+    assert 'physiological_loss' not in result
+    for unit_key in ('S', 'inertia', 'C',
                      'phase_rad', 'light_lux', 'time_utc'):
         assert unit_key in result['units'], unit_key
-    assert 'hours' in result['units']['sleep_hours']
-    assert 'dimensionless' in result['units']['burden']
     assert result['validity']['status'] == result['status'] == 'complete'
     assert result['provenance']['model_config_hash'] == digest(physiological_configuration())
     assert result['provenance']['equation_source'] == 'sources/circadian/manifest.json'
@@ -388,7 +380,7 @@ def test_advance_state_two_chunks_match_single_window_within_measured_tolerance(
     for left, right in zip(joined, single['trace']):
         assert left['time_utc'] == right['time_utc']
         assert left['asleep'] == right['asleep']
-        for key in ('S', 'x', 'xc', 'n', 'inertia', 'burden'):
+        for key in ('S', 'x', 'xc', 'n', 'inertia'):
             if left[key] is None or right[key] is None:
                 assert left[key] is right[key]
             else:
@@ -419,7 +411,7 @@ def test_advance_state_non_hour_aligned_seam_solver_restart_tolerance():
     worst = 0.0
     for left, right in zip(joined, single['trace']):
         assert left['time_utc'] == right['time_utc']
-        for key in ('S', 'x', 'xc', 'n', 'inertia', 'burden', 'C'):
+        for key in ('S', 'x', 'xc', 'n', 'inertia', 'C'):
             if left[key] is None or right[key] is None:
                 assert left[key] is right[key]
             else:
@@ -568,9 +560,12 @@ def test_concatenate_traces_requires_adjacent_chunks():
 def test_search_helpers_preserve_default_constants_and_formulas():
     assert physiological_configuration()['latency_minutes'] == 0.0
     assert physiological_configuration()['inertia_hours'] == .5
-    assert physiological_configuration()['burden_weights'] == [.60, .25, .15]
-    assert physiological_configuration()['threshold'] == .60
-    assert physiological_configuration()['softness'] == .05
+    from app.planning.policy import policy_configuration
+    from app.planning.scoring import burden, penalty
+    policy = policy_configuration()
+    assert policy['burden_weights'] == [.60, .25, .15]
+    assert policy['threshold'] == .60
+    assert policy['softness'] == .05
     assert api.advance_pressure(.5, 18.2, asleep=False) == homeostat.advance(.5, 18.2, False, 18.2, 4.2)
     assert api.advance_pressure(.5, 4.2, asleep=True) == homeostat.advance(.5, 4.2, True, 18.2, 4.2)
     assert api.advance_pressure(.5, 2.0, asleep=True, config={'tau_s': 2.0}) == \
@@ -585,16 +580,16 @@ def test_search_helpers_preserve_default_constants_and_formulas():
         api.advance_inertia(1.5, 1.0)
     with pytest.raises(ValueError):
         api.advance_inertia(.5, -1.0)
-    assert api.burden(.4, .5, .2) == pytest.approx(.6 * .4 + .25 * .5 + .15 * .2)
-    assert api.burden(.4, None, .2) is None
-    assert api.burden(.4, .5, .2, config={'burden_weights': [1.0, 0.0, 0.0]}) == pytest.approx(.4)
+    assert burden(.4, .5, .2, policy) == pytest.approx(.6 * .4 + .25 * .5 + .15 * .2)
+    assert burden(.4, None, .2, policy) is None
+    assert burden(.4, .5, .2, config={'burden_weights': [1.0, 0.0, 0.0]}) == pytest.approx(.4)
     with pytest.raises(ValueError):
-        api.burden(.4, float('nan'), .2)
-    assert api.penalty(.61) == model_metrics.penalty(.61, physiological_configuration())
-    values = [api.penalty(z) for z in (0.0, .59, .60, .61, 1.0)]
+        burden(.4, float('nan'), .2, policy)
+    assert penalty(.61, policy) == model_metrics.penalty(.61, policy)
+    values = [penalty(z, policy) for z in (0.0, .59, .60, .61, 1.0)]
     assert values == sorted(values) and all(0 <= v <= 1 for v in values)
     with pytest.raises(ValueError):
-        api.penalty(float('nan'))
+        penalty(float('nan'), policy)
 
 
 def test_search_burden_matches_simulation_trace_rows():
@@ -602,11 +597,7 @@ def test_search_burden_matches_simulation_trace_rows():
     snap['events'].append(home_environment(C0))
     result = api.compute(snap, [block('main', C0 + timedelta(hours=2), C0 + timedelta(hours=10))],
                          end_utc=iso(C0 + timedelta(hours=12)))
-    for point in result['trace']:
-        if point['C'] is None:
-            assert api.burden(point['S'], point['C'], point['inertia']) is None
-        else:
-            assert api.burden(point['S'], point['C'], point['inertia']) == point['burden']
+    assert all('burden' not in point for point in result['trace'])
 
 
 # ---------------------------------------------------------------------------
@@ -637,15 +628,15 @@ def test_experiments_reuse_compute_with_traceable_identity_and_no_policy_keys():
     snap['events'].append(home_environment(C0))
     blocks = [block('main', C0 + timedelta(hours=2), C0 + timedelta(hours=10))]
     kwargs = dict(sleep_blocks=blocks, end_utc=iso(C0 + timedelta(hours=12)),
-                  config={}, components=['pressure', 'burden', 'metrics'])
+                  config={}, components=['pressure'])
     first = experiments.run('exp-alpha', snap, **kwargs)
     second = experiments.run('exp-alpha', snap, **kwargs)
     direct = api.compute(snap, blocks, end_utc=iso(C0 + timedelta(hours=12)),
-                         components=['pressure', 'burden', 'metrics'])
+                         components=['pressure'])
     assert first == second
     assert first['experiment']['experiment_hash'] == second['experiment']['experiment_hash']
     assert {k: v for k, v in first.items() if k != 'experiment'} == direct
-    assert first['experiment']['requested_components'] == ['burden', 'metrics', 'pressure']
+    assert first['experiment']['requested_components'] == ['pressure']
     assert first['experiment']['model_config_hash'] == direct['provenance']['model_config_hash']
     other = experiments.run('exp-beta', snap, **kwargs)
     assert other['experiment']['experiment_hash'] != first['experiment']['experiment_hash']
@@ -661,7 +652,7 @@ def test_experiments_never_mutate_production_defaults():
     before_defaults = digest(DEFAULTS)
     plain_before = api.compute(snap, blocks, end_utc=iso(C0 + timedelta(hours=12)))
     experiments.run('override-test', snap, blocks, config={'tau_w': 30.0},
-                    components=['pressure', 'metrics'], end_utc=iso(C0 + timedelta(hours=12)))
+                    components=['pressure'], end_utc=iso(C0 + timedelta(hours=12)))
     assert digest(DEFAULTS) == before_defaults
     plain_after = api.compute(snap, blocks, end_utc=iso(C0 + timedelta(hours=12)))
     assert plain_after == plain_before

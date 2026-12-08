@@ -6,7 +6,8 @@ import platform
 import sys
 import numpy
 import scipy
-from .contracts import VERSION,configuration,digest
+from app.sleep_model.contracts import VERSION, digest
+from .policy import planning_configuration
 
 
 def archive_evaluation(path,snapshot,blocks,result):
@@ -14,7 +15,7 @@ def archive_evaluation(path,snapshot,blocks,result):
     if root.exists() and any(root.iterdir()):
         raise FileExistsError('model archive is immutable; choose a new directory: '+str(root))
     root.mkdir(parents=True,exist_ok=True)
-    module=Path(__file__).parent
+    module=Path(__file__).parent.parent / 'sleep_model'
     def write(name,value):
         (root/name).write_text(json.dumps(value,ensure_ascii=False,sort_keys=True,indent=2,allow_nan=False),encoding='utf-8')
     write('model_inputs.json',{'snapshot':snapshot,'opportunities':blocks,
@@ -43,7 +44,7 @@ def reweight(evaluation,weights):
     result=deepcopy(evaluation)
     if result.get('status')!='complete':
         raise ValueError('cannot rank an incomplete evaluation')
-    cfg=configuration(dict(result['provenance']['configuration'],rank_weights=weights))
+    cfg=planning_configuration(dict(result['provenance']['configuration'],rank_weights=weights))[2]
     loss=result['losses']
     total=sum(w*loss[k] for w,k in zip(weights,('physiological','need','preference','excess')))
     result['losses']['total']=total;result['utility']=result['display_score']=100*(1-total)

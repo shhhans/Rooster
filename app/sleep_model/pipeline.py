@@ -1,19 +1,10 @@
-"""Pure physiological pipeline shared by the legacy evaluation orchestration
-and the public model API (module decoupling contract step 2).
-
-No planning, preference, product-ranking or sleep-count policy lives here:
-the legacy scoring orchestration composes policy on top of :func:`run`, and
-the public API (``app.sleep_model.api``) exposes the same pipeline as the
-pure model. The code is a verbatim move of the physiological section of the
-legacy evaluation path so behavior, hashes and error strings are unchanged.
-"""
+"""Pure physiological pipeline used by the public model API."""
 from copy import deepcopy
 from datetime import timedelta
 from .normalize import normalize, dt, stamp, interval, merge
 from .initialization import build_state
 from .simulation import simulate
 from .sleep_forecast import forecast_sleep
-from .metrics import measure
 
 
 def run(snapshot, blocks, *, start_utc=None, end_utc=None, mode='forecast', config=None):
@@ -62,8 +53,7 @@ def run(snapshot, blocks, *, start_utc=None, end_utc=None, mode='forecast', conf
         for p,q in zip(trace,trace[1:]):
             if p['asleep']:pieces.append({'id':'effective-'+p['time_utc'],'start_utc':p['time_utc'],'end_utc':q['time_utc']})
         measured_sleeps=[{'id':f'effective-{i}','start_utc':stamp(a),'end_utc':stamp(b)} for i,(a,b) in enumerate(merge(interval(e) for e in pieces))]
-    metrics,phys=measure(trace,snap,measured_sleeps,start,end,config,state)
     return {'now':now,'start':start,'end':end,'mode':mode,'snapshot':snap,'blocks':blocks,
             'assumptions':assumptions,'actual':actual,'predicted':predicted,'sleeps':sleeps,
             'measured_sleeps':measured_sleeps,'state':state,'initialization':initialization,
-            'trace':trace,'final':final,'metrics':metrics,'physiological_loss':phys}
+            'trace':trace,'final':final}

@@ -2,10 +2,11 @@
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 from app.contracts.time import dt, stamp
-from app.sleep_model.api import advance_inertia, advance_pressure, burden, penalty
+from app.sleep_model.api import advance_inertia, advance_pressure
 from app.sleep_model.contracts import physiological_configuration
 
 from .policy import POLICY_DEFAULTS
+from .scoring import burden, penalty
 
 VERSION = 'sleep-beam-v2'
 
@@ -83,8 +84,8 @@ def generate(snapshot, windows, initial_s=.5, *, width=64, reference_trace=(), s
                 # The reference C trajectory is a search-owned approximation; a
                 # missing reference value falls back to the neutral 0.5.
                 C_value=C if C is not None else .5
-                B=burden(nextS,C_value,nextI,config=config)
-                step=.65*h*penalty(B,config=config)/max(1.,duty_hours or total) if duty or (not duties and not sleep) else 0.
+                B=burden(nextS,C_value,nextI,config=POLICY_DEFAULTS)
+                step=.65*h*penalty(B,config=POLICY_DEFAULTS)/max(1.,duty_hours or total) if duty or (not duties and not sleep) else 0.
                 # Same rolling episode cost as the scorer, approximated on the beam grid.
                 # New intervals are opportunities, so exclude the fixed onset latency.
                 if count_enabled:

@@ -4,7 +4,7 @@ from datetime import timedelta
 import socket
 from unittest.mock import patch
 import pytest
-from app.sleep_model import evaluate
+from app.planning.evaluation import evaluate
 from app.sleep_model.contracts import configuration
 from app.sleep_model.initialization import build_state
 from app.sleep_model.normalize import dt,normalize
@@ -152,7 +152,7 @@ def test_checkpoint_invalidated_when_late_report_becomes_visible():
 
 
 def test_a63_portable_archive_and_score_only_reweight_never_integrates(tmp_path):
-    from app.sleep_model.archive import archive_evaluation,reweight
+    from app.planning.model_archive import archive_evaluation,reweight
     import json
     snap=synthetic_snapshot(duty=False)
     result=evaluate(snap,scenarios=False,end_utc=iso(NOW+timedelta(hours=2)))

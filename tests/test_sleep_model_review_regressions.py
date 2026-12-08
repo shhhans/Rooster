@@ -1,10 +1,14 @@
 """Independent review counterexamples: resource ambiguity and evaluation-window metrics."""
 from datetime import timedelta
 import pytest
-from app.sleep_model.contracts import configuration
+from app.planning.policy import planning_configuration
 from app.sleep_model.light import light_at
-from app.sleep_model.metrics import measure
+from app.planning.metrics import measure
 from tests.test_sleep_model_v2 import NOW,iso
+
+
+def configuration():
+    return planning_configuration()[2]
 
 
 def point(at,burden=.5):
@@ -46,8 +50,8 @@ def test_a41_threshold_crossing_area_uses_clipped_linear_integral():
 
 
 def test_a63_explicit_preferences_are_hashed_archived_and_empty_override_clears(tmp_path):
-    from app.sleep_model import evaluate
-    from app.sleep_model.archive import archive_evaluation
+    from app.planning.evaluation import evaluate
+    from app.planning.model_archive import archive_evaluation
     from tests.test_sleep_model_v2 import synthetic_snapshot
     import json
     snap=synthetic_snapshot(duty=False)

@@ -24,7 +24,7 @@ from app.planning.evaluation import evaluate
 from app.sleep_model import api
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / 'tests' / 'fixtures' / 'decoupling-baseline.json'
+FIXTURE = ROOT / 'tests' / 'fixtures' / 'layer1-planning-baseline.json'
 
 MELATONIN_COMPONENTS = ['melatonin']
 

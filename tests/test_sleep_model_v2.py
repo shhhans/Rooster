@@ -57,7 +57,7 @@ def opportunity(start, end, *, role="main", identifier="sleep-next"):
 
 def evaluate(snapshot, sleep_blocks=None, **kwargs):
     # Import lazily so the pure state tests remain usable during implementation.
-    from app.sleep_model import evaluate as evaluate_model
+    from app.planning.evaluation import evaluate as evaluate_model
     return evaluate_model(snapshot, sleep_blocks, scenarios=False, **kwargs)
 
 
