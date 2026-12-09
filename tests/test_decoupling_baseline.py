@@ -413,12 +413,9 @@ def verify_case(case_id, case, *, rtol=RTOL, atol=ATOL):
         problems.extend(_trace_digest_consistency(actual))
     diffs = []
     expected = deepcopy(case['expected'])
-    if case_id == 'check_plan_invalid_environment':
-        assert expected[0]['id'] == 'confirmed_sleep_environment'
-        expected = [{'id': 'schedule_constraints', 'status': 'pass'}, expected[-1]]
-    if case_id == 'planning_candidates_order':
-        assert expected['policy_version'] == 'schedule-constraints-v2'
-        expected['policy_version'] = 'schedule-constraints-v3'
+    # The committed fixture records the CURRENT behavior of its origin
+    # commit, so no legacy expectation rewrite happens here: expected and
+    # actual are compared as recorded.
     _diff(expected, actual, '$', rtol, atol, diffs)
     problems.extend(diffs)
     return problems
