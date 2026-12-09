@@ -5,6 +5,11 @@ content idempotency BEFORE superseded/retracted state checks. Content covers
 (occurred_at_utc, status, title, payload) plus the flight duty boundaries
 (``duty_start_utc`` / ``duty_end_utc``) persisted in dedicated columns.
 
+Duty comparison is legacy-aware: rows written before duty persistence (or
+flights whose payload declares no duty boundaries) carry NULL duty columns
+and stay idempotency-compatible, while rows with non-NULL columns compare
+strictly after UTC ISO-Z normalization on both sides.
+
 These tests exercise ``ScheduleTrack`` / ``EventStore`` directly on a hermetic
 tmp_path database, complementing the black-box validation suite.
 """
@@ -87,6 +92,34 @@ def _make_target(store):
     )
 
 
+def _insert_legacy_successor(store, orig_event_id, event_id, payload):
+    """Insert a flight correction successor the pre-fix way.
+
+    Before duty persistence, ``correct()`` never populated the duty fields on
+    the successor model, so ``insert()`` left both duty columns NULL even
+    though the payload declared the boundaries. This helper reproduces that
+    historical row shape (including the superseded_by pointer)."""
+    successor = ScheduleEvent(
+        event_id=event_id,
+        track="schedule",
+        user_id="Eva",
+        dedupe_key="auto:" + event_id,
+        occurred_at_utc=CORRECTION_OCCURRED_UTC,
+        local_time="2027-01-03T10:30:00",
+        timezone="Asia/Hong_Kong",
+        source="system",
+        status="occurred",
+        title="flight",
+        payload=dict(payload),
+        supersedes=orig_event_id,
+        created_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+    )
+    store.insert(successor)
+    store.update_superseded_by(orig_event_id, event_id)
+    return successor
+
+
 class TestFlightCorrectionIdempotency:
     """Service-level idempotency behavior for flight corrections."""
 
@@ -157,6 +190,88 @@ class TestFlightCorrectionIdempotency:
         c2 = service.correct_schedule_event(event_id=orig.event_id, **correction)
         assert c2.event_id == c1.event_id
         assert c1.duty_start_utc is None and c1.duty_end_utc is None
+
+
+class TestLegacyNullDutySuccessorRows:
+    """Regression: databases written before duty persistence hold flight
+    correction successors with NULL duty columns; identical re-submissions
+    must still hit content idempotency (frozen Lead ruling) instead of
+    raising EventAlreadySupersededError."""
+
+    @pytest.fixture()
+    def service(self, tmp_path):
+        svc = _make_service(tmp_path)
+        yield svc
+        svc.close()
+
+    def test_legacy_null_duty_successor_still_idempotent(self, service):
+        orig = _ingest_flight(service, "flt-legacy")
+        _insert_legacy_successor(service.store, orig.event_id, "legacy-1", FLIGHT_PAYLOAD)
+        assert service.store.get_by_id("legacy-1").duty_start_utc is None
+        # identical resubmission returns the existing successor (content
+        # idempotency BEFORE the superseded check), never a superseded error
+        c2 = _correct_flight(service, orig.event_id, FLIGHT_PAYLOAD)
+        assert c2.event_id == "legacy-1"
+        assert c2.supersedes == orig.event_id
+
+    def test_legacy_null_duty_successor_rejects_different_payload(self, service):
+        # the NULL-column compatibility must not swallow genuinely different
+        # content: a different payload is still EVENT_ALREADY_SUPERSEDED
+        orig = _ingest_flight(service, "flt-legacy2")
+        _insert_legacy_successor(service.store, orig.event_id, "legacy-2", FLIGHT_PAYLOAD)
+        changed = dict(FLIGHT_PAYLOAD, arrival="2027-01-03T11:30:00Z")
+        with pytest.raises(EventAlreadySupersededError):
+            _correct_flight(service, orig.event_id, changed)
+
+
+class TestLegacyDutyBackfillMigration:
+    """The EventStore migration slot backfills NULL duty columns of flight
+    rows from their payload; rows whose payload declares no duty boundaries
+    legitimately keep their NULL columns."""
+
+    def test_reopening_backfills_duty_from_payload(self, tmp_path):
+        store = EventStore(str(tmp_path / "legacy.db"))
+        _make_target(store)
+        _insert_legacy_successor(store, "t1", "legacy-1", FLIGHT_PAYLOAD)
+        assert store.get_by_id("legacy-1").duty_start_utc is None
+        store.close()
+
+        reopened = EventStore(str(tmp_path / "legacy.db"))
+        try:
+            event = reopened.get_by_id("legacy-1")
+            assert event.duty_start_utc == DUTY_START
+            assert event.duty_end_utc == DUTY_END
+            # strict duty matching works on the repaired row: identical
+            # resubmission is idempotent on the reopened store
+            track = ScheduleTrack(reopened)
+            c = track.correct(
+                "t1", "2027-01-03T10:30:00", "Asia/Hong_Kong", "occurred",
+                "flight", FLIGHT_PAYLOAD,
+            )
+            assert c.event_id == "legacy-1"
+        finally:
+            reopened.close()
+
+    def test_flight_without_duty_keys_keeps_null_columns(self, tmp_path):
+        store = EventStore(str(tmp_path / "noduty.db"))
+        payload = {k: v for k, v in FLIGHT_PAYLOAD.items() if not k.startswith("duty_")}
+        store.insert(
+            ScheduleEvent(
+                event_id="f1", track="schedule", user_id="Eva", dedupe_key="dk-f1",
+                occurred_at_utc=datetime(2027, 1, 3, 2, 0, tzinfo=timezone.utc),
+                local_time="2027-01-03T10:00:00", timezone="Asia/Hong_Kong",
+                source="system", status="planned", title="flight", payload=payload,
+                created_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+                updated_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            )
+        )
+        store.close()
+        reopened = EventStore(str(tmp_path / "noduty.db"))
+        try:
+            event = reopened.get_by_id("f1")
+            assert event.duty_start_utc is None and event.duty_end_utc is None
+        finally:
+            reopened.close()
 
 
 class TestGetExistingCorrectionContract:
@@ -233,3 +348,37 @@ class TestGetExistingCorrectionContract:
             duty_end_utc=datetime(2027, 1, 3, 20, 0, tzinfo=hkt),
         )
         assert match is not None
+
+    def test_naive_utc_duty_candidate_matches(self, track):
+        # A naive candidate denotes UTC after ISO-Z normalization on both
+        # sides: it must not silently compare unequal to the stored 'Z' row.
+        track.correct(
+            "t1", "2027-01-03T10:30:00", "Asia/Hong_Kong", "occurred", "flight",
+            FLIGHT_PAYLOAD,
+        )
+        match = track.store.get_existing_correction(
+            target_event_id="t1",
+            occurred_at_utc=CORRECTION_OCCURRED_UTC,
+            status="occurred",
+            title="flight",
+            payload=FLIGHT_PAYLOAD,
+            duty_start_utc=datetime(2027, 1, 3, 1, 0),
+            duty_end_utc=datetime(2027, 1, 3, 12, 0, tzinfo=timezone.utc),
+        )
+        assert match is not None
+
+    def test_naive_utc_duty_candidate_with_different_instant_does_not_match(self, track):
+        track.correct(
+            "t1", "2027-01-03T10:30:00", "Asia/Hong_Kong", "occurred", "flight",
+            FLIGHT_PAYLOAD,
+        )
+        match = track.store.get_existing_correction(
+            target_event_id="t1",
+            occurred_at_utc=CORRECTION_OCCURRED_UTC,
+            status="occurred",
+            title="flight",
+            payload=FLIGHT_PAYLOAD,
+            duty_start_utc=datetime(2027, 1, 3, 1, 0),
+            duty_end_utc=datetime(2027, 1, 3, 13, 0),
+        )
+        assert match is None

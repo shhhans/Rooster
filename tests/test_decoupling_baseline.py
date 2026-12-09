@@ -48,7 +48,11 @@ from app.planning.adapter import score as adapter_score
 from app.sleep_model.contracts import SCENARIOS, VERSION as MODEL_VERSION, digest
 from app.planning.evaluation import check_constraints
 
-SOURCE_COMMIT = 'fbe9053e81551603f24e672209d82c2acd23fe84'  # origin of the committed fixture (informational)
+# Historical origin commit of the PRE-rework fixture generation (the era of
+# the hand-authored projection_origin block). Informational only: the live
+# provenance is the `origin.source_commit` each fixture records for itself;
+# this constant is neither verified nor enforced anywhere.
+LEGACY_FIXTURE_ORIGIN = 'fbe9053e81551603f24e672209d82c2acd23fe84'
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_PATH = Path(__file__).resolve().parent / 'fixtures' / 'layer1-planning-baseline.json'
 RTOL = 1e-9
@@ -451,6 +455,11 @@ def _schema_problems(fixture):
     sampling = fixture.get('trace_sampling') or {}
     if sampling.get('max_points') != TRACE_SAMPLE_TARGET or sampling.get('rule') != TRACE_SAMPLING_RULE:
         problems.append('fixture trace_sampling does not match the sampling rule')
+    projection_origin = fixture.get('projection_origin')
+    if not isinstance(projection_origin, dict):
+        problems.append('fixture missing a projection_origin provenance block')
+    elif not (projection_origin.get('note') or projection_origin.get('source_fixture')):
+        problems.append('fixture projection_origin block carries no provenance note or source fixture')
     cases = fixture.get('cases') or {}
     if not cases:
         problems.append('fixture contains no cases')
@@ -830,6 +839,19 @@ def _rebuild(args):
                                  "separators=(',', ':'), allow_nan=False)"}},
         'tolerances': {'rtol': RTOL, 'atol': ATOL},
         'trace_sampling': {'rule': TRACE_SAMPLING_RULE, 'max_points': TRACE_SAMPLE_TARGET},
+        'projection_origin': {
+            'source_fixture': None,
+            'inputs': 'cases are built programmatically by build_cases() in this '
+                      'generator; no external source fixture is read at rebuild time',
+            'projections': {'full': PROJECTION_FULL, 'identity': PROJECTION_IDENTITY,
+                            'trace_sampling_rule': TRACE_SAMPLING_RULE,
+                            'trace_sample_target': TRACE_SAMPLE_TARGET},
+            'note': 'the hand-authored projection_origin block of the original layer1 '
+                    'freeze (derived from tests/fixtures/decoupling-baseline.json, with '
+                    'base_commit and verification file hashes) is historical provenance '
+                    'preserved in the replaced fixture\'s git history; tool-produced '
+                    're-freezes record this block explicitly instead of dropping it.',
+        },
         'cases': entries,
     }
     text = json.dumps(fixture, indent=2, sort_keys=True, allow_nan=False) + '\n'
