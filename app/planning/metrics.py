@@ -4,14 +4,9 @@ from datetime import timedelta
 import numpy as np
 from app.contracts.time import dt, interval, merge, stamp
 from app.sleep_model.api import sleep_hours, phase_markers
+from .scoring import penalty  # single source of truth: scoring.penalty (non-finite-guarded)
 
-
-def penalty(z, config):
-    k, threshold = config['softness'],config['threshold']
-    def q(x):
-        v = (x-threshold)/k
-        return k*(max(v,0)+math.log1p(math.exp(-abs(v))))
-    return (q(z)-q(0))/(q(1)-q(0))
+__all__ = ['penalty', 'measure']
 
 
 def measure(trace, snapshot, sleeps, start, end, config, initial_state):

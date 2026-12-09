@@ -1,12 +1,13 @@
 """Published-equation checks; no exogenous melatonin or direct soporific effect."""
 import math
 
+import numpy as np
 import pytest
 
 from benchmarks.physiology_comparison import run as run_scenarios
-from app.sleep_model.literature import (dbb84_advance, dbb84_feasibility, pr07_rhs,
-                                        pr07_feasibility, simulate_pr07, simulate_dbb84,
-                                        compare_models, threshold_waveform)
+from app.sleep_model.literature import (PR07_VARIANTS, dbb84_advance, dbb84_feasibility,
+                                        pr07_rhs, pr07_feasibility, simulate_pr07,
+                                        simulate_dbb84, compare_models, threshold_waveform)
 
 
 def test_literature_waveform_variants_have_distinct_extrema():
@@ -23,6 +24,92 @@ def test_pr_variants_enforce_documented_ranges():
     assert all(math.isfinite(v) for v in pr07_rhs((0, 0, 12), 2, variant='pr07_biomd917_0_2'))
 
 
+#: (variant, valid boundary drive, first rejected drive) per named variant.
+VARIANT_DRIVE_BOUNDS = [(variant, float(scale), float(scale) + 0.01)
+                        for variant, scale in PR07_VARIANTS.items()]
+
+
+@pytest.mark.parametrize('variant,valid_drive,rejected_drive', VARIANT_DRIVE_BOUNDS)
+def test_pr07_variant_drive_bounds_are_variant_specific(variant, valid_drive, rejected_drive):
+    """The drive range is [0, scale] per variant; below 0, above scale,
+    non-finite drives and unknown variant names are rejected by every
+    PR07 entry point."""
+    # rhs accepts the inclusive upper bound and rejects one step beyond
+    assert all(math.isfinite(v) for v in pr07_rhs((0, 0, 12), valid_drive, variant=variant))
+    with pytest.raises(ValueError):
+        pr07_rhs((0, 0, 12), rejected_drive, variant=variant)
+    with pytest.raises(ValueError):
+        pr07_rhs((0, 0, 12), -0.01, variant=variant)
+    with pytest.raises(ValueError):
+        pr07_rhs((0, 0, 12), float('nan'), variant=variant)
+    # feasibility shares the same bounds and also rejects bad homeostat
+    assert isinstance(pr07_feasibility(12.0, valid_drive, variant=variant), dict)
+    with pytest.raises(ValueError):
+        pr07_feasibility(12.0, rejected_drive, variant=variant)
+    with pytest.raises(ValueError):
+        pr07_feasibility(12.0, valid_drive, variant='unknown_variant')
+    with pytest.raises(ValueError):
+        pr07_feasibility(-1e-9, valid_drive, variant=variant)
+    with pytest.raises(ValueError):
+        pr07_feasibility(float('inf'), valid_drive, variant=variant)
+    # simulation shares the same bounds and grid validation
+    states = simulate_pr07([0.0, 1.0], [valid_drive, valid_drive], (-8.0, 1.0, 12.0),
+                           variant=variant)
+    assert all(math.isfinite(x) for row in states for x in row)
+    with pytest.raises(ValueError):
+        simulate_pr07([0.0, 1.0], [rejected_drive, rejected_drive], (-8.0, 1.0, 12.0),
+                      variant=variant)
+    with pytest.raises(ValueError):
+        simulate_pr07([0.0, 1.0], [valid_drive, valid_drive], (-8.0, 1.0, 12.0),
+                      variant='unknown_variant')
+
+
+@pytest.mark.parametrize('bad_grid', [
+    [0.0],                                # fewer than two points
+    [0.0, 0.0],                           # not strictly increasing
+    [1.0, 0.0],                           # decreasing
+    [0.0, float('nan')],                  # non-finite grid
+])
+def test_simulate_pr07_rejects_invalid_grids(bad_grid):
+    drive = [0.5] * len(bad_grid)
+    with pytest.raises(ValueError):
+        simulate_pr07(bad_grid, drive, (-8.0, 1.0, 12.0))
+
+
+def test_simulate_pr07_rejects_shape_and_value_mismatches():
+    with pytest.raises(ValueError):
+        simulate_pr07([0.0, 1.0], [0.5], (-8.0, 1.0, 12.0))          # drive grid mismatch
+    with pytest.raises(ValueError):
+        simulate_pr07([0.0, 1.0], [0.5, 0.5], (-8.0, 1.0))           # state shape
+    with pytest.raises(ValueError):
+        simulate_pr07([0.0, 1.0], [0.5, float('inf')], (-8.0, 1.0, 12.0))
+    with pytest.raises(ValueError):
+        simulate_pr07([0.0, 1.0], [0.5, 0.5], (float('nan'), 1.0, 12.0))
+
+
+def test_compare_models_rejects_unknown_pr07_variant_and_scales_the_drive():
+    trace = [
+        {'time_utc': '2027-01-01T00:00:00Z', 'C': 0.2, 'S': 0.4, 'asleep': False},
+        {'time_utc': '2027-01-01T01:00:00Z', 'C': 0.3, 'S': 0.4, 'asleep': True},
+    ]
+    with pytest.raises(ValueError):
+        compare_models(trace, pr_initial=(-8, 1, 12), pr_variant='unknown_variant')
+    paper = compare_models(trace, pr_initial=(-8, 1, 12), pr_variant='pr07_paper_0_1')
+    biomd = compare_models(trace, pr_initial=(-8, 1, 12), pr_variant='pr07_biomd917_0_2')
+    # The BIOMD sensitivity variant doubles the circadian drive amplitude, so
+    # for the same sleep-phase projection the wake-promoting drive is lower
+    # (more sleep-like) away from CBTmin and the onset margin is strictly
+    # smaller at every grid point.
+    for paper_row, biomd_row in zip(paper['pr07'], biomd['pr07']):
+        assert biomd_row['onset_margin_mV'] < paper_row['onset_margin_mV']
+
+
+def test_pr07_variant_registry_is_the_single_shared_mapping():
+    """The registry is the one public mapping; entry points and the benchmark
+    must agree on the named variants and their drive scales."""
+    assert PR07_VARIANTS == {'pr07_paper_0_1': 1, 'pr07_biomd917_0_2': 2}
+
+
 def test_dbb84_process_s_published_exponential_recovery():
     # Daan, Beersma and Borbely (1984), normalized S; tau_w=18.2 h, tau_s=4.2 h.
     assert dbb84_advance(0.5, 4.2, asleep=True) == pytest.approx(0.5 / math.e)
@@ -36,6 +123,40 @@ def test_dbb84_thresholds_gate_evening_and_biological_night():
     assert not evening['onset_feasible']
     assert night['onset_feasible']
     assert night['onset_margin'] > evening['onset_margin']
+
+
+def test_same_pressure_evening_wmz_versus_biological_night():
+    """Identical steady-state sleep pressure, different phase: the wake-
+    maintenance zone versus the biological night contrast is purely
+    circadian — the [0, 1] S contribution is stripped on both models."""
+    # DBB84: identical S=0.70; the evening upper threshold exceeds the
+    # biological-night one by exactly the scalar modulation swing
+    # 0.12*((1-2*0.05) - (1-2*1.0)) = 0.228, and the onset margin flips sign.
+    evening = dbb84_feasibility(0.70, 0.05)
+    night = dbb84_feasibility(0.70, 1.0)
+    assert evening['upper_threshold'] - night['upper_threshold'] == pytest.approx(0.228, abs=1e-9)
+    assert evening['onset_margin'] < 0 < night['onset_margin']
+    assert evening['maintenance_margin'] < night['maintenance_margin']
+    # PR07: identical homeostat H; circadian is the wake-promoting drive
+    # (high in the evening WMZ, low at the biological night), so the same
+    # H gives spontaneous onset only in the biological night.
+    evening_pr = pr07_feasibility(22.0, 0.9)
+    night_pr = pr07_feasibility(22.0, 0.05)
+    assert not evening_pr['onset_feasible']
+    assert not evening_pr['sleep_branch_exists']
+    assert evening_pr['wake_branch_exists']
+    assert night_pr['onset_feasible']
+    assert night_pr['wake_branch_exists'] is False
+    assert night_pr['sleep_rate_hz'] is not None and evening_pr['sleep_rate_hz'] is None
+
+
+def test_same_pressure_contrast_holds_across_pressure_levels():
+    """The phase-only contrast is not an artifact of one pressure value."""
+    for pressure in (0.3, 0.55, 0.8):
+        evening = dbb84_feasibility(pressure, 0.05)
+        night = dbb84_feasibility(pressure, 1.0)
+        assert evening['upper_threshold'] > night['upper_threshold']
+        assert evening['onset_margin'] < night['onset_margin']
 
 
 def test_pr07_population_rhs_matches_paper_nominal_parameters():

@@ -16,6 +16,24 @@ import numpy as np
 from .normalize import dt
 
 
+#: Single module-level registry of the named PR07 circadian-drive variants:
+#: the Phillips & Robinson (2007) paper variant drives the wake-promoting C
+#: over [0, 1]; BIOMD0000000917 documents the separately named [0, 2]
+#: sensitivity variant. Values are the drive scale/range shared by every
+#: PR07 entry point (``pr07_rhs``, ``simulate_pr07``, ``pr07_feasibility``
+#: and ``compare_models``); import this mapping instead of rebuilding it.
+PR07_VARIANTS = {'pr07_paper_0_1': 1, 'pr07_biomd917_0_2': 2}
+
+
+def _pr07_wake_drive(homeostat_nM, c_sleep, scale):
+    """Fast-subsystem wake drive ``0.19*H - 6.3*C`` at the variant's scale.
+
+    ``c_sleep`` is the [0, 1] sleep-phase projection (one at modeled CBTmin);
+    PR07 receives the wake-promoting drive ``scale*(1 - c_sleep)``.
+    """
+    return .19 * homeostat_nM - 6.3 * scale * (1 - c_sleep)
+
+
 def threshold_waveform(phase_rad, *, variant='dbb84_original'):
     """Five harmonics aligned to minimum at oscillator phase pi.
 
@@ -109,8 +127,8 @@ def pr07_rhs(state, circadian, *, variant='pr07_paper_0_1'):
     vv, vm, homeostat = state
     if not all(math.isfinite(x) for x in (vv, vm, homeostat, circadian)):
         raise ValueError('non-finite state or circadian drive')
-    bounds = {'pr07_paper_0_1': 1, 'pr07_biomd917_0_2': 2}
-    if variant not in bounds or not 0 <= circadian <= bounds[variant]:
+    bound = PR07_VARIANTS.get(variant)
+    if bound is None or not 0 <= circadian <= bound:
         raise ValueError('circadian drive outside variant range')
     qv = 100 * expit((vv - 10) / 3)
     qm = 100 * expit((vm - 10) / 3)
@@ -153,11 +171,11 @@ def simulate_pr07(hours, circadian, initial_state, *, rtol=1e-7, atol=1e-9, vari
     times = np.asarray(hours, dtype=float)
     drive = np.asarray(circadian, dtype=float)
     state = np.asarray(initial_state, dtype=float)
-    bounds = {'pr07_paper_0_1': 1, 'pr07_biomd917_0_2': 2}
-    if (variant not in bounds or times.ndim != 1 or len(times) < 2 or drive.shape != times.shape
+    bound = PR07_VARIANTS.get(variant)
+    if (bound is None or times.ndim != 1 or len(times) < 2 or drive.shape != times.shape
             or state.shape != (3,) or not np.isfinite(times).all()
             or not np.isfinite(drive).all() or not np.isfinite(state).all()
-            or np.any(np.diff(times) <= 0) or np.any((drive < 0) | (drive > bounds.get(variant, 0)))):
+            or np.any(np.diff(times) <= 0) or np.any((drive < 0) | (drive > bound))):
         raise ValueError('invalid PR07 integration input')
     sol = solve_ivp(lambda t, y: pr07_rhs(y, float(np.interp(t, times, drive)), variant=variant),
                     (times[0], times[-1]), state, t_eval=times,
@@ -209,18 +227,20 @@ def compare_models(trace, *, pr_initial, melatonin_trace=None, pr_variant='pr07_
     dbb = simulate_dbb84(hours, circadian, [point['asleep'] for point in trace[:-1]],
                          initial_pressure=trace[0]['S'], phase_angles=angles, variant=dbb_variant)
     # PR07 C is a wake-promoting drive; the input C above peaks at CBT minimum.
-    scale = {'pr07_paper_0_1': 1, 'pr07_biomd917_0_2': 2}.get(pr_variant)
+    scale = PR07_VARIANTS.get(pr_variant)
     if scale is None:
         raise ValueError('unknown PR07 variant')
     states = simulate_pr07(hours, [scale * (1 - value) for value in circadian], pr_initial, variant=pr_variant)
     lower, upper = _pr07_switch_drives()
+    drives = [_pr07_wake_drive(h, c, scale)
+              for (_, _, h), c in zip(states, circadian)]
     return {'time_utc': [point['time_utc'] for point in trace], 'circadian': circadian,
             'oscillator': oscillator, 'dbb84': dbb,
             'pr07': [{'V_v_mV': vv, 'V_m_mV': vm, 'H_nM': h,
-                      'onset_feasible': bool(.19*h - 6.3*scale*(1-c) > upper),
-                      'sleep_branch_exists': bool(.19*h - 6.3*scale*(1-c) > lower),
-                      'onset_margin_mV': float(.19*h - 6.3*scale*(1-c) - upper)}
-                     for (vv, vm, h), c in zip(states, circadian)],
+                      'onset_feasible': bool(drive > upper),
+                      'sleep_branch_exists': bool(drive > lower),
+                      'onset_margin_mV': float(drive - upper)}
+                     for ((vv, vm, h), drive) in zip(states, drives)],
             'pr07_forcing': 'autonomous'}
 
 
@@ -231,8 +251,8 @@ def pr07_feasibility(homeostat, circadian, *, variant='pr07_paper_0_1'):
     exist in the bistable region but needs a perturbation to leave wake; this
     stationary-branch calculation does not predict a forced transition.
     """
-    bounds = {'pr07_paper_0_1': 1, 'pr07_biomd917_0_2': 2}
-    if variant not in bounds or not math.isfinite(homeostat) or homeostat < 0 or not 0 <= circadian <= bounds[variant]:
+    if (variant not in PR07_VARIANTS or not math.isfinite(homeostat) or homeostat < 0
+            or not 0 <= circadian <= PR07_VARIANTS[variant]):
         raise ValueError('invalid drive')
 
     def value(vv):
