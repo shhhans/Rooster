@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import timedelta
 
 from . import pipeline
-from .contracts import (PHYSIOLOGICAL_DEFAULTS, VERSION, compatibility_configuration,
+from .contracts import (VERSION, compatibility_configuration,
                         digest, physiological_configuration)
 from .homeostat import advance as _homeostat_advance
 from .literature import compare_models, dbb84_feasibility, pr07_feasibility
@@ -20,6 +20,22 @@ from .sleep_forecast import sleep_hours
 from .simulation import phase_markers
 
 API_VERSION = 'rooster-sleep-model-api-v1'
+
+#: Explicit public surface of the physiological API. The three literature
+#: feasibility entry points are deliberate re-exports (published-equation
+#: checks over the shared literature module), not implementation leakage.
+__all__ = [
+    'API_VERSION',
+    # lifecycle / simulation surface
+    'compute', 'initialize', 'advance_state', 'concatenate_traces',
+    # search-component physiological helpers
+    'advance_pressure', 'advance_inertia', 'forecast_sleep_opportunities',
+    'sleep_hours', 'phase_markers',
+    # component selection and units
+    'resolve_components', 'COMPONENT_DEPENDENCIES', 'DEFAULT_COMPONENTS', 'UNITS',
+    # published-equation feasibility re-exports (app.sleep_model.literature)
+    'compare_models', 'dbb84_feasibility', 'pr07_feasibility',
+]
 
 
 def forecast_sleep_opportunities(opportunities, *, config=None):
@@ -49,6 +65,15 @@ UNITS = {
     'C': 'dimensionless circadian phase factor in [0, 1] (None while oscillator amplitude < 1e-3)',
     'phase_rad': 'radians', 'amplitude': 'dimensionless', 'light_lux': 'photopic lux',
     'time_utc': 'UTC ISO-8601 instant',
+    # dbb84_feasibility numeric margins/thresholds (process-S units)
+    'onset_margin': 'dimensionless process-S margin (pressure minus upper threshold)',
+    'maintenance_margin': 'dimensionless process-S margin (pressure minus lower threshold)',
+    'upper_threshold': 'dimensionless upper sleep-onset threshold',
+    'lower_threshold': 'dimensionless lower sleep-maintenance threshold',
+    # pr07_feasibility / compare_models PR07 numeric outputs
+    'onset_margin_mV': 'mV',
+    'V_v_mV': 'mV', 'V_m_mV': 'mV', 'H_nM': 'nM',
+    'sleep_rate_hz': 'spikes per second', 'wake_rate_hz': 'spikes per second',
 }
 
 _PHYSIOLOGY_ASSUMPTIONS = [

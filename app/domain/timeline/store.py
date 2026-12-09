@@ -269,6 +269,32 @@ class EventStore:
                     self._conn.execute(f'ALTER TABLE events ADD COLUMN {name} {definition}')
             self._conn.execute("UPDATE events SET source='system' WHERE source='roster'")
             self._conn.execute("UPDATE events SET realization='actual' WHERE status='occurred'")
+            # Backfill legacy NULL duty columns for flight events. Corrections
+            # written before duty persistence left flight rows with NULL
+            # duty_start_utc/duty_end_utc even though the payload declared
+            # the boundaries; derive them from the payload so content
+            # idempotency and downstream duty consumers keep working on
+            # legacy databases. Rows whose payload declares no (parseable)
+            # duty boundaries legitimately keep their NULL columns.
+            for row in self._conn.execute(
+                    "SELECT event_id, payload, duty_start_utc, duty_end_utc FROM events "
+                    "WHERE track='schedule' AND title='flight' "
+                    "AND (duty_start_utc IS NULL OR duty_end_utc IS NULL)").fetchall():
+                try:
+                    payload = json.loads(row['payload'] or '{}')
+                except ValueError:
+                    continue
+                updates = {}
+                for column in ('duty_start_utc', 'duty_end_utc'):
+                    if row[column] is None:
+                        derived = _legacy_payload_duty(payload.get(column))
+                        if derived is not None:
+                            updates[column] = derived
+                if updates:
+                    self._conn.execute(
+                        'UPDATE events SET ' + ', '.join(name + '=?' for name in updates)
+                        + ' WHERE event_id=?',
+                        (*updates.values(), row['event_id']))
             self._conn.execute(
                 'INSERT OR IGNORE INTO event_lineage(child_id, parent_id, created_at) '
                 'SELECT child.event_id, parent.event_id, child.created_at FROM events child '
@@ -542,12 +568,23 @@ class EventStore:
         status: str,
         title: str,
         payload: Dict[str, Any],
+        duty_start_utc: Optional[datetime] = None,
+        duty_end_utc: Optional[datetime] = None,
     ) -> Optional[ScheduleEvent]:
         """Find an existing correction whose content matches the candidate.
 
         Content equality is checked on (occurred_at_utc, status, title,
-        payload). The payload is compared via JSON normalization to ignore
-        key ordering and trivial whitespace differences.
+        payload, duty_start_utc, duty_end_utc). The payload is compared
+        via JSON normalization to ignore key ordering and trivial
+        whitespace differences.
+
+        Duty columns compare per ``_duty_column_matches``: a stored NULL
+        column (legacy rows written before duty persistence, or flights
+        whose payload declares no duty boundaries) is compatible with any
+        candidate value, while a stored non-NULL column must equal the
+        candidate instant after UTC ISO-Z normalization on both sides —
+        so newly written rows keep strict duty-boundary matching and
+        genuinely different boundaries never dedupe to one successor.
         """
         with self._lock:
             rows = self._conn.execute(
@@ -561,6 +598,8 @@ class EventStore:
                     and e.status == status
                     and e.title == title
                     and json.dumps(e.payload or {}, sort_keys=True) == candidate_payload_json
+                    and _duty_column_matches(e.duty_start_utc, duty_start_utc)
+                    and _duty_column_matches(e.duty_end_utc, duty_end_utc)
                 ):
                     return e
             return None
@@ -618,6 +657,42 @@ def _iso_z(dt: datetime) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _legacy_payload_duty(payload_value: Any) -> Optional[str]:
+    """Derive a storable duty instant from a legacy payload duty string.
+
+    Returns the normalized UTC ISO-Z string, or ``None`` when the payload
+    does not declare a parseable timezone-aware duty boundary (legacy
+    payloads without duty keys keep their NULL columns).
+    """
+    if not isinstance(payload_value, str) or not payload_value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(payload_value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return _iso_z(parsed)
+
+
+def _duty_column_matches(stored: Optional[datetime], candidate: Optional[datetime]) -> bool:
+    """Compare one stored duty column against the candidate instant.
+
+    Legacy rows written before duty persistence carry NULL duty columns
+    even when their payload declares the boundaries, so a stored ``NULL``
+    is compatible with any candidate value (payload equality already pins
+    the declared boundaries). Rows with a non-NULL stored column compare
+    strictly, after UTC ISO-Z normalization on both sides: equivalent
+    spellings (naive UTC, ``+00:00``, ``Z``, other zones) match while
+    genuinely different instants do not.
+    """
+    if stored is None:
+        return True
+    if candidate is None:
+        return False
+    return _iso_z(stored) == _iso_z(candidate)
 
 
 def new_event_id() -> str:

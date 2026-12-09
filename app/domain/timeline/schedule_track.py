@@ -209,14 +209,19 @@ class ScheduleTrack:
         # for this target already exists, return it unchanged.
         # Need occurred_at_utc to compare; resolve now.
         occurred_at_utc = _resolve_occurred_at(occurred_at, timezone)
+        # Flight duty boundaries are derived from the payload exactly as in
+        # ingest(); they participate in the content idempotency check and
+        # are persisted onto the successor like any other event dimension.
+        duty_start_utc = _duty_instant(payload, 'duty_start_utc') if title == 'flight' else None
+        duty_end_utc = _duty_instant(payload, 'duty_end_utc') if title == 'flight' else None
         existing_correction = self.store.get_existing_correction(
             target_event_id=event_id,
             occurred_at_utc=occurred_at_utc,
             status=status,
             title=title,
             payload=payload,
-            duty_start_utc=_duty_instant(payload, 'duty_start_utc') if title == 'flight' else None,
-            duty_end_utc=_duty_instant(payload, 'duty_end_utc') if title == 'flight' else None,
+            duty_start_utc=duty_start_utc,
+            duty_end_utc=duty_end_utc,
         )
         if existing_correction is not None:
             return existing_correction
@@ -254,6 +259,8 @@ class ScheduleTrack:
             realization='actual' if status == 'occurred' else 'planned',
             title=title,
             payload=payload,
+            duty_start_utc=duty_start_utc,
+            duty_end_utc=duty_end_utc,
             supersedes=event_id,
             superseded_by=None,
             retracted=False,

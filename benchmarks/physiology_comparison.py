@@ -20,9 +20,9 @@ from scipy.signal import find_peaks
 
 from app.sleep_model import circadian, melatonin
 from app.sleep_model.contracts import physiological_configuration
-from app.sleep_model.literature import (dbb84_advance, dbb84_feasibility,
-                                        pr07_feasibility, simulate_dbb84,
-                                        simulate_pr07)
+from app.sleep_model.literature import (PR07_VARIANTS, dbb84_advance,
+                                        dbb84_feasibility, pr07_feasibility,
+                                        simulate_dbb84, simulate_pr07)
 
 
 def run():
@@ -127,7 +127,7 @@ def run():
                           'dbb_extreme_240h_wake': dbb84_advance(.5, 240, asleep=False)},
             'simulation_ms_45_days': {'dbb84': dbb_ms, 'pr07': pr_ms},
             'simulation_ms_one_day': {'dbb84': dbb_day_ms, 'pr07': pr_day_ms}}
-        for variant, scale in [('pr07_paper_0_1', 1), ('pr07_biomd917_0_2', 2)]:
+        for variant, scale in PR07_VARIANTS.items():
             states = np.asarray(simulate_pr07(hours, scale*(1-c), (-8., 1., 12.), variant=variant))
             sleeping = states[:, 0] > states[:, 1]
             onsets = [i for i in range(1, switch) if sleeping[i] and not sleeping[i-1]]

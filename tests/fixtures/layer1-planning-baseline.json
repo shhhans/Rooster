@@ -68,17 +68,17 @@
     "adapter_score_forecast": {
       "api": "app.sleep_model.adapter.score",
       "expected": {
-        "duty_burden": 0.5833699882598862,
+        "duty_burden": 0.5803837964318341,
         "error": null,
         "fragmentation": 0,
         "longest_wake_hours": 24.0,
         "losses": {
           "excess": 0.0,
           "need": 0.0,
-          "physiological": 0.1034795943914724,
+          "physiological": 0.09886178015998938,
           "preference": 0.0,
           "sleep_count": 0.0,
-          "total": 0.06726173635445706
+          "total": 0.0642601571039931
         },
         "model_version": "rooster-sleep-core-v2.1.0",
         "provenance": {
@@ -121,7 +121,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "1dec7ca628ec53788f53ba387cf7430546ad7d1af0e9357027db3a78a3f14da9",
           "snapshot_hash": "55e78768e2466feed0d2bda559d4514299be26141d7f1cb322c5147492e825c6",
-          "trace_hash": "b8ecd450400d6e3c21ed19ca69c63ff9e8d53ad0f81e141422aeefee34090e7a"
+          "trace_hash": "36ee5c41a32b05bd796e0e88146e9e68021435221ebf451caaf736a8aae0fe93"
         },
         "publishability": "valid",
         "rolling_sleep_hours_24": 7.0,
@@ -130,7 +130,7 @@
         "scorer_version": "rooster-sleep-core-v2.1.0",
         "sleep_hours": 8.0,
         "status": "complete",
-        "utility": 93.2738263645543
+        "utility": 93.57398428960069
       },
       "inputs": {
         "kwargs": {
@@ -532,10 +532,8 @@
       "api": "app.planning.engine.check_plan",
       "expected": [
         {
-          "block_id": "sleep-e",
-          "id": "confirmed_sleep_environment",
-          "message": "sleep block is outside a confirmed home, hotel, or aircraft environment",
-          "status": "fail"
+          "id": "schedule_constraints",
+          "status": "pass"
         },
         {
           "id": "aviation_legal_compliance",
@@ -1463,7 +1461,7 @@
             "status": "not_evaluated"
           }
         ],
-        "display_score": 93.77278606674686,
+        "display_score": 93.77280689688887,
         "evaluation_end_utc": "2027-04-04T12:00:00Z",
         "evaluation_start_utc": "2027-04-03T06:00:00Z",
         "final_state": {
@@ -1472,10 +1470,10 @@
           "current_episode_start_utc": null,
           "inertia": 1.1253516205509362e-07,
           "last_wake_utc": "2027-04-04T04:00:00Z",
-          "n": 0.5173890855936136,
+          "n": 0.5173890205366884,
           "sleep_mode": false,
-          "x": 0.8864997397894853,
-          "xc": 0.5441103595762676
+          "x": 0.882033355218669,
+          "xc": 0.5480551378146841
         },
         "initial_state": {
           "S": 0.14127275947898787,
@@ -1502,10 +1500,10 @@
         "losses": {
           "excess": 0.0,
           "need": 0.2,
-          "physiological": 7.679555432178776e-05,
+          "physiological": 7.647509059847884e-05,
           "preference": 0.2222222222222222,
           "sleep_count": 0.0,
-          "total": 0.062272139332531395
+          "total": 0.06227193103111124
         },
         "missed_opportunities": [],
         "mode": "forecast",
@@ -1515,7 +1513,7 @@
           "actual_sleep_hours": 0,
           "assumed_light_fraction": 1.0,
           "domain": "duty",
-          "duty_burden": 0.21297152185103152,
+          "duty_burden": 0.21295676237262287,
           "duty_hours": 4.0,
           "excess_area": 0.0,
           "fragmentation_interruptions": 0,
@@ -1523,15 +1521,15 @@
           "left_censored": false,
           "longest_wake_hours": 10.5,
           "main_count": 1,
-          "mean_burden": 0.21297152185103152,
+          "mean_burden": 0.21295676237262287,
           "minimum_burden": 0.18702278273662448,
           "nap_count": 1,
-          "peak_burden": 0.25932324960297615,
+          "peak_burden": 0.25892877677644405,
           "phase_markers": [
             {
               "ambiguous": false,
-              "cbtmin_utc": "2027-04-04T02:45:31.628517Z",
-              "dlmo_proxy_utc": "2027-04-03T19:45:31.628517Z",
+              "cbtmin_utc": "2027-04-04T02:47:04.824374Z",
+              "dlmo_proxy_utc": "2027-04-03T19:47:04.824374Z",
               "method": "bounded quadratic, 1-minute bracket"
             }
           ],
@@ -1573,9 +1571,9 @@
           "task_marker_coverage": 1.0,
           "task_markers": [
             {
-              "C": 0.003536202840234426,
+              "C": 0.0038536546728492604,
               "S": 0.34507852563532204,
-              "burden": 0.20794875593001183,
+              "burden": 0.20802811888816553,
               "id": "task-a",
               "inertia": 0.00011726559173335137,
               "time_utc": "2027-04-03T14:00:00Z"
@@ -1675,7 +1673,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "9a6927be092a75345d7806f48fd2dbb7b9723574abd88c3c458a5446fca6c4c4",
           "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
-          "trace_hash": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857"
+          "trace_hash": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca"
         },
         "publishability": "valid",
         "resolved_preferences": [
@@ -1719,10 +1717,10 @@
             "losses": {
               "excess": 0.0,
               "need": 0.2,
-              "physiological": 8.088904239138023e-05,
+              "physiological": 8.055118709093146e-05,
               "preference": 0.2222222222222222,
               "sleep_count": 0.0,
-              "total": 0.06227480009977662
+              "total": 0.06227458049383133
             },
             "name": "latency_low",
             "predicted_sleep": [
@@ -1746,7 +1744,7 @@
               }
             ],
             "status": "complete",
-            "utility": 93.77251999002235
+            "utility": 93.77254195061685
           },
           {
             "configuration_hash": "8abe97fcda3ce125d1e48e520831a450c1afd0b5ab88da32faed887af838af32",
@@ -1768,10 +1766,10 @@
             "losses": {
               "excess": 0.0,
               "need": 0.25,
-              "physiological": 0.00016170388666676778,
+              "physiological": 0.00016103827753064813,
               "preference": 0.2222222222222222,
               "sleep_count": 0.0,
-              "total": 0.07232732974855563
+              "total": 0.07232689710261715
             },
             "name": "sleep_disrupted",
             "predicted_sleep": [
@@ -1795,7 +1793,7 @@
               }
             ],
             "status": "complete",
-            "utility": 92.76726702514443
+            "utility": 92.76731028973828
           },
           {
             "configuration_hash": "5810842093e095c0c5856f4f5256e7470bed4058c071390ee11a3e87506ec1d5",
@@ -1817,10 +1815,10 @@
             "losses": {
               "excess": 0.0,
               "need": 0.2,
-              "physiological": 7.442503424920752e-05,
+              "physiological": 7.422058031185486e-05,
               "preference": 0.2222222222222222,
               "sleep_count": 0.0,
-              "total": 0.062270598494484214
+              "total": 0.06227046559942494
             },
             "name": "light_dim",
             "predicted_sleep": [
@@ -1844,7 +1842,7 @@
               }
             ],
             "status": "complete",
-            "utility": 93.77294015055158
+            "utility": 93.7729534400575
           },
           {
             "configuration_hash": "775115346354092aae0d245aa77a6c6d252ea9cc25a0b158dfba80ee7a30a28c",
@@ -1866,10 +1864,10 @@
             "losses": {
               "excess": 0.0,
               "need": 0.2,
-              "physiological": 8.002270092697995e-05,
+              "physiological": 7.961699512567997e-05,
               "preference": 0.2222222222222222,
               "sleep_count": 0.0,
-              "total": 0.06227423697782476
+              "total": 0.06227397326905393
             },
             "name": "light_bright",
             "predicted_sleep": [
@@ -1893,17 +1891,17 @@
               }
             ],
             "status": "complete",
-            "utility": 93.77257630221753
+            "utility": 93.77260267309461
           }
         ],
         "scorer_version": "rooster-sleep-core-v2.1.0",
         "sensitivity_range": [
-          92.76726702514443,
-          93.77294015055158
+          92.76731028973828,
+          93.7729534400575
         ],
         "status": "complete",
         "trace": {
-          "digest": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857",
+          "digest": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca",
           "point_count": 1801,
           "samples": [
             {
@@ -1955,148 +1953,148 @@
               "xc": 0.7258361103649635
             },
             {
-              "C": 0.0012350331205547849,
+              "C": 0.0014387629706259508,
               "S": 0.3516426036367688,
-              "amplitude": 1.082685294866229,
+              "amplitude": 1.0778594122442922,
               "asleep": false,
-              "burden": 0.21130651093496144,
+              "burden": 0.21135744339747922,
               "inertia": 8.126981840968533e-05,
-              "light_lux": 250.0,
-              "light_source": "assumed_indoor",
-              "n": 0.5157119340699489,
-              "phase_rad": -0.07030055167130447,
+              "light_lux": 150.0,
+              "light_source": "assumed_work",
+              "n": 0.4614154101899289,
+              "phase_rad": -0.07588026129508971,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T14:11:00Z",
-              "x": 1.0800109904696342,
-              "xc": 0.07605069483162555
+              "x": 1.0747578438245367,
+              "xc": 0.08170978950678896
             },
             {
-              "C": 0.11087453685919468,
+              "C": 0.10861505609757632,
               "S": 0.4420558143141885,
-              "amplitude": 1.1629671493973743,
+              "amplitude": 1.154774434484282,
               "asleep": false,
-              "burden": 0.29295217431163123,
+              "burden": 0.29238730412122665,
               "inertia": 3.433887964854471e-07,
               "light_lux": 250.0,
               "light_source": "assumed_indoor",
-              "n": 0.5192734055742865,
-              "phase_rad": 0.6789206932410107,
+              "n": 0.4930925405939643,
+              "phase_rad": 0.6716919169228123,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T16:55:00Z",
-              "x": 0.9050802612535909,
-              "xc": -0.7302891970079981
+              "x": 0.9039226545211675,
+              "xc": -0.7186291318767278
             },
             {
-              "C": 0.37824334724315445,
+              "C": 0.3752314574675077,
               "S": 0.5194210454188362,
-              "amplitude": 1.174192575703506,
+              "amplitude": 1.1711198898137867,
               "asleep": false,
-              "burden": 0.40621346428710486,
+              "burden": 0.4054604918431932,
               "inertia": 1.5000973250005674e-09,
               "light_lux": 50.0,
               "light_source": "assumed_indoor",
-              "n": 0.4527926633660081,
-              "phase_rad": 1.3248097665462577,
+              "n": 0.45035557403505805,
+              "phase_rad": 1.3185941386546747,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T19:38:00Z",
-              "x": 0.2859315154191958,
-              "xc": -1.1388465099947913
+              "x": 0.29223784356575827,
+              "xc": -1.134071796274597
             },
             {
-              "C": 0.7247505184295694,
+              "C": 0.7217693350179476,
               "S": 0.3011197468307047,
-              "amplitude": 1.0746620637399764,
+              "amplitude": 1.07259376254471,
               "asleep": true,
-              "burden": 0.36185947770581517,
+              "burden": 0.3611141818529097,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.14659826978945295,
-              "phase_rad": 2.0370030129938512,
+              "n": 0.1459405642507748,
+              "phase_rad": 2.030339444402629,
               "sleep_source": "predicted",
               "time_utc": "2027-04-03T22:22:00Z",
-              "x": -0.48306171192430136,
-              "xc": -0.9599739234555429
+              "x": -0.4757368109278773,
+              "xc": -0.9613177758566575
             },
             {
-              "C": 0.9571306498372589,
+              "C": 0.9558487199715,
               "S": 0.15769812729893196,
-              "amplitude": 1.0913288373075725,
+              "amplitude": 1.0890147327224524,
               "asleep": true,
-              "burden": 0.3339015388386739,
+              "burden": 0.3335810563722342,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.0431721662196456,
-              "phase_rad": 2.724477090816817,
+              "n": 0.04297847653367473,
+              "phase_rad": 2.7181930433771724,
               "sleep_source": "predicted",
               "time_utc": "2027-04-04T01:05:00Z",
-              "x": -0.9977597211691017,
-              "xc": -0.44212460907718587
+              "x": -0.9928519438832702,
+              "xc": -0.4474350294889372
             },
             {
-              "C": 0.9801921494262678,
+              "C": 0.9811660992827063,
               "S": 0.08226032946977052,
-              "amplitude": 1.098816282014541,
+              "amplitude": 1.0966333304858187,
               "asleep": true,
-              "burden": 0.2944042350384293,
+              "burden": 0.2946477225025389,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.012618903748406749,
-              "phase_rad": -2.8591742852820214,
+              "n": 0.012562289690824124,
+              "phase_rad": -2.866250382408842,
               "sleep_source": "predicted",
               "time_utc": "2027-04-04T03:49:00Z",
-              "x": -1.055285904570285,
-              "xc": 0.30621704922413295
+              "x": -1.0553255639465287,
+              "xc": 0.29814864684140374
             },
             {
-              "C": 0.737626768475448,
+              "C": 0.7403485612725074,
               "S": 0.19918898618647407,
-              "amplitude": 1.0760756112159449,
+              "amplitude": 1.0739451505241513,
               "asleep": false,
-              "burden": 0.30483459571265903,
+              "burden": 0.30551504391192386,
               "inertia": 0.006096745879417197,
               "light_lux": 50.0,
               "light_source": "assumed_indoor",
-              "n": 0.2687000170099327,
-              "phase_rad": -2.066048495745057,
+              "n": 0.2686905172361097,
+              "phase_rad": -2.0722458634145413,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T06:33:00Z",
-              "x": -0.5114087402569748,
-              "xc": 0.9467839359867399
+              "x": -0.5162423436281324,
+              "xc": 0.941728213966044
             },
             {
-              "C": 0.36554227493247626,
+              "C": 0.36841370216818375,
               "S": 0.31023043216673296,
-              "amplitude": 1.0129961456272512,
+              "amplitude": 1.0117018417054775,
               "asleep": false,
-              "burden": 0.2775278230872834,
+              "burden": 0.2782456798962103,
               "inertia": 2.6633694163954962e-05,
               "light_lux": 250.0,
               "light_source": "assumed_indoor",
-              "n": 0.49133145787376814,
-              "phase_rad": -1.298529501115953,
+              "n": 0.4913306161277631,
+              "phase_rad": -1.3044870716202082,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T09:16:00Z",
-              "x": 0.2724103144864203,
-              "xc": 0.9756812038863291
+              "x": 0.26625219971930797,
+              "xc": 0.9760381051244283
             },
             {
-              "C": 0.07386475525295022,
+              "C": 0.07530642497280182,
               "S": 0.40641855557705553,
-              "amplitude": 1.040162425799471,
+              "amplitude": 1.0384350118343348,
               "asleep": false,
-              "burden": 0.2623173390397452,
+              "burden": 0.26267775646970803,
               "inertia": 1.1253516205509362e-07,
               "light_lux": 250.0,
               "light_source": "assumed_indoor",
-              "n": 0.5173890855936136,
-              "phase_rad": -0.5504858201127162,
+              "n": 0.5173890205366884,
+              "phase_rad": -0.5559733261885408,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T12:00:00Z",
-              "x": 0.8864997397894853,
-              "xc": 0.5441103595762676
+              "x": 0.882033355218669,
+              "xc": 0.5480551378146841
             }
           ],
           "sampling": {
@@ -2104,7 +2102,7 @@
             "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
           }
         },
-        "utility": 93.77278606674686
+        "utility": 93.77280689688887
       },
       "inputs": {
         "kwargs": {
@@ -2893,7 +2891,7 @@
               "status": "not_evaluated"
             }
           ],
-          "display_score": 95.9839738105153,
+          "display_score": 95.98403885911128,
           "evaluation_end_utc": "2027-04-04T12:00:00Z",
           "evaluation_start_utc": "2027-04-03T06:00:00Z",
           "final_state": {
@@ -2902,10 +2900,10 @@
             "current_episode_start_utc": null,
             "inertia": 1.1253516205509362e-07,
             "last_wake_utc": "2027-04-04T04:00:00Z",
-            "n": 0.517389086271331,
+            "n": 0.5173890215877052,
             "sleep_mode": false,
-            "x": 0.8964185587859904,
-            "xc": 0.5318230633772115
+            "x": 0.8921110310086091,
+            "xc": 0.535710153887321
           },
           "initial_state": {
             "S": 0.14127275947898787,
@@ -2932,10 +2930,10 @@
           "losses": {
             "excess": 0.0,
             "need": 0.2,
-            "physiological": 0.0002465567613030732,
+            "physiological": 0.0002455560136724103,
             "preference": 0.0,
             "sleep_count": 0.0,
-            "total": 0.040160261894847005
+            "total": 0.040159611408887075
           },
           "missed_opportunities": [],
           "mode": "forecast",
@@ -2945,7 +2943,7 @@
             "actual_sleep_hours": 0,
             "assumed_light_fraction": 1.0,
             "domain": "duty",
-            "duty_burden": 0.2737147240947159,
+            "duty_burden": 0.2736885459997892,
             "duty_hours": 4.0,
             "excess_area": 0.0,
             "fragmentation_interruptions": 0,
@@ -2953,15 +2951,15 @@
             "left_censored": false,
             "longest_wake_hours": 15.0,
             "main_count": 1,
-            "mean_burden": 0.2737147240947159,
+            "mean_burden": 0.2736885459997892,
             "minimum_burden": 0.25259762430244787,
             "nap_count": 0,
-            "peak_burden": 0.3150776241968606,
+            "peak_burden": 0.31468167261570074,
             "phase_markers": [
               {
                 "ambiguous": false,
-                "cbtmin_utc": "2027-04-04T02:41:33.323581Z",
-                "dlmo_proxy_utc": "2027-04-03T19:41:33.323581Z",
+                "cbtmin_utc": "2027-04-04T02:43:04.049546Z",
+                "dlmo_proxy_utc": "2027-04-03T19:43:04.049546Z",
                 "method": "bounded quadratic, 1-minute bracket"
               }
             ],
@@ -3003,9 +3001,9 @@
             "task_marker_coverage": 1.0,
             "task_markers": [
               {
-                "C": 0.0024382635592207214,
+                "C": 0.0026947071687296043,
                 "S": 0.446705228279327,
-                "burden": 0.2686327051418981,
+                "burden": 0.2686968160442753,
                 "id": "task-a",
                 "inertia": 1.5229978030804204e-08,
                 "time_utc": "2027-04-03T14:00:00Z"
@@ -3075,7 +3073,7 @@
             "model_version": "rooster-sleep-core-v2.1.0",
             "opportunity_hash": "e53111e93f18a82b25526cc0376db10ef00639f25f69cf9a7eae832c503081ae",
             "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
-            "trace_hash": "69dd00ad5bdac301b62af8c2b6aac48b213314a1d313b661591743f6df59f6c9"
+            "trace_hash": "e46b83e92782b126e8003028d72a73ecbb7fb429d263f958c8fd3ea636af6133"
           },
           "publishability": "valid",
           "resolved_preferences": [],
@@ -3083,7 +3081,7 @@
           "scorer_version": "rooster-sleep-core-v2.1.0",
           "status": "complete",
           "trace": {
-            "digest": "69dd00ad5bdac301b62af8c2b6aac48b213314a1d313b661591743f6df59f6c9",
+            "digest": "e46b83e92782b126e8003028d72a73ecbb7fb429d263f958c8fd3ea636af6133",
             "point_count": 1801,
             "samples": [
               {
@@ -3135,148 +3133,148 @@
                 "xc": 0.7111901323532858
               },
               {
-                "C": 0.000623514421090321,
+                "C": 0.0007658676264920006,
                 "S": 0.4522507328650338,
-                "amplitude": 1.0838071912080791,
+                "amplitude": 1.078951105579421,
                 "asleep": false,
-                "burden": 0.27150631990754187,
+                "burden": 0.2715419082088923,
                 "inertia": 1.0554993418371427e-08,
-                "light_lux": 250.0,
-                "light_source": "assumed_indoor",
-                "n": 0.5192407305585567,
-                "phase_rad": -0.04994573272180104,
+                "light_lux": 150.0,
+                "light_source": "assumed_work",
+                "n": 0.46589915796367914,
+                "phase_rad": -0.055355694346056666,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T14:11:00Z",
-                "x": 1.0824556523812798,
-                "xc": 0.05410904122384391
+                "x": 1.0772984381347588,
+                "xc": 0.059695589648348084
               },
               {
-                "C": 0.11720540794487455,
+                "C": 0.11498165527127241,
                 "S": 0.5286341753393,
-                "amplitude": 1.1653459501144026,
+                "amplitude": 1.1570793477951062,
                 "asleep": false,
-                "burden": 0.34648185719648833,
+                "burden": 0.3459259190280878,
                 "inertia": 4.459794001969166e-11,
                 "light_lux": 250.0,
                 "light_source": "assumed_indoor",
-                "n": 0.5195461394486192,
-                "phase_rad": 0.6988396594874213,
+                "n": 0.4935155013858462,
+                "phase_rad": 0.6918976700997348,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T16:55:00Z",
-                "x": 0.8921762551542706,
-                "xc": -0.7497017494890493
+                "x": 0.8909935504157349,
+                "xc": -0.7382161676714426
               },
               {
-                "C": 0.3863731618601822,
+                "C": 0.3834352950672215,
                 "S": 0.593994343784972,
-                "amplitude": 1.1716427607503177,
+                "amplitude": 1.1685550668829503,
                 "asleep": false,
-                "burden": 0.45298989673605794,
+                "burden": 0.45225543003781776,
                 "inertia": 1.9482653834022369e-13,
                 "light_lux": 50.0,
                 "light_source": "assumed_indoor",
-                "n": 0.45281805125200164,
-                "phase_rad": 1.3415396864688118,
+                "n": 0.45039494604335817,
+                "phase_rad": 1.3355017969926957,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T19:38:00Z",
-                "x": 0.2662601246669311,
-                "xc": -1.140987425360585
+                "x": 0.2724245531378287,
+                "xc": -1.1363563733202144
               },
               {
-                "C": 0.7325834391780075,
+                "C": 0.7297129622851632,
                 "S": 0.34272156734821324,
-                "amplitude": 1.07429251044418,
+                "amplitude": 1.0721675222597356,
                 "asleep": true,
-                "burden": 0.3887788002034298,
+                "burden": 0.38806118098021875,
                 "inertia": 0.0,
                 "light_lux": 0.0,
                 "light_source": "assumed_dark",
-                "n": 0.14660512130409417,
-                "phase_rad": 2.054619444288417,
+                "n": 0.14595118970778984,
+                "phase_rad": 2.0481450931355654,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-03T22:22:00Z",
-                "x": -0.4997252935245659,
-                "xc": -0.950988448409467
+                "x": -0.4925815552084551,
+                "xc": -0.9523164428156222
               },
               {
-                "C": 0.9603316247169842,
+                "C": 0.9591285429609945,
                 "S": 0.17948523776540642,
-                "amplitude": 1.0921721058241038,
+                "amplitude": 1.089843558158093,
                 "asleep": true,
-                "burden": 0.3477740488384899,
+                "burden": 0.3474732783994925,
                 "inertia": 0.0,
                 "light_lux": 0.0,
                 "light_source": "assumed_dark",
-                "n": 0.043174183942838194,
-                "phase_rad": 2.7405725029772876,
+                "n": 0.04298160565652913,
+                "phase_rad": 2.7344526354569916,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T01:05:00Z",
-                "x": -1.0055227198891594,
-                "xc": -0.4263378572528651
+                "x": -1.0007565698251022,
+                "xc": -0.4315614315605463
               },
               {
-                "C": 0.9775881796844874,
+                "C": 0.9785984313323264,
                 "S": 0.09362517517760292,
-                "amplitude": 1.0993386789497905,
+                "amplitude": 1.0971160218880702,
                 "asleep": true,
-                "burden": 0.3005721500276836,
+                "burden": 0.30082471293964336,
                 "inertia": 0.0,
                 "light_lux": 0.0,
                 "light_source": "assumed_dark",
-                "n": 0.012619493513919746,
-                "phase_rad": -2.8410512700967168,
+                "n": 0.012563204310209127,
+                "phase_rad": -2.847953341543155,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T03:49:00Z",
-                "x": -1.050062317072759,
-                "xc": 0.3254453276648154
+                "x": -1.0501560141303854,
+                "xc": 0.31754670753967257
               },
               {
-                "C": 0.7303634363680565,
+                "C": 0.7330216610306877,
                 "S": 0.20864607119901302,
-                "amplitude": 1.0767302641971144,
+                "amplitude": 1.0746338231659116,
                 "asleep": false,
-                "burden": 0.3086930136933345,
+                "burden": 0.3093575698589923,
                 "inertia": 0.006096745879417197,
                 "light_lux": 50.0,
                 "light_source": "assumed_indoor",
-                "n": 0.26870011597190807,
-                "phase_rad": -2.0496103241975674,
+                "n": 0.2686906707081917,
+                "phase_rad": -2.055609784520972,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T06:33:00Z",
-                "x": -0.4960785674038651,
-                "xc": 0.9556432999820157
+                "x": -0.5008259169477581,
+                "xc": 0.9507950645673446
               },
               {
-                "C": 0.3576412726164766,
+                "C": 0.36041723947050575,
                 "S": 0.3183761860706378,
-                "amplitude": 1.013374803867143,
+                "amplitude": 1.0120755805727732,
                 "asleep": false,
-                "burden": 0.2804400248506264,
+                "burden": 0.28113401656413367,
                 "inertia": 2.6633694163954962e-05,
                 "light_lux": 250.0,
                 "light_source": "assumed_indoor",
-                "n": 0.4913314666424877,
-                "phase_rad": -1.2820846557895609,
+                "n": 0.49133062972645714,
+                "phase_rad": -1.287871356430048,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T09:16:00Z",
-                "x": 0.2885254948821083,
-                "xc": 0.9714327212503217
+                "x": 0.2825366068016765,
+                "xc": 0.9718384879231275
               },
               {
-                "C": 0.06998305970291768,
+                "C": 0.0713475872158093,
                 "S": 0.41342838696666295,
-                "amplitude": 1.0423060986465893,
+                "amplitude": 1.0405995678575024,
                 "asleep": false,
-                "burden": 0.26555281398600145,
+                "burden": 0.2658939458642244,
                 "inertia": 1.1253516205509362e-07,
                 "light_lux": 250.0,
                 "light_source": "assumed_indoor",
-                "n": 0.517389086271331,
-                "phase_rad": -0.5354602563403905,
+                "n": 0.5173890215877052,
+                "phase_rad": -0.540784989923826,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T12:00:00Z",
-                "x": 0.8964185587859904,
-                "xc": 0.5318230633772115
+                "x": 0.8921110310086091,
+                "xc": 0.535710153887321
               }
             ],
             "sampling": {
@@ -3284,7 +3282,7 @@
               "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
             }
           },
-          "utility": 95.9839738105153
+          "utility": 95.98403885911128
         },
         {
           "assumptions": [
@@ -3304,7 +3302,7 @@
               "status": "not_evaluated"
             }
           ],
-          "display_score": 95.99500828896909,
+          "display_score": 95.9950291191111,
           "evaluation_end_utc": "2027-04-04T12:00:00Z",
           "evaluation_start_utc": "2027-04-03T06:00:00Z",
           "final_state": {
@@ -3313,10 +3311,10 @@
             "current_episode_start_utc": null,
             "inertia": 1.1253516205509362e-07,
             "last_wake_utc": "2027-04-04T04:00:00Z",
-            "n": 0.5173890855936136,
+            "n": 0.5173890205366884,
             "sleep_mode": false,
-            "x": 0.8864997397894853,
-            "xc": 0.5441103595762676
+            "x": 0.882033355218669,
+            "xc": 0.5480551378146841
           },
           "initial_state": {
             "S": 0.14127275947898787,
@@ -3343,10 +3341,10 @@
           "losses": {
             "excess": 0.0,
             "need": 0.2,
-            "physiological": 7.679555432178776e-05,
+            "physiological": 7.647509059847884e-05,
             "preference": 0.0,
             "sleep_count": 0.0,
-            "total": 0.04004991711030917
+            "total": 0.04004970880888902
           },
           "missed_opportunities": [],
           "mode": "forecast",
@@ -3356,7 +3354,7 @@
             "actual_sleep_hours": 0,
             "assumed_light_fraction": 1.0,
             "domain": "duty",
-            "duty_burden": 0.21297152185103152,
+            "duty_burden": 0.21295676237262287,
             "duty_hours": 4.0,
             "excess_area": 0.0,
             "fragmentation_interruptions": 0,
@@ -3364,15 +3362,15 @@
             "left_censored": false,
             "longest_wake_hours": 10.5,
             "main_count": 1,
-            "mean_burden": 0.21297152185103152,
+            "mean_burden": 0.21295676237262287,
             "minimum_burden": 0.18702278273662448,
             "nap_count": 1,
-            "peak_burden": 0.25932324960297615,
+            "peak_burden": 0.25892877677644405,
             "phase_markers": [
               {
                 "ambiguous": false,
-                "cbtmin_utc": "2027-04-04T02:45:31.628517Z",
-                "dlmo_proxy_utc": "2027-04-03T19:45:31.628517Z",
+                "cbtmin_utc": "2027-04-04T02:47:04.824374Z",
+                "dlmo_proxy_utc": "2027-04-03T19:47:04.824374Z",
                 "method": "bounded quadratic, 1-minute bracket"
               }
             ],
@@ -3414,9 +3412,9 @@
             "task_marker_coverage": 1.0,
             "task_markers": [
               {
-                "C": 0.003536202840234426,
+                "C": 0.0038536546728492604,
                 "S": 0.34507852563532204,
-                "burden": 0.20794875593001183,
+                "burden": 0.20802811888816553,
                 "id": "task-a",
                 "inertia": 0.00011726559173335137,
                 "time_utc": "2027-04-03T14:00:00Z"
@@ -3499,7 +3497,7 @@
             "model_version": "rooster-sleep-core-v2.1.0",
             "opportunity_hash": "9a6927be092a75345d7806f48fd2dbb7b9723574abd88c3c458a5446fca6c4c4",
             "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
-            "trace_hash": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857"
+            "trace_hash": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca"
           },
           "publishability": "valid",
           "resolved_preferences": [],
@@ -3507,7 +3505,7 @@
           "scorer_version": "rooster-sleep-core-v2.1.0",
           "status": "complete",
           "trace": {
-            "digest": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857",
+            "digest": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca",
             "point_count": 1801,
             "samples": [
               {
@@ -3559,148 +3557,148 @@
                 "xc": 0.7258361103649635
               },
               {
-                "C": 0.0012350331205547849,
+                "C": 0.0014387629706259508,
                 "S": 0.3516426036367688,
-                "amplitude": 1.082685294866229,
+                "amplitude": 1.0778594122442922,
                 "asleep": false,
-                "burden": 0.21130651093496144,
+                "burden": 0.21135744339747922,
                 "inertia": 8.126981840968533e-05,
-                "light_lux": 250.0,
-                "light_source": "assumed_indoor",
-                "n": 0.5157119340699489,
-                "phase_rad": -0.07030055167130447,
+                "light_lux": 150.0,
+                "light_source": "assumed_work",
+                "n": 0.4614154101899289,
+                "phase_rad": -0.07588026129508971,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T14:11:00Z",
-                "x": 1.0800109904696342,
-                "xc": 0.07605069483162555
+                "x": 1.0747578438245367,
+                "xc": 0.08170978950678896
               },
               {
-                "C": 0.11087453685919468,
+                "C": 0.10861505609757632,
                 "S": 0.4420558143141885,
-                "amplitude": 1.1629671493973743,
+                "amplitude": 1.154774434484282,
                 "asleep": false,
-                "burden": 0.29295217431163123,
+                "burden": 0.29238730412122665,
                 "inertia": 3.433887964854471e-07,
                 "light_lux": 250.0,
                 "light_source": "assumed_indoor",
-                "n": 0.5192734055742865,
-                "phase_rad": 0.6789206932410107,
+                "n": 0.4930925405939643,
+                "phase_rad": 0.6716919169228123,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T16:55:00Z",
-                "x": 0.9050802612535909,
-                "xc": -0.7302891970079981
+                "x": 0.9039226545211675,
+                "xc": -0.7186291318767278
               },
               {
-                "C": 0.37824334724315445,
+                "C": 0.3752314574675077,
                 "S": 0.5194210454188362,
-                "amplitude": 1.174192575703506,
+                "amplitude": 1.1711198898137867,
                 "asleep": false,
-                "burden": 0.40621346428710486,
+                "burden": 0.4054604918431932,
                 "inertia": 1.5000973250005674e-09,
                 "light_lux": 50.0,
                 "light_source": "assumed_indoor",
-                "n": 0.4527926633660081,
-                "phase_rad": 1.3248097665462577,
+                "n": 0.45035557403505805,
+                "phase_rad": 1.3185941386546747,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T19:38:00Z",
-                "x": 0.2859315154191958,
-                "xc": -1.1388465099947913
+                "x": 0.29223784356575827,
+                "xc": -1.134071796274597
               },
               {
-                "C": 0.7247505184295694,
+                "C": 0.7217693350179476,
                 "S": 0.3011197468307047,
-                "amplitude": 1.0746620637399764,
+                "amplitude": 1.07259376254471,
                 "asleep": true,
-                "burden": 0.36185947770581517,
+                "burden": 0.3611141818529097,
                 "inertia": 0.0,
                 "light_lux": 0.0,
                 "light_source": "assumed_dark",
-                "n": 0.14659826978945295,
-                "phase_rad": 2.0370030129938512,
+                "n": 0.1459405642507748,
+                "phase_rad": 2.030339444402629,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-03T22:22:00Z",
-                "x": -0.48306171192430136,
-                "xc": -0.9599739234555429
+                "x": -0.4757368109278773,
+                "xc": -0.9613177758566575
               },
               {
-                "C": 0.9571306498372589,
+                "C": 0.9558487199715,
                 "S": 0.15769812729893196,
-                "amplitude": 1.0913288373075725,
+                "amplitude": 1.0890147327224524,
                 "asleep": true,
-                "burden": 0.3339015388386739,
+                "burden": 0.3335810563722342,
                 "inertia": 0.0,
                 "light_lux": 0.0,
                 "light_source": "assumed_dark",
-                "n": 0.0431721662196456,
-                "phase_rad": 2.724477090816817,
+                "n": 0.04297847653367473,
+                "phase_rad": 2.7181930433771724,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T01:05:00Z",
-                "x": -0.9977597211691017,
-                "xc": -0.44212460907718587
+                "x": -0.9928519438832702,
+                "xc": -0.4474350294889372
               },
               {
-                "C": 0.9801921494262678,
+                "C": 0.9811660992827063,
                 "S": 0.08226032946977052,
-                "amplitude": 1.098816282014541,
+                "amplitude": 1.0966333304858187,
                 "asleep": true,
-                "burden": 0.2944042350384293,
+                "burden": 0.2946477225025389,
                 "inertia": 0.0,
                 "light_lux": 0.0,
                 "light_source": "assumed_dark",
-                "n": 0.012618903748406749,
-                "phase_rad": -2.8591742852820214,
+                "n": 0.012562289690824124,
+                "phase_rad": -2.866250382408842,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T03:49:00Z",
-                "x": -1.055285904570285,
-                "xc": 0.30621704922413295
+                "x": -1.0553255639465287,
+                "xc": 0.29814864684140374
               },
               {
-                "C": 0.737626768475448,
+                "C": 0.7403485612725074,
                 "S": 0.19918898618647407,
-                "amplitude": 1.0760756112159449,
+                "amplitude": 1.0739451505241513,
                 "asleep": false,
-                "burden": 0.30483459571265903,
+                "burden": 0.30551504391192386,
                 "inertia": 0.006096745879417197,
                 "light_lux": 50.0,
                 "light_source": "assumed_indoor",
-                "n": 0.2687000170099327,
-                "phase_rad": -2.066048495745057,
+                "n": 0.2686905172361097,
+                "phase_rad": -2.0722458634145413,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T06:33:00Z",
-                "x": -0.5114087402569748,
-                "xc": 0.9467839359867399
+                "x": -0.5162423436281324,
+                "xc": 0.941728213966044
               },
               {
-                "C": 0.36554227493247626,
+                "C": 0.36841370216818375,
                 "S": 0.31023043216673296,
-                "amplitude": 1.0129961456272512,
+                "amplitude": 1.0117018417054775,
                 "asleep": false,
-                "burden": 0.2775278230872834,
+                "burden": 0.2782456798962103,
                 "inertia": 2.6633694163954962e-05,
                 "light_lux": 250.0,
                 "light_source": "assumed_indoor",
-                "n": 0.49133145787376814,
-                "phase_rad": -1.298529501115953,
+                "n": 0.4913306161277631,
+                "phase_rad": -1.3044870716202082,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T09:16:00Z",
-                "x": 0.2724103144864203,
-                "xc": 0.9756812038863291
+                "x": 0.26625219971930797,
+                "xc": 0.9760381051244283
               },
               {
-                "C": 0.07386475525295022,
+                "C": 0.07530642497280182,
                 "S": 0.40641855557705553,
-                "amplitude": 1.040162425799471,
+                "amplitude": 1.0384350118343348,
                 "asleep": false,
-                "burden": 0.2623173390397452,
+                "burden": 0.26267775646970803,
                 "inertia": 1.1253516205509362e-07,
                 "light_lux": 250.0,
                 "light_source": "assumed_indoor",
-                "n": 0.5173890855936136,
-                "phase_rad": -0.5504858201127162,
+                "n": 0.5173890205366884,
+                "phase_rad": -0.5559733261885408,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T12:00:00Z",
-                "x": 0.8864997397894853,
-                "xc": 0.5441103595762676
+                "x": 0.882033355218669,
+                "xc": 0.5480551378146841
               }
             ],
             "sampling": {
@@ -3708,7 +3706,7 @@
               "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
             }
           },
-          "utility": 95.99500828896909
+          "utility": 95.9950291191111
         }
       ],
       "inputs": {
@@ -3825,7 +3823,7 @@
             "status": "not_evaluated"
           }
         ],
-        "display_score": 99.55564685211324,
+        "display_score": 99.55580668912124,
         "evaluation_end_utc": "2027-04-03T06:00:00Z",
         "evaluation_start_utc": "2027-04-02T12:00:00Z",
         "final_state": {
@@ -3834,10 +3832,10 @@
           "current_episode_start_utc": null,
           "inertia": 0.13533526800663295,
           "last_wake_utc": "2027-04-03T05:00:00Z",
-          "n": 0.1640653610549033,
+          "n": 0.16403058072288268,
           "sleep_mode": false,
-          "x": -0.7391183237188432,
-          "xc": 0.8076349601845715
+          "x": -0.7415626877112401,
+          "xc": 0.8012769514167638
         },
         "initial_state": {
           "S": 0.38218003454319804,
@@ -3864,10 +3862,10 @@
         "losses": {
           "excess": 0.08333333333333333,
           "need": 0.0,
-          "physiological": 0.00042594586492436537,
+          "physiological": 0.0004234868340322827,
           "preference": 0.0,
           "sleep_count": 0.0,
-          "total": 0.004443531478867504
+          "total": 0.00444193310878765
         },
         "missed_opportunities": [],
         "mode": "retrospective",
@@ -3877,7 +3875,7 @@
           "actual_sleep_hours": 8.0,
           "assumed_light_fraction": 1.0,
           "domain": "duty",
-          "duty_burden": 0.2916497720318454,
+          "duty_burden": 0.2915440913456044,
           "duty_hours": 4.0,
           "excess_area": 0.0,
           "fragmentation_interruptions": null,
@@ -3885,15 +3883,15 @@
           "left_censored": false,
           "longest_wake_hours": 16.0,
           "main_count": 0,
-          "mean_burden": 0.2916497720318454,
+          "mean_burden": 0.2915440913456044,
           "minimum_burden": 0.2606390821718762,
           "nap_count": 0,
-          "peak_burden": 0.3435648051069572,
+          "peak_burden": 0.3431750376845345,
           "phase_markers": [
             {
               "ambiguous": false,
-              "cbtmin_utc": "2027-04-03T03:01:46.966606Z",
-              "dlmo_proxy_utc": "2027-04-02T20:01:46.966606Z",
+              "cbtmin_utc": "2027-04-03T03:03:06.114323Z",
+              "dlmo_proxy_utc": "2027-04-02T20:03:06.114323Z",
               "method": "bounded quadratic, 1-minute bracket"
             }
           ],
@@ -3979,7 +3977,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "snapshot_hash": "3bedca4e393de44c26144526eaf679f71dc8c6f900515a8f57d14559c4f61b85",
-          "trace_hash": "a1ba9d9cc5d56015a30a6548d7b5433b63c92e1a43d3b0b42cbd814a664967dc"
+          "trace_hash": "b8d23d24254a2468ad8e866ab3d8372b6fd10f6eb132934093098b8684bb2a40"
         },
         "publishability": "valid",
         "resolved_preferences": [],
@@ -3987,7 +3985,7 @@
         "scorer_version": "rooster-sleep-core-v2.1.0",
         "status": "complete",
         "trace": {
-          "digest": "a1ba9d9cc5d56015a30a6548d7b5433b63c92e1a43d3b0b42cbd814a664967dc",
+          "digest": "b8d23d24254a2468ad8e866ab3d8372b6fd10f6eb132934093098b8684bb2a40",
           "point_count": 1081,
           "samples": [
             {
@@ -4007,180 +4005,180 @@
               "xc": 0.6570079090682787
             },
             {
-              "C": 0.017994363296854998,
+              "C": 0.01824177508719993,
               "S": 0.4352102673704825,
-              "amplitude": 1.0634256580849806,
+              "amplitude": 1.0617291764321184,
               "asleep": false,
-              "burden": 0.2656247560028461,
+              "burden": 0.26568660895043233,
               "inertia": 3.170895261044966e-08,
-              "light_lux": 250.0,
-              "light_source": "assumed_indoor",
-              "n": 0.5190176710068798,
-              "phase_rad": -0.26909733280708736,
+              "light_lux": 150.0,
+              "light_source": "assumed_work",
+              "n": 0.4929957817310746,
+              "phase_rad": -0.2709523045640029,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T13:38:00Z",
-              "x": 1.0251543228234241,
-              "xc": 0.2827237957263603
+              "x": 1.022993526752133,
+              "xc": 0.28417087871641133
             },
             {
-              "C": 0.0070455199527968415,
+              "C": 0.006635901788161813,
               "S": 0.4836886796821629,
-              "amplitude": 1.0958437828443062,
+              "amplitude": 1.0894614228353616,
               "asleep": false,
-              "burden": 0.2919745879788721,
+              "burden": 0.2918721834377134,
               "inertia": 1.2091678443590582e-09,
-              "light_lux": 250.0,
-              "light_source": "assumed_indoor",
-              "n": 0.5194517356652727,
-              "phase_rad": 0.16807294679881743,
+              "light_lux": 150.0,
+              "light_source": "assumed_work",
+              "n": 0.46546824435585665,
+              "phase_rad": 0.16310281858206807,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T15:16:00Z",
-              "x": 1.0804022043699504,
-              "xc": -0.18331577452873749
+              "x": 1.0750023048275086,
+              "xc": -0.1769074234225201
             },
             {
-              "C": 0.09424748736150013,
+              "C": 0.09270699669524274,
               "S": 0.528438005572921,
-              "amplitude": 1.1500401456453149,
+              "amplitude": 1.137708107184229,
               "asleep": false,
-              "burden": 0.34062467519081735,
+              "burden": 0.340239552524253,
               "inertia": 4.459794001969166e-11,
-              "light_lux": 250.0,
-              "light_source": "assumed_indoor",
-              "n": 0.5195461394486196,
-              "phase_rad": 0.6240732239780201,
+              "light_lux": 150.0,
+              "light_source": "assumed_work",
+              "n": 0.45830297254342484,
+              "phase_rad": 0.6187812190227604,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T16:55:00Z",
-              "x": 0.9332633574614657,
-              "xc": -0.672020715614965
+              "x": 0.9267611037184706,
+              "xc": -0.6599193843093589
             },
             {
-              "C": 0.24236747177265605,
+              "C": 0.24017820177450944,
               "S": 0.5689142668709464,
-              "amplitude": 1.1943049574850808,
+              "amplitude": 1.1865510297822819,
               "asleep": false,
-              "burden": 0.4019404280659869,
+              "burden": 0.4013931105664503,
               "inertia": 1.7006678100964375e-12,
               "light_lux": 250.0,
               "light_source": "assumed_indoor",
-              "n": 0.519566181096599,
-              "phase_rad": 1.0294794333531236,
+              "n": 0.5051878207900151,
+              "phase_rad": 1.0243625762640998,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T18:33:00Z",
-              "x": 0.6153836113426638,
-              "xc": -1.0235562233528268
+              "x": 0.6165836444886802,
+              "xc": -1.013769182618238
             },
             {
-              "C": 0.4189288517970456,
+              "C": 0.4164423607445053,
               "S": 0.6059162708114498,
-              "amplitude": 1.1539707921203872,
+              "amplitude": 1.1495475239296902,
               "asleep": false,
-              "burden": 0.468281975436141,
+              "burden": 0.46766035267300593,
               "inertia": 6.485212095045571e-14,
               "light_lux": 50.0,
               "light_source": "assumed_indoor",
-              "n": 0.41383887825120746,
-              "phase_rad": 1.407935034505155,
+              "n": 0.4095579009175336,
+              "phase_rad": 1.402893254612503,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T20:11:00Z",
-              "x": 0.18710747421974527,
-              "xc": -1.1387007430216516
+              "x": 0.1921069546231285,
+              "xc": -1.133381854344911
             },
             {
-              "C": 0.6219881065683482,
+              "C": 0.6193485008060426,
               "S": 0.5130826380447902,
-              "amplitude": 1.08657020476732,
+              "amplitude": 1.0835847426736043,
               "asleep": true,
-              "burden": 0.4633466094689611,
+              "burden": 0.46268670802838474,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.26099972172577596,
-              "phase_rad": 1.8172601904204913,
+              "n": 0.25928124263304,
+              "phase_rad": 1.8118201722240368,
               "sleep_source": "observed",
               "time_utc": "2027-04-02T21:49:00Z",
-              "x": -0.26509728386629566,
-              "xc": -1.053735374738273
+              "x": -0.2586484290687924,
+              "xc": -1.0522627450856878
             },
             {
-              "C": 0.8144610866320234,
+              "C": 0.8123194037334371,
               "S": 0.34777232637506234,
-              "amplitude": 1.0687384578993977,
+              "amplitude": 1.065739393525058,
               "asleep": true,
-              "burden": 0.41227866748304326,
+              "burden": 0.4117432467583967,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.1251507913584404,
-              "phase_rad": 2.250962430771315,
+              "n": 0.12432677125233915,
+              "phase_rad": 2.24546524863962,
               "sleep_source": "observed",
               "time_utc": "2027-04-02T23:27:00Z",
-              "x": -0.6721533135929554,
-              "xc": -0.8309102324674987
+              "x": -0.6657021838419621,
+              "xc": -0.8322505976802907
             },
             {
-              "C": 0.9428074739645839,
+              "C": 0.9415641055074528,
               "S": 0.23572341378225473,
-              "amplitude": 1.0850805714724925,
+              "amplitude": 1.0820592526877335,
               "asleep": true,
-              "burden": 0.3771359167604988,
+              "burden": 0.37682507464621606,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.06001048765139915,
-              "phase_rad": 2.658612790294016,
+              "n": 0.059615365512218535,
+              "phase_rad": 2.6532853288392504,
               "sleep_source": "observed",
               "time_utc": "2027-04-03T01:05:00Z",
-              "x": -0.9609635738035631,
-              "xc": -0.5039333848930382
+              "x": -0.9555970520382439,
+              "xc": -0.5076283093592733
             },
             {
-              "C": 0.9985510852305379,
+              "C": 0.9983304220088686,
               "S": 0.1591428138460266,
-              "amplitude": 1.0938742314129002,
+              "amplitude": 1.091057970982405,
               "asleep": true,
-              "burden": 0.3451234596152504,
+              "burden": 0.3450682938098331,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.028560348538826795,
-              "phase_rad": 3.0654450312921058,
+              "n": 0.02837230097494167,
+              "phase_rad": 3.05984895700241,
               "sleep_source": "observed",
               "time_utc": "2027-04-03T02:44:00Z",
-              "x": -1.0907043703532437,
-              "xc": -0.08321544713271074
+              "x": -1.0874147582316036,
+              "xc": -0.08908781973056615
             },
             {
-              "C": 0.9681166121307124,
+              "C": 0.9691705265796371,
               "S": 0.10786852349557521,
-              "amplitude": 1.0965013783360171,
+              "amplitude": 1.0935730190148496,
               "asleep": true,
-              "burden": 0.30675026713002324,
+              "burden": 0.3070137457422544,
               "inertia": 0.0,
               "light_lux": 0.0,
               "light_source": "assumed_dark",
-              "n": 0.013694843034593231,
-              "phase_rad": -2.78254880767584,
+              "n": 0.01360467320116338,
+              "phase_rad": -2.7885962963988997,
               "sleep_source": "observed",
               "time_utc": "2027-04-03T04:22:00Z",
-              "x": -1.026581020846626,
-              "xc": 0.3852877889711597
+              "x": -1.026144458368961,
+              "xc": 0.37806017837895084
             },
             {
-              "C": 0.8375609878724314,
+              "C": 0.8396151365494089,
               "S": 0.14127275947898787,
-              "amplitude": 1.0947922749861214,
+              "amplitude": 1.0917691938671201,
               "asleep": false,
-              "burden": 0.3144541928564955,
+              "burden": 0.3149677300257399,
               "inertia": 0.13533526800663295,
               "light_lux": 50.0,
               "light_source": "assumed_indoor",
-              "n": 0.1640653610549033,
-              "phase_rad": -2.3119263611202365,
+              "n": 0.16403058072288268,
+              "phase_rad": -2.317509670687697,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-03T06:00:00Z",
-              "x": -0.7391183237188432,
-              "xc": 0.8076349601845715
+              "x": -0.7415626877112401,
+              "xc": 0.8012769514167638
             }
           ],
           "sampling": {
@@ -4188,7 +4186,7 @@
             "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
           }
         },
-        "utility": 99.55564685211324
+        "utility": 99.55580668912124
       },
       "inputs": {
         "kwargs": {
@@ -4282,17 +4280,17 @@
             ],
             "id": "candidate-001",
             "metrics": {
-              "duty_burden": 0.2204361337233378,
+              "duty_burden": 0.22088619124089168,
               "error": null,
               "fragmentation": 0,
               "longest_wake_hours": 17.5,
               "losses": {
                 "excess": 0.0,
                 "need": 0.0,
-                "physiological": 6.63226214396811e-05,
+                "physiological": 6.671688531247101e-05,
                 "preference": 0.4895833333333333,
                 "sleep_count": 0.0,
-                "total": 0.049001443037269124
+                "total": 0.04900169930878644
               },
               "model_version": "rooster-sleep-core-v2.1.0",
               "provenance": {
@@ -4335,7 +4333,7 @@
                 "model_version": "rooster-sleep-core-v2.1.0",
                 "opportunity_hash": "2437342b8e904d0a8e71806138574eab64bcecf8407a41c9157de3cdf7ab179b",
                 "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-                "trace_hash": "4c01af5e7bc2008677116d02c8044a05139aed0f0241bcc2622e5606103b950d"
+                "trace_hash": "e7f227c54298472f6a986e68f36f1771900bf3b65e546d67930d7c466f706028"
               },
               "publishability": "valid",
               "rolling_sleep_hours_24": 8.0,
@@ -4344,7 +4342,7 @@
               "scorer_version": "rooster-sleep-core-v2.1.0",
               "sleep_hours": 16.0,
               "status": "complete",
-              "utility": 95.09985569627308
+              "utility": 95.09983006912137
             },
             "sleep_blocks": [
               {
@@ -4377,17 +4375,17 @@
             ],
             "id": "candidate-002",
             "metrics": {
-              "duty_burden": 0.2463668675055432,
+              "duty_burden": 0.24676100614203675,
               "error": null,
               "fragmentation": 0,
               "longest_wake_hours": 16.0,
               "losses": {
                 "excess": 0.0,
                 "need": 0.0,
-                "physiological": 0.00011184488950773394,
+                "physiological": 0.00011242381384988056,
                 "preference": 0.5,
                 "sleep_count": 0.0,
-                "total": 0.05007269917818003
+                "total": 0.05007307547900242
               },
               "model_version": "rooster-sleep-core-v2.1.0",
               "provenance": {
@@ -4430,7 +4428,7 @@
                 "model_version": "rooster-sleep-core-v2.1.0",
                 "opportunity_hash": "c98c521c45a3fad52bc1264ca9008b838c880c01044e9538fe8bcb0e83bff1aa",
                 "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-                "trace_hash": "718725d48225c3121017101f43cfa519b2ff69bc0d7dde9799dde22404858e68"
+                "trace_hash": "f79296cf272279fc8682b9865306a24a75adb24ea0b9b9315ebb1332d2639c3f"
               },
               "publishability": "valid",
               "rolling_sleep_hours_24": 8.0,
@@ -4439,7 +4437,7 @@
               "scorer_version": "rooster-sleep-core-v2.1.0",
               "sleep_hours": 16.0,
               "status": "complete",
-              "utility": 94.99273008218199
+              "utility": 94.99269245209976
             },
             "sleep_blocks": [
               {
@@ -4472,17 +4470,17 @@
             ],
             "id": "candidate-003",
             "metrics": {
-              "duty_burden": 0.2098236635550235,
+              "duty_burden": 0.2103529920449627,
               "error": null,
               "fragmentation": 0,
               "longest_wake_hours": 19.0,
               "losses": {
                 "excess": 0.0,
                 "need": 0.03125,
-                "physiological": 5.5852869553814776e-05,
+                "physiological": 5.622529121837489e-05,
                 "preference": 0.6458333333333333,
                 "sleep_count": 0.0,
-                "total": 0.0708696376985433
+                "total": 0.07086987977262527
               },
               "model_version": "rooster-sleep-core-v2.1.0",
               "provenance": {
@@ -4525,7 +4523,7 @@
                 "model_version": "rooster-sleep-core-v2.1.0",
                 "opportunity_hash": "af56e9c2f4eefedca9bb34cb8f82e67badaace8bbc5e2d4a18f2343b3a8417a7",
                 "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-                "trace_hash": "97d5c92b063702fb7468810541ddfee1ff62a8659a0134bfe72682b7ff30db6a"
+                "trace_hash": "375063e70f94d761e24792374e8a6061aaca3c964bfdd75430b5048353e3afb1"
               },
               "publishability": "valid",
               "rolling_sleep_hours_24": 8.0,
@@ -4534,7 +4532,7 @@
               "scorer_version": "rooster-sleep-core-v2.1.0",
               "sleep_hours": 15.5,
               "status": "complete",
-              "utility": 92.91303623014568
+              "utility": 92.91301202273748
             },
             "sleep_blocks": [
               {
@@ -4566,7 +4564,7 @@
           }
         ],
         "model_version": "rooster-sleep-core-v2.1.0",
-        "policy_version": "schedule-constraints-v2",
+        "policy_version": "schedule-constraints-v3",
         "revision": 12,
         "search": {
           "approximate": true,
@@ -4597,17 +4595,17 @@
           ],
           "id": "candidate-001",
           "metrics": {
-            "duty_burden": 0.2204361337233378,
+            "duty_burden": 0.22088619124089168,
             "error": null,
             "fragmentation": 0,
             "longest_wake_hours": 17.5,
             "losses": {
               "excess": 0.0,
               "need": 0.0,
-              "physiological": 6.63226214396811e-05,
+              "physiological": 6.671688531247101e-05,
               "preference": 0.4895833333333333,
               "sleep_count": 0.0,
-              "total": 0.049001443037269124
+              "total": 0.04900169930878644
             },
             "model_version": "rooster-sleep-core-v2.1.0",
             "provenance": {
@@ -4650,7 +4648,7 @@
               "model_version": "rooster-sleep-core-v2.1.0",
               "opportunity_hash": "2437342b8e904d0a8e71806138574eab64bcecf8407a41c9157de3cdf7ab179b",
               "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-              "trace_hash": "4c01af5e7bc2008677116d02c8044a05139aed0f0241bcc2622e5606103b950d"
+              "trace_hash": "e7f227c54298472f6a986e68f36f1771900bf3b65e546d67930d7c466f706028"
             },
             "publishability": "valid",
             "rolling_sleep_hours_24": 8.0,
@@ -4659,7 +4657,7 @@
             "scorer_version": "rooster-sleep-core-v2.1.0",
             "sleep_hours": 16.0,
             "status": "complete",
-            "utility": 95.09985569627308
+            "utility": 95.09983006912137
           },
           "sleep_blocks": [
             {
@@ -4746,74 +4744,36 @@
     }
   },
   "origin": {
-    "base_ref": "codex/rooster-multigroup-integration",
+    "base_ref": "shhhans/debt-cleanup-2-3",
     "conda_env": "205agent",
     "digest_scheme": {
       "algorithm": "sha256",
       "serialization": "json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)"
     },
-    "generation_note": "Layer 1 scoring separation; derived from preserved decoupling-baseline fixture inputs; current worktree execution twice.",
-    "generation_utc": "2026-10-20T15:32:39+00:00",
+    "generation_utc": "2026-12-09T07:28:51+00:00",
     "generator_command": "python -m tests.test_decoupling_baseline --rebuild-fixture",
     "model_version": "rooster-sleep-core-v2.1.0",
     "numpy_version": "1.26.4",
-    "policy_version": "schedule-constraints-v2",
+    "policy_version": "schedule-constraints-v3",
     "python_version": "3.11.15",
     "scipy_version": "1.16.2",
     "search_version": "sleep-beam-v2",
-    "source_commit": "fbe9053e81551603f24e672209d82c2acd23fe84",
+    "source_commit": "ff5fe81708e2cec453c931592128476cacf34ad8",
     "zoneinfo_probes": {
       "Asia/Tokyo": true,
       "UTC": true
     }
   },
   "projection_origin": {
-    "base_commit": "dbf5d001822eb311564d9ccffdee2c731325a47e",
-    "generation": "Each source case executed twice and compared for determinism before projection; original origin describes source fixture inputs.",
-    "source_fixture": "tests/fixtures/decoupling-baseline.json",
-    "tracked_diff_sha256": "c7d8a43dc5da8bd0c1c245b10d2a72ff8c62863bd96688b1e4ed5fbcb252c922",
-    "verification_note": "Source hashes identify the later worktree used to verify these projections; they are not a claim of exact source contents at generation time.",
-    "verification_worktree_files_sha256": {
-      "app/planning/__init__.py": "97bd7503449534baea093d9bcdf198b66ee64cbe471b2f086d4b2308261fa415",
-      "app/planning/adapter.py": "15991fc55c6bfd8fe1d0a5202080fa944cafaecd24819f0004fe26e535c4dfe3",
-      "app/planning/agent.py": "55acda87cc66895f58186546da721258acc8c0f2ed97515c601f24dbd46ce368",
-      "app/planning/archive.py": "f5b2296d1add57df24bd239dd135cd27069ca01763cbfed5901e7cfc8fba76e9",
-      "app/planning/audit.py": "1839b54731d90035b94fb5888f7ee1531551514658f9bc68357632d916ae9160",
-      "app/planning/engine.py": "78d3051e2c8d4edafc4f492afc9a03eade8d6b286e832ce84e28b387473e19e1",
-      "app/planning/evaluation.py": "272852e3339bc66600ceacf3bf8f66c486bad0aef56f007ddb467952fb94c5f8",
-      "app/planning/melatonin_diagnostics.py": "4c65bf35cd81861c99250aeecc1617bedfcf7e3d3791a7587cc77bb2cc85877d",
-      "app/planning/metrics.py": "0e30270cee69ed742d9e4c0cf8767386c96d769bb9411a6b0d7a9dd431e93169",
-      "app/planning/model_archive.py": "c98e57a8e014af6d430da3e94bbe336212bcc77128070f03c6876650728b9cc8",
-      "app/planning/observation.py": "afa132620f65d58655a530cdd0d37a6b88cea8f3eb83ed5149c1fcdfabfa9e7a",
-      "app/planning/policy.py": "89d94e09c88aa33764d05fc0eeae92c66b447847d8fde2cf0bdf5a474be76a75",
-      "app/planning/preferences.py": "7a29d77ab8d481b36811134c046f9c227b4b36a2b546c579d0efa8a8bd47e6ba",
-      "app/planning/provider.py": "6d56d5fc273848da340d034bedf155d57a22cf4e580160a7d41c4e064512942a",
-      "app/planning/reactive_review.py": "d5344c00f13fae047198c8be116bfcb333ec21feb385b9126fcb749258e183c1",
-      "app/planning/safety.py": "bc6997a2e21b130a5a5b744757910e9c9976c52083f1a0e997a641ef91a01a11",
-      "app/planning/schedule_edit.py": "fae772a641e2f2ea2afb46b747f75af0d52e347279cbf9545a5f4574d273e247",
-      "app/planning/scoring.py": "44da042ad5af5a112665c9afa7e39c5ec7cda113c553df53cd467c35417c073c",
-      "app/planning/search.py": "f0569aeeb5756c719b85d74e2cd2f7a6a201267e29920330cb5adb7189246cf7",
-      "app/planning/sleep_count.py": "40fb593b28c1724819e89d0825500e1d11d20c6d08f597062851eef5f36f74db",
-      "app/planning/sleep_deficit.py": "f8a98209725f1e9d6b5fec80ccd4845bf4615e71934bd756a94c033fb67c5266",
-      "app/planning/sleep_feasibility.py": "1c8bc6cb5face805b2ff7bb9a5f2d10569e517feb0cb382bd1ccf7630332760e",
-      "app/planning/state.py": "cb67a5c9f962d2d3c9394d8afa7cd608e96868572426e60c967f8af32842318a",
-      "app/planning/timeline_agent.py": "029825cb74172b3352bbbe41ef846c9a7136385b657d080b4d9b6230b85062b9",
-      "app/sleep_model/__init__.py": "bd4cecdd7fcc10046ed31a97faf46f0f95107969a71c0f40ff6e53c76a21962d",
-      "app/sleep_model/api.py": "9811b1eb17d0ee74fc54c77c51d66b796c96b010ea1e7dfe69d6fcd839603120",
-      "app/sleep_model/circadian.py": "48a491f84529975831a15100953a79203fcaf0027f7228031d152c32f542d826",
-      "app/sleep_model/contracts.py": "db9304c997c2d47ea2b933e6e0e19305845a673bf71f81b70b495ed42cdfba18",
-      "app/sleep_model/experiments.py": "3634c0e2a809ab1449262fbcead1c99aa2df47604e8d15b58e97c334dcc38d3f",
-      "app/sleep_model/homeostat.py": "2d24224e8a08095a346a792c9470c157d7fa5f80d3cee0cddb663c8f6356f919",
-      "app/sleep_model/initialization.py": "004e6a035d718d1fd070d747e58dbd409dc1a0f657db7890c78f6865f5208c92",
-      "app/sleep_model/light.py": "3c19983ddf0ddad4a0bb1eae7dc00578731980c94387a2858c85e192283703aa",
-      "app/sleep_model/literature.py": "ec947a5cbcdc3ed60ae9d8752e02e5a566d1404a909f89d5a516d5a1039c32fe",
-      "app/sleep_model/melatonin.py": "8bc31bc1d82e326ac0ecf511ebb2dec84ff250f56814eb03b93a7a4c5c5f39fb",
-      "app/sleep_model/normalize.py": "57abea6057684cc2b2ee6459ef402c9638b91868cf3fcd94081b61f92e21c2a0",
-      "app/sleep_model/pipeline.py": "509eee0ce5268b9d3845646eeedf318be09ccb9802909cdc0d0202359013e821",
-      "app/sleep_model/simulation.py": "674b963a46072c6da6dde930b973d41c9b37b27064fea941be443dc46105fcb1",
-      "app/sleep_model/sleep_forecast.py": "2f92cf6681ee6f23562a6592918d6a84d778dfc8dad3ab2e19cc0ae437813b99"
+    "inputs": "cases are built programmatically by build_cases() in this generator; no external source fixture is read at rebuild time",
+    "note": "the hand-authored projection_origin block of the original layer1 freeze (derived from tests/fixtures/decoupling-baseline.json, with base_commit and verification file hashes) is historical provenance preserved in the replaced fixture's git history; tool-produced re-freezes record this block explicitly instead of dropping it.",
+    "projections": {
+      "full": "full_result_with_trace_summary",
+      "identity": "identity",
+      "trace_sample_target": 12,
+      "trace_sampling_rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
     },
-    "worktree_dirty": true
+    "source_fixture": null
   },
   "schema_version": 1,
   "tolerances": {

@@ -12,6 +12,7 @@ for a legacy output.
 """
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -371,22 +372,108 @@ def test_the_planner_reports_the_ablated_compensation():
     # the default path keeps the legacy ranking label
     assert default['search']['ranking'] == \
         'sleep model utility including rolling sleep-count cost; external heuristics excluded'
+
+
+def _assert_no_planning_terms(tree, path):
+    """AST guard: no planning imports and no planning policy output keys.
+
+    The guard targets the planning boundary itself: it forbids
+    ``app.planning`` imports in every spelling (absolute ``import
+    app.planning.x`` / ``from app.planning... `` / ``from app import
+    planning`` and the relative ``from . import planning`` / ``from
+    ..planning.scoring import X`` forms) and the planning scoring/policy
+    output vocabulary (``burden``, ``penalty``, ``physiological_loss``,
+    ``rank_weights``) as exact identifiers, attribute names, function
+    names or dictionary/string keys. It deliberately does NOT run
+    substring matches over arbitrary strings: neutral domain vocabulary
+    that merely shares a substring with a policy word (timeline event
+    kinds such as ``duty``, ordinary comments or identifiers) is part of
+    the shared domain, not a policy output.
+    """
+    forbidden = {'burden', 'penalty', 'physiological_loss', 'rank_weights'}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level:
+                # relative import inside the model package: 'from . import
+                # planning', 'from .. import planning', 'from ..planning.x ...'
+                first = (node.module or '').split('.')[0]
+                assert first != 'planning', path
+                assert all(alias.name != 'planning'
+                           and not alias.name.startswith('planning.')
+                           for alias in node.names), path
+            else:
+                module = node.module or ''
+                assert not module.startswith('app.planning'), path
+                assert not (module == 'app' and any(
+                    alias.name == 'planning' or alias.name.startswith('planning.')
+                    for alias in node.names)), path
+        elif isinstance(node, ast.Import):
+            assert all(not alias.name.startswith('app.planning') for alias in node.names), path
+        elif isinstance(node, ast.Name):
+            assert node.id not in forbidden, (path, node.id)
+        elif isinstance(node, ast.Attribute):
+            assert node.attr not in forbidden, (path, node.attr)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            assert node.name not in forbidden, (path, node.name)
+        elif isinstance(node, ast.arg):
+            assert node.arg not in forbidden, (path, node.arg)
+        elif isinstance(node, ast.Dict):
+            for key in node.keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    assert key.value not in forbidden, (path, key.value)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            # exact match only: a string that IS a policy output key (e.g. a
+            # lookup or report key), not one that mentions the word in prose
+            assert node.value not in forbidden, (path, node.value)
+
+
 def test_physiology_package_contains_no_planning_imports_or_policy_outputs():
     """Layer 1 cannot depend on planning or implement policy scoring."""
-    import ast
-    from pathlib import Path
-
     package = Path(__file__).resolve().parents[1] / 'app' / 'sleep_model'
-    forbidden = {'burden', 'penalty', 'physiological_loss', 'duty', 'rank_weights'}
     for path in package.glob('*.py'):
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                assert not (node.module or '').startswith('app.planning'), path
-            elif isinstance(node, ast.Import):
-                assert all(not alias.name.startswith('app.planning') for alias in node.names), path
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                assert not any(word in node.value for word in forbidden), (path, node.value)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Name)):
-                name = node.id if isinstance(node, ast.Name) else node.name
-                assert not any(word in name for word in forbidden), (path, name)
+        _assert_no_planning_terms(tree, path)
+
+
+def test_the_layer1_guard_accepts_neutral_domain_vocabulary():
+    """Neutral timeline vocabulary (e.g. the ``duty`` event kind) and legal
+    relative imports within the model package are not policy outputs: the
+    narrowed guard must accept them (regression for the over-broad substring
+    ban that erased the light.py indoor-activity illuminance branch)."""
+    neutral = ast.parse(
+        "from .normalize import dt\n"
+        "from ..contracts.time import stamp\n"
+        "INDOOR_ACTIVITY_KINDS = ('duty', 'commute', 'preparation')\n"
+        "def assumed_work_span(events):\n"
+        "    return [e for e in events if e['kind'] == 'duty']\n"
+        "# duty is a neutral roster/timeline kind, not a planning score\n"
+    )
+    _assert_no_planning_terms(neutral, 'neutral.py')
+
+
+def test_the_layer1_guard_rejects_planning_imports_and_policy_keys():
+    planning_imports = [
+        'import app.planning.metrics',
+        'from app.planning import scoring',
+        'from app.planning.scoring import penalty',
+        'from app import planning',
+        'from . import planning',
+        'from .. import planning',
+        'from ..planning.scoring import penalty',
+        'from .planning import policy',
+    ]
+    for statement in planning_imports:
+        with pytest.raises(AssertionError):
+            _assert_no_planning_terms(ast.parse(statement), 'bad.py')
+    with pytest.raises(AssertionError):
+        _assert_no_planning_terms(ast.parse("report = {'rank_weights': [1]}"), 'bad.py')
+    with pytest.raises(AssertionError):
+        _assert_no_planning_terms(ast.parse('def penalty(value, config):\n    return value'), 'bad.py')
+    with pytest.raises(AssertionError):
+        _assert_no_planning_terms(ast.parse("key = 'physiological_loss'"), 'bad.py')
+    with pytest.raises(AssertionError):
+        _assert_no_planning_terms(ast.parse('x = trace[0].burden'), 'bad.py')
+    # prose that merely mentions a policy word in a docstring stays legal
+    _assert_no_planning_terms(
+        ast.parse("\"\"\"No utility penalty or duty-alertness loss is computed here.\"\"\""),
+        'docstring.py')
