@@ -10,7 +10,7 @@ from .simulation import simulate
 @lru_cache(maxsize=32)
 def prior(bed, wake, factor, step, rtol, atol, tau_w, tau_s, inertia_hours):
     config = {'light_factor':factor,'max_step_minutes':step,'rtol':rtol,'atol':atol,
-              'tau_w':tau_w,'tau_s':tau_s,'inertia_hours':inertia_hours,'burden_weights':[.6,.25,.15]}
+              'tau_w':tau_w,'tau_s':tau_s,'inertia_hours':inertia_hours}
     profile = {'home_timezone':'UTC','_bed':bed,'_wake':wake}
     start = datetime(2000,1,1,tzinfo=timezone.utc)
     state = {'S':.5,'x':.5,'xc':.5,'n':.5,'inertia':0,'sleep_mode':False}

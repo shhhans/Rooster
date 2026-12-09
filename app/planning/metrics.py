@@ -2,9 +2,8 @@
 import math
 from datetime import timedelta
 import numpy as np
-from .normalize import dt, interval, merge, stamp
-from .sleep_forecast import sleep_hours
-from .simulation import phase_markers
+from app.contracts.time import dt, interval, merge, stamp
+from app.sleep_model.api import sleep_hours, phase_markers
 
 
 def penalty(z, config):

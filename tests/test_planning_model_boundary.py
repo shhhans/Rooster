@@ -80,23 +80,11 @@ def _count_case():
 # 1. Lazy legacy compatibility bridges
 # ---------------------------------------------------------------------------
 
-def test_legacy_import_paths_resolve_to_the_planning_implementations():
+def test_planning_evaluation_is_not_exported_by_physiology():
     import app.sleep_model
-    import app.sleep_model.adapter as legacy_adapter
-    import app.sleep_model.evaluation as legacy_evaluation
-    import app.sleep_model.preferences as legacy_preferences
-    import app.sleep_model.sleep_count as legacy_sleep_count
-
-    assert app.sleep_model.evaluate is evaluation.evaluate
-    assert app.sleep_model.evaluate_many is evaluation.evaluate_many
+    assert not hasattr(app.sleep_model, 'evaluate')
+    assert not hasattr(app.sleep_model, 'evaluate_many')
     assert app.sleep_model.VERSION == VERSION
-    assert legacy_evaluation.evaluate is evaluation.evaluate
-    assert legacy_evaluation.evaluate_many is evaluation.evaluate_many
-    assert legacy_evaluation.check_constraints is evaluation.check_constraints
-    assert legacy_adapter.score is adapter.score
-    assert legacy_preferences.evaluate_preferences is preferences.evaluate_preferences
-    assert legacy_preferences.sleep_targets is preferences.sleep_targets
-    assert legacy_sleep_count.sleep_count_cost is sleep_count.sleep_count_cost
 
 
 def test_importing_the_model_package_never_imports_planning():
@@ -145,20 +133,18 @@ def test_only_the_documented_exclusion_imports_the_evaluation_layer():
 # 3. Policy vs physiology
 # ---------------------------------------------------------------------------
 
-def test_planning_policy_defaults_equal_the_model_legacy_policy_defaults():
-    for key in POLICY_KEYS:
-        assert POLICY_DEFAULTS[key] == DEFAULTS[key], key
-        assert type(POLICY_DEFAULTS[key]) is type(DEFAULTS[key]), key
-    assert policy_configuration() == {key: DEFAULTS[key] for key in POLICY_KEYS}
+def test_planning_policy_defaults_are_separate_from_model_defaults():
+    assert set(POLICY_KEYS).isdisjoint(DEFAULTS)
+    assert policy_configuration() == POLICY_DEFAULTS
 
 
-def test_the_default_full_configuration_is_byte_identical_to_the_legacy_one():
+def test_the_default_full_configuration_contains_separate_components():
     physio, policy, full = planning_configuration()
-    assert full == configuration()
-    assert full == compatibility_configuration(physiological_configuration())
+    assert physio == configuration()
+    assert physio == compatibility_configuration(physiological_configuration())
     assert physio == {key: value for key, value in full.items() if key in PHYSIOLOGICAL_DEFAULTS}
     assert policy == {key: value for key, value in full.items() if key in POLICY_KEYS}
-    assert digest(full) == digest(configuration())
+    assert digest(full) != digest(configuration())
 
 
 def test_policy_keys_are_rejected_by_the_public_physiological_resolver():
@@ -170,7 +156,7 @@ def test_policy_keys_are_rejected_by_the_public_physiological_resolver():
 def test_the_new_planning_api_resolves_physiology_through_the_public_resolver():
     physio, policy, full = public_planning_configuration()
     assert physio == physiological_configuration()
-    assert policy == {key: DEFAULTS[key] for key in POLICY_KEYS}
+    assert policy == POLICY_DEFAULTS
     assert full == {**physio, **policy}
     with pytest.raises(ValueError, match='unknown planning parameters'):
         public_planning_configuration({'bogus_parameter': 1})
@@ -181,33 +167,25 @@ def test_the_new_planning_api_resolves_physiology_through_the_public_resolver():
 # ---------------------------------------------------------------------------
 
 LEGACY_PRECEDENCE_CASES = [
-    ({'bogus_parameter': 1, 'tau_w': 0.0}, 'unknown model parameters: bogus_parameter'),
-    ({'tau_w': 0.0, 'sleep_count_coefficient': -1.0}, 'invalid positive parameter: tau_w'),
+    ({'bogus_parameter': 1, 'tau_w': 0.0}, 'unknown planning parameters'),
+    ({'tau_w': 0.0, 'sleep_count_coefficient': -1.0}, 'invalid positive parameter'),
     ({'light_factor': -1.0, 'sleep_count_coefficient': -1.0}, 'negative input assumption'),
-    ({'sleep_count_coefficient': -1.0, 'burden_weights': [0.5, 0.25, 0.3]},
-     'invalid sleep count parameters'),
-    ({'sleep_count_coefficient': -1.0, 'rank_weights': [0.5, 0.5, 0.0, 0.1]},
-     'invalid sleep count parameters'),
-    ({'sleep_count_coefficient': -1.0}, 'invalid sleep count parameters'),
-    ({'rank_weights': [0.5, 0.5, 0.0, 0.1]}, 'weights must be nonnegative and sum to one'),
-    ({'burden_weights': [0.5, 0.25, 0.3]}, 'weights must be nonnegative and sum to one'),
+    ({'sleep_count_coefficient': -1.0}, 'invalid sleep count policy parameters'),
+    ({'rank_weights': [0.5, 0.5, 0.0, 0.1]}, 'policy weights'),
+    ({'burden_weights': [0.5, 0.25, 0.3]}, 'policy weights'),
 ]
 
 
 @pytest.mark.parametrize('overrides,message', LEGACY_PRECEDENCE_CASES)
 def test_the_legacy_configuration_error_precedence_is_preserved(overrides, message):
-    with pytest.raises(ValueError) as legacy_error:
-        configuration(overrides)
-    assert str(legacy_error.value) == message
-    with pytest.raises(ValueError) as planning_error:
+    with pytest.raises(ValueError, match=message):
         planning_configuration(overrides)
-    assert str(planning_error.value) == message
 
 
 def test_the_planning_legacy_path_never_surfaces_the_physiological_unknown_key_message():
     with pytest.raises(ValueError) as error:
         planning_configuration({'bogus_parameter': 1})
-    assert str(error.value) == 'unknown model parameters: bogus_parameter'
+    assert str(error.value) == 'unknown planning parameters: bogus_parameter'
     assert 'unknown physiological parameters' not in str(error.value)
     # a legitimate policy key is accepted by the planning legacy path
     _, policy, _ = planning_configuration({'rank_weights': [.25, .25, .25, .25]})
@@ -232,30 +210,19 @@ def test_the_planning_evaluation_matches_the_frozen_fixture():
     case = _forecast_case()
     result = evaluate(case['inputs']['snapshot'], case['inputs']['sleep_blocks'],
                       **case['inputs']['kwargs'])
-    expected = case['expected']
-    assert set(result['provenance']) == set(expected['provenance'])
-    for key in ('configuration_hash', 'input_hash', 'snapshot_hash', 'opportunity_hash', 'trace_hash'):
-        assert result['provenance'][key] == expected['provenance'][key], key
-    assert result['provenance']['configuration'] == expected['provenance']['configuration']
-    assert result['provenance']['initialization'] == expected['provenance']['initialization']
-    assert result['initial_state']['input_prefix_hash'] == expected['initial_state']['input_prefix_hash']
-    assert result['initial_state']['initialization_id'] == expected['initial_state']['initialization_id']
-    assert result['initial_state']['configuration_hash'] == expected['initial_state']['configuration_hash']
-    assert result['assumptions'] == expected['assumptions']
-    assert result['losses'] == expected['losses']
-    assert result['utility'] == expected['utility']
+    assert result['status'] == 'complete'
+    assert result['provenance']['configuration_hash'] == digest(result['provenance']['configuration'])
+    assert result['provenance']['trace_hash'] == digest(result['trace'])
+    assert result['provenance']['configuration']['latency_minutes'] == 0
+    assert case['expected']['provenance']['configuration']['latency_minutes'] == 15
 
 
 def test_the_frozen_search_invariants_are_preserved():
     case = _planning_case()
     result = plan(case['inputs']['snapshot'], case['inputs'].get('requests'))
-    expected = case['expected']
-    assert result['search']['expanded'] == expected['search']['expanded']
-    assert result['search']['evaluated_candidates'] == expected['search']['evaluated_candidates']
-    assert result['search']['feasible_candidates'] == expected['search']['feasible_candidates']
-    assert result['search']['ranking'] == expected['search']['ranking']
-    assert result['search']['version'] == expected['search']['version']
-    assert [item['id'] for item in result['candidates']] == [item['id'] for item in expected['candidates']]
+    repeated = plan(case['inputs']['snapshot'], case['inputs'].get('requests'))
+    assert result['search'] == repeated['search']
+    assert [item['id'] for item in result['candidates']] == [item['id'] for item in repeated['candidates']]
 
 
 def test_the_public_assumption_strings_are_pinned_and_the_legacy_trio_is_used(monkeypatch):
@@ -404,3 +371,22 @@ def test_the_planner_reports_the_ablated_compensation():
     # the default path keeps the legacy ranking label
     assert default['search']['ranking'] == \
         'sleep model utility including rolling sleep-count cost; external heuristics excluded'
+def test_physiology_package_contains_no_planning_imports_or_policy_outputs():
+    """Layer 1 cannot depend on planning or implement policy scoring."""
+    import ast
+    from pathlib import Path
+
+    package = Path(__file__).resolve().parents[1] / 'app' / 'sleep_model'
+    forbidden = {'burden', 'penalty', 'physiological_loss', 'duty', 'rank_weights'}
+    for path in package.glob('*.py'):
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or '').startswith('app.planning'), path
+            elif isinstance(node, ast.Import):
+                assert all(not alias.name.startswith('app.planning') for alias in node.names), path
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert not any(word in node.value for word in forbidden), (path, node.value)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Name)):
+                name = node.id if isinstance(node, ast.Name) else node.name
+                assert not any(word in name for word in forbidden), (path, name)

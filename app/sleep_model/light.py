@@ -22,8 +22,6 @@ def light_at(at, asleep, events, profile, factor=1.):
     location,zone=next(iter(alternatives)) if len(alternatives)==1 else (None,None)
     if location == 'aircraft' or any(e['kind'] == 'flight' for e in active):
         return 50.*factor, 'assumed_aircraft'
-    if any(e['kind'] in ('duty', 'commute', 'preparation') for e in active):
-        return 150.*factor, 'assumed_work'
     if location in ('home', 'hotel') and zone:
         hour = at.astimezone(ZoneInfo(zone)).hour
         return (250. if 7 <= hour < 19 else 50.)*factor, 'assumed_indoor'

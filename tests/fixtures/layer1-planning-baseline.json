@@ -1,0 +1,4827 @@
+{
+  "cases": {
+    "adapter_score_empty_window": {
+      "api": "app.sleep_model.adapter.score",
+      "expected": {
+        "error": "empty evaluation window",
+        "model_version": "rooster-sleep-core-v2.1.0",
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-03T06:00:00Z",
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "id": "sleep-a",
+            "role": "main",
+            "start_utc": "2027-04-03T20:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-02T00:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T20:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 9,
+          "snapshot_id": "decouple-baseline-adapter"
+        }
+      },
+      "projection": "identity"
+    },
+    "adapter_score_forecast": {
+      "api": "app.sleep_model.adapter.score",
+      "expected": {
+        "duty_burden": 0.5833699882598862,
+        "error": null,
+        "fragmentation": 0,
+        "longest_wake_hours": 24.0,
+        "losses": {
+          "excess": 0.0,
+          "need": 0.0,
+          "physiological": 0.1034795943914724,
+          "preference": 0.0,
+          "sleep_count": 0.0,
+          "total": 0.06726173635445706
+        },
+        "model_version": "rooster-sleep-core-v2.1.0",
+        "provenance": {
+          "configuration": {
+            "atol": 1e-10,
+            "burden_weights": [
+              0.6,
+              0.25,
+              0.15
+            ],
+            "early_minutes": 0.0,
+            "inertia_hours": 0.5,
+            "latency_minutes": 0.0,
+            "light_factor": 1.0,
+            "max_step_minutes": 15.0,
+            "rank_weights": [
+              0.65,
+              0.2,
+              0.1,
+              0.05
+            ],
+            "rtol": 1e-08,
+            "sleep_count_coefficient": 2.0,
+            "sleep_count_threshold": 4,
+            "softness": 0.05,
+            "tau_s": 4.2,
+            "tau_w": 18.2,
+            "threshold": 0.6
+          },
+          "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+          "equation_source": "sources/circadian/manifest.json",
+          "initialization": {
+            "checkpoint_reused": false,
+            "history_start_utc": "2027-03-31T06:00:00Z",
+            "input_prefix_hash": "d041816d3b39c2c271330e64451d619e35eca43ed5d80f977a3f62c54bf6401a",
+            "prior_converged": true,
+            "prior_days": 59
+          },
+          "input_hash": "a9daa52377e357125469628b1b7a7ae23ca344ae6916b8a4717e17124a896d73",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "opportunity_hash": "1dec7ca628ec53788f53ba387cf7430546ad7d1af0e9357027db3a78a3f14da9",
+          "snapshot_hash": "55e78768e2466feed0d2bda559d4514299be26141d7f1cb322c5147492e825c6",
+          "trace_hash": "b8ecd450400d6e3c21ed19ca69c63ff9e8d53ad0f81e141422aeefee34090e7a"
+        },
+        "publishability": "valid",
+        "rolling_sleep_hours_24": 7.0,
+        "rolling_sleep_hours_48": 7.0,
+        "rolling_sleep_hours_72": 7.0,
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "sleep_hours": 8.0,
+        "status": "complete",
+        "utility": 93.2738263645543
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-04T06:00:00Z",
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "id": "sleep-a",
+            "role": "main",
+            "start_utc": "2027-04-03T20:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-02T00:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T20:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 9,
+          "snapshot_id": "decouple-baseline-adapter"
+        }
+      },
+      "projection": "identity"
+    },
+    "adapter_score_retrospective": {
+      "api": "app.sleep_model.adapter.score",
+      "expected": {
+        "duty_burden": null,
+        "error": null,
+        "fragmentation": null,
+        "longest_wake_hours": 10.0,
+        "losses": {
+          "excess": 0.0,
+          "need": 0.125,
+          "physiological": 0.005882920510640456,
+          "preference": 0.0,
+          "sleep_count": 0.0,
+          "total": 0.028823898331916297
+        },
+        "model_version": "rooster-sleep-core-v2.1.0",
+        "provenance": {
+          "configuration": {
+            "atol": 1e-10,
+            "burden_weights": [
+              0.6,
+              0.25,
+              0.15
+            ],
+            "early_minutes": 0.0,
+            "inertia_hours": 0.5,
+            "latency_minutes": 0.0,
+            "light_factor": 1.0,
+            "max_step_minutes": 15.0,
+            "rank_weights": [
+              0.65,
+              0.2,
+              0.1,
+              0.05
+            ],
+            "rtol": 1e-08,
+            "sleep_count_coefficient": 2.0,
+            "sleep_count_threshold": 4,
+            "softness": 0.05,
+            "tau_s": 4.2,
+            "tau_w": 18.2,
+            "threshold": 0.6
+          },
+          "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+          "equation_source": "sources/circadian/manifest.json",
+          "initialization": {
+            "checkpoint_reused": false,
+            "history_start_utc": "2027-03-30T06:00:00Z",
+            "input_prefix_hash": "479b6bd48012e3e4f3954aa8c5ecd7072e2464d6db01a952f7e2d59306b31555",
+            "prior_converged": true,
+            "prior_days": 59
+          },
+          "input_hash": "c8224b76db051fac1936841526e5632e09a3db4c623248340a6cda1da4a526da",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "opportunity_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "snapshot_hash": "55e78768e2466feed0d2bda559d4514299be26141d7f1cb322c5147492e825c6",
+          "trace_hash": "8ea0c420700fac71452ad5f0e018eeddeb5b9d5cbef1c62dc8cb662c66825c78"
+        },
+        "publishability": "valid",
+        "rolling_sleep_hours_24": 0,
+        "rolling_sleep_hours_48": 0,
+        "rolling_sleep_hours_72": 0,
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "sleep_hours": 7.0,
+        "status": "complete",
+        "utility": 97.11761016680836
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-03T06:00:00Z",
+          "start_utc": "2027-04-02T06:00:00Z"
+        },
+        "sleep_blocks": null,
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-02T00:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T20:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 9,
+          "snapshot_id": "decouple-baseline-adapter"
+        }
+      },
+      "projection": "identity"
+    },
+    "available_windows": {
+      "api": "app.planning.engine.available_windows",
+      "expected": [
+        {
+          "end_utc": "2027-04-03T23:30:00Z",
+          "start_utc": "2027-04-03T06:00:00Z",
+          "timezone": "Asia/Tokyo"
+        },
+        {
+          "end_utc": "2027-04-05T06:00:00Z",
+          "start_utc": "2027-04-04T06:15:00Z",
+          "timezone": "Asia/Tokyo"
+        }
+      ],
+      "inputs": {
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "scheduling_policy": {
+            "maximum_wake_hours": 20.0,
+            "minimum_sleep_minutes": 90
+          },
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "check_constraints": {
+      "api": "app.sleep_model.evaluation.check_constraints",
+      "expected": [
+        {
+          "id": "schedule_constraints",
+          "status": "pass"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "id": "sleep-a",
+            "role": "main",
+            "start_utc": "2027-04-03T20:00:00Z",
+            "timezone": "UTC"
+          },
+          {
+            "end_utc": "2027-04-03T09:30:00Z",
+            "id": "nap-b",
+            "role": "nap",
+            "start_utc": "2027-04-03T08:00:00Z",
+            "timezone": "UTC"
+          }
+        ],
+        "end_utc": "2027-04-04T12:00:00Z",
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast",
+          "task_markers": [
+            {
+              "id": "task-a",
+              "time_utc": "2027-04-03T14:00:00Z"
+            }
+          ]
+        },
+        "start_utc": "2027-04-03T06:00:00Z"
+      },
+      "projection": "identity"
+    },
+    "check_plan_invalid_duty_buffer": {
+      "api": "app.planning.engine.check_plan",
+      "expected": [
+        {
+          "block_id": "sleep-x",
+          "event_id": "duty-1",
+          "id": "sleep_event_overlap",
+          "status": "fail"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-04T08:00:00Z",
+            "id": "sleep-x",
+            "role": "main",
+            "start_utc": "2027-04-04T04:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "check_plan_invalid_environment": {
+      "api": "app.planning.engine.check_plan",
+      "expected": [
+        {
+          "block_id": "sleep-e",
+          "id": "confirmed_sleep_environment",
+          "message": "sleep block is outside a confirmed home, hotel, or aircraft environment",
+          "status": "fail"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-04T17:00:00Z",
+            "id": "sleep-e",
+            "role": "main",
+            "start_utc": "2027-04-04T09:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-03T12:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "check_plan_invalid_horizon": {
+      "api": "app.planning.engine.check_plan",
+      "expected": [
+        {
+          "block_id": "sleep-h",
+          "id": "block_horizon",
+          "message": "sleep block outside planning horizon",
+          "status": "fail"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-05T16:00:00Z",
+            "id": "sleep-h",
+            "role": "main",
+            "start_utc": "2027-04-05T08:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "check_plan_invalid_max_wake": {
+      "api": "app.planning.engine.check_plan",
+      "expected": [
+        {
+          "id": "maximum_continuous_wake",
+          "limit_hours": 20.0,
+          "longest_wake_hours": 31.0,
+          "status": "fail"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-03T23:00:00Z",
+            "id": "sleep-w",
+            "role": "main",
+            "start_utc": "2027-04-03T17:30:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "scheduling_policy": {
+            "maximum_wake_hours": 20.0
+          },
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "check_plan_invalid_minimum": {
+      "api": "app.planning.engine.check_plan",
+      "expected": [
+        {
+          "block_id": "sleep-m",
+          "id": "configured_minimum_sleep",
+          "status": "fail"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-03T10:00:00Z",
+            "id": "sleep-m",
+            "role": "main",
+            "start_utc": "2027-04-03T09:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "scheduling_policy": {
+            "minimum_sleep_minutes": 90
+          },
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "check_plan_invalid_overlap": {
+      "api": "app.planning.engine.check_plan",
+      "expected": [
+        {
+          "block_id": "sleep-o1",
+          "id": "sleep_overlap",
+          "other_id": "sleep-o2",
+          "status": "fail"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-03T17:00:00Z",
+            "id": "sleep-o1",
+            "role": "main",
+            "start_utc": "2027-04-03T09:00:00Z",
+            "timezone": "Asia/Tokyo"
+          },
+          {
+            "end_utc": "2027-04-03T18:00:00Z",
+            "id": "sleep-o2",
+            "role": "main",
+            "start_utc": "2027-04-03T10:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "check_plan_valid": {
+      "api": "app.planning.engine.check_plan",
+      "expected": [
+        {
+          "id": "schedule_constraints",
+          "status": "pass"
+        },
+        {
+          "id": "aviation_legal_compliance",
+          "message": "no jurisdiction-specific legal rules are encoded",
+          "status": "not_evaluated"
+        }
+      ],
+      "inputs": {
+        "blocks": [
+          {
+            "end_utc": "2027-04-03T17:00:00Z",
+            "id": "sleep-ok",
+            "role": "main",
+            "start_utc": "2027-04-03T09:00:00Z",
+            "timezone": "Asia/Tokyo"
+          },
+          {
+            "end_utc": "2027-04-04T20:00:00Z",
+            "id": "sleep-ok2",
+            "role": "main",
+            "start_utc": "2027-04-04T12:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "scheduling_policy": {
+            "maximum_wake_hours": 20.0,
+            "minimum_sleep_minutes": 90
+          },
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_forecast_ongoing_session": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "assumptions": [
+          "population parameters; no individual physiological calibration",
+          "unobserved history filled with habit prior",
+          "unmeasured light uses declared photopic scenario",
+          "latency and inertia are engineering assumptions; score is not fitness for duty"
+        ],
+        "constraint_report": [
+          {
+            "id": "schedule_constraints",
+            "status": "pass"
+          },
+          {
+            "id": "aviation_legal_compliance",
+            "message": "no jurisdiction-specific legal rules are encoded",
+            "status": "not_evaluated"
+          }
+        ],
+        "display_score": 94.9030872391364,
+        "evaluation_end_utc": "2027-04-04T12:00:00Z",
+        "evaluation_start_utc": "2027-04-03T06:00:00Z",
+        "final_state": {
+          "S": 0.39778752377598925,
+          "at_utc": "2027-04-04T12:00:00Z",
+          "current_episode_start_utc": null,
+          "inertia": 1.1253516205509362e-07,
+          "last_wake_utc": "2027-04-04T04:00:00Z",
+          "n": 0.5173890843559755,
+          "sleep_mode": false,
+          "x": 0.849092386076397,
+          "xc": 0.5889045176438636
+        },
+        "initial_state": {
+          "S": 0.07311431839060682,
+          "at_utc": "2027-04-03T06:00:00Z",
+          "configuration_hash": "00e176de15ba81ecffc043715b0aef961dbcebbbf0fb8c425a34643f3a0f5dd6",
+          "current_episode_start_utc": "2027-04-02T21:00:00Z",
+          "inertia": 0.0,
+          "initialization_id": "ebb06b18ad9fea2d452ac02cf9da0f4887654d4da94f24687a14130924747930",
+          "input_prefix_hash": "f685fccc603719897cc7cbed8ed3c12e7d651f8bccc2fd7043ac019ad2c76acf",
+          "last_wake_utc": "2027-04-02T05:00:00Z",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "n": 0.00656675199489176,
+          "sleep_mode": true,
+          "x": -0.7553970867263553,
+          "xc": 0.8125310262847426
+        },
+        "initialization": {
+          "checkpoint_reused": false,
+          "history_start_utc": "2027-03-31T06:00:00Z",
+          "input_prefix_hash": "f685fccc603719897cc7cbed8ed3c12e7d651f8bccc2fd7043ac019ad2c76acf",
+          "prior_converged": true,
+          "prior_days": 63
+        },
+        "losses": {
+          "excess": 0.2,
+          "need": 0.2,
+          "physiological": 0.0014909655517477585,
+          "preference": 0.0,
+          "sleep_count": 0.0,
+          "total": 0.050969127608636054
+        },
+        "missed_opportunities": [],
+        "mode": "forecast",
+        "model_version": "rooster-sleep-core-v2.1.0",
+        "physiological_metrics": {
+          "above_threshold_hours": 0.0,
+          "actual_sleep_hours": 0,
+          "assumed_light_fraction": 1.0,
+          "domain": "awake",
+          "duty_burden": null,
+          "duty_hours": 0,
+          "excess_area": 0.0,
+          "fragmentation_interruptions": 0,
+          "history_observation_coverage": 0.3472222222222222,
+          "left_censored": false,
+          "longest_wake_hours": 10.0,
+          "main_count": 2,
+          "mean_burden": 0.23834325768114373,
+          "minimum_burden": 0.11075453123417156,
+          "nap_count": 0,
+          "peak_burden": 0.4348154845693703,
+          "phase_markers": [
+            {
+              "ambiguous": false,
+              "cbtmin_utc": "2027-04-04T03:00:08.315851Z",
+              "dlmo_proxy_utc": "2027-04-03T20:00:08.315851Z",
+              "method": "bounded quadratic, 1-minute bracket"
+            }
+          ],
+          "right_censored": true,
+          "rolling_actual_sleep_hours": {
+            "24": 9.0,
+            "48": 17.0,
+            "72": 25.0
+          },
+          "sleep_count_cost": {
+            "coefficient": 2.0,
+            "fraction_over_threshold": 0.0,
+            "max_rolling_episodes": 2,
+            "points": 0.0,
+            "threshold": 4
+          },
+          "sleep_hours": 12.0,
+          "sleep_piece_count": 2,
+          "sleep_target_buckets": [
+            {
+              "deficit": 0.0,
+              "excess": 0.25,
+              "hours": 24.0,
+              "partial": false,
+              "sleep_hours": 12.0,
+              "start_utc": "2027-04-03T06:00:00+00:00",
+              "target_hours": 8.0
+            },
+            {
+              "deficit": 1.0,
+              "excess": 0.0,
+              "hours": 6.0,
+              "partial": true,
+              "sleep_hours": 0,
+              "start_utc": "2027-04-04T06:00:00+00:00",
+              "target_hours": 2.0
+            }
+          ],
+          "task_marker_coverage": null,
+          "task_markers": [],
+          "wake_task_margins": [
+            {
+              "next_task_minutes": null,
+              "wake_utc": "2027-04-03T10:00:00Z"
+            },
+            {
+              "next_task_minutes": null,
+              "wake_utc": "2027-04-04T04:00:00Z"
+            }
+          ],
+          "waso_hours": 0.0
+        },
+        "predicted_sleep": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "episode_id": "sleep-a",
+            "id": "sleep-a-predicted",
+            "opportunity_id": "sleep-a",
+            "role": "main",
+            "source": "predicted",
+            "start_utc": "2027-04-03T20:00:00Z"
+          },
+          {
+            "end_utc": "2027-04-03T10:00:00Z",
+            "episode_id": "sess-ongoing",
+            "id": "ongoing-sess-ongoing-predicted",
+            "opportunity_id": "ongoing-sess-ongoing",
+            "role": "main",
+            "source": "predicted",
+            "start_utc": "2027-04-03T06:00:00Z"
+          }
+        ],
+        "preference_metrics": {
+          "items": [],
+          "loss": 0.0,
+          "unsupported_preferences": []
+        },
+        "provenance": {
+          "configuration": {
+            "atol": 1e-10,
+            "burden_weights": [
+              0.6,
+              0.25,
+              0.15
+            ],
+            "early_minutes": 0.0,
+            "inertia_hours": 0.5,
+            "latency_minutes": 0.0,
+            "light_factor": 1.0,
+            "max_step_minutes": 15.0,
+            "rank_weights": [
+              0.65,
+              0.2,
+              0.1,
+              0.05
+            ],
+            "rtol": 1e-08,
+            "sleep_count_coefficient": 2.0,
+            "sleep_count_threshold": 4,
+            "softness": 0.05,
+            "tau_s": 4.2,
+            "tau_w": 18.2,
+            "threshold": 0.6
+          },
+          "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+          "equation_source": "sources/circadian/manifest.json",
+          "initialization": {
+            "checkpoint_reused": false,
+            "history_start_utc": "2027-03-31T06:00:00Z",
+            "input_prefix_hash": "f685fccc603719897cc7cbed8ed3c12e7d651f8bccc2fd7043ac019ad2c76acf",
+            "prior_converged": true,
+            "prior_days": 63
+          },
+          "input_hash": "ee9e388bfd6df8ac8ba050097aea053421b963cde94e92c76e29dd4803d9bfec",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "opportunity_hash": "e53111e93f18a82b25526cc0376db10ef00639f25f69cf9a7eae832c503081ae",
+          "snapshot_hash": "6ff3c272cc89021831966305ab1103a3dd17791655281847751e95c51d89e21e",
+          "trace_hash": "d67b3ca11656086034e82838c93df3b0eb015d26a8f1b0a0c6d3f52d1d3254d2"
+        },
+        "publishability": "valid",
+        "resolved_preferences": [],
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "complete",
+        "trace": {
+          "digest": "d67b3ca11656086034e82838c93df3b0eb015d26a8f1b0a0c6d3f52d1d3254d2",
+          "point_count": 1801,
+          "samples": [
+            {
+              "C": 0.8404442641771025,
+              "S": 0.07311431839060682,
+              "amplitude": 1.1094284236984384,
+              "asleep": true,
+              "burden": 0.25397965707863973,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.00656675199489176,
+              "phase_rad": -2.3197714733887804,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-03T06:00:00Z",
+              "x": -0.7553970867263553,
+              "xc": 0.8125310262847426
+            },
+            {
+              "C": 0.523626041495076,
+              "S": 0.038138740280460846,
+              "amplitude": 1.0578278218944788,
+              "asleep": true,
+              "burden": 0.1537897545420455,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.0019194128675778215,
+              "phase_rad": -1.6180660112306893,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-03T08:44:00Z",
+              "x": -0.0499845680294497,
+              "xc": 1.0566462244918715
+            },
+            {
+              "C": 0.1747955395036742,
+              "S": 0.1026281116139075,
+              "amplitude": 1.0316758530657912,
+              "asleep": false,
+              "burden": 0.11352923485268196,
+              "inertia": 0.05502322005612611,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.386251979427531,
+              "phase_rad": -0.8626736656337074,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T11:27:00Z",
+              "x": 0.6710111784066947,
+              "xc": 0.7836447308903999
+            },
+            {
+              "C": 0.005132818161062813,
+              "S": 0.2277663055417385,
+              "amplitude": 1.0882142124138352,
+              "asleep": false,
+              "burden": 0.1379778612494572,
+              "inertia": 0.00023248922765619628,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5092676953796584,
+              "phase_rad": -0.14341023983003398,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T14:11:00Z",
+              "x": 1.0770430010686265,
+              "xc": 0.1555266727881439
+            },
+            {
+              "C": 0.0888955458898969,
+              "S": 0.33545402237953836,
+              "amplitude": 1.1630291620628226,
+              "asleep": false,
+              "burden": 0.22349644725046386,
+              "inertia": 9.823351109048143e-07,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5187753427954319,
+              "phase_rad": 0.6055152949508189,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T16:55:00Z",
+              "x": 0.9562529375679345,
+              "xc": -0.6619797211404946
+            },
+            {
+              "C": 0.34860149240594285,
+              "S": 0.42760078984710437,
+              "amplitude": 1.1891241588961212,
+              "asleep": false,
+              "burden": 0.3437108476534494,
+              "inertia": 4.2913405655763705e-09,
+              "light_lux": 50.0,
+              "light_source": "assumed_indoor",
+              "n": 0.45274630036442604,
+              "phase_rad": 1.263170246891997,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T19:38:00Z",
+              "x": 0.3600632460018223,
+              "xc": -1.1333008092069108
+            },
+            {
+              "C": 0.6950816228882217,
+              "S": 0.2498964554401016,
+              "amplitude": 1.0800772712043256,
+              "asleep": true,
+              "burden": 0.3237082789861164,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.1465857576494412,
+              "phase_rad": 1.9716052101919819,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-03T22:22:00Z",
+              "x": -0.4214064538224436,
+              "xc": -0.9944765017077956
+            },
+            {
+              "C": 0.944336224844039,
+              "S": 0.13087219770977382,
+              "amplitude": 1.09079442941246,
+              "asleep": true,
+              "burden": 0.31460737483687407,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.0431684814818303,
+              "phase_rad": 2.665238172304566,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-04T01:05:00Z",
+              "x": -0.9693589576920802,
+              "xc": -0.5001756675203004
+            },
+            {
+              "C": 0.9883703183899764,
+              "S": 0.06826707638469118,
+              "amplitude": 1.0999371862969576,
+              "asleep": true,
+              "burden": 0.2880528254283088,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.012617826726892642,
+              "phase_rad": -2.9254903952859923,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-04T03:49:00Z",
+              "x": -1.0743533477616398,
+              "xc": 0.23585312792546304
+            },
+            {
+              "C": 0.7640744743508432,
+              "S": 0.18754471160240593,
+              "amplitude": 1.07533155395685,
+              "asleep": false,
+              "burden": 0.30445995743106696,
+              "inertia": 0.006096745879417197,
+              "light_lux": 50.0,
+              "light_source": "assumed_indoor",
+              "n": 0.2686998362869603,
+              "phase_rad": -2.1272155278125724,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-04T06:33:00Z",
+              "x": -0.5679352297280611,
+              "xc": 0.9131196667299353
+            },
+            {
+              "C": 0.395167527045706,
+              "S": 0.3002007671033914,
+              "amplitude": 1.0133693727624216,
+              "asleep": false,
+              "burden": 0.2789163370775859,
+              "inertia": 2.6633694163954962e-05,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.49133144186045147,
+              "phase_rad": -1.3595640501632327,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-04T09:16:00Z",
+              "x": 0.21246803472565295,
+              "xc": 0.9908455075705408
+            },
+            {
+              "C": 0.08914665861856153,
+              "S": 0.39778752377598925,
+              "amplitude": 1.0333278332621554,
+              "asleep": false,
+              "burden": 0.2609591958005082,
+              "inertia": 1.1253516205509362e-07,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5173890843559755,
+              "phase_rad": -0.6063970910779648,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-04T12:00:00Z",
+              "x": 0.849092386076397,
+              "xc": 0.5889045176438636
+            }
+          ],
+          "sampling": {
+            "max_points": 12,
+            "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
+          }
+        },
+        "utility": 94.9030872391364
+      },
+      "inputs": {
+        "kwargs": {
+          "mode": "forecast",
+          "scenarios": false
+        },
+        "sleep_blocks": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "id": "sleep-a",
+            "role": "main",
+            "start_utc": "2027-04-03T20:00:00Z",
+            "timezone": "UTC"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 3,
+          "sessions": {
+            "sess-ongoing": {
+              "actual_end_utc": null,
+              "actual_start_utc": "2027-04-03T02:00:00Z",
+              "expected_end_utc": "2027-04-03T10:00:00Z",
+              "id": "sess-ongoing",
+              "planned_block_id": "planned-9"
+            }
+          },
+          "snapshot_id": "decouple-baseline-ongoing"
+        }
+      },
+      "projection": "full_result_with_trace_summary"
+    },
+    "evaluate_forecast_scenarios": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "assumptions": [
+          "population parameters; no individual physiological calibration",
+          "unobserved history filled with habit prior",
+          "unmeasured light uses declared photopic scenario",
+          "latency and inertia are engineering assumptions; score is not fitness for duty"
+        ],
+        "constraint_report": [
+          {
+            "id": "schedule_constraints",
+            "status": "pass"
+          },
+          {
+            "id": "aviation_legal_compliance",
+            "message": "no jurisdiction-specific legal rules are encoded",
+            "status": "not_evaluated"
+          }
+        ],
+        "display_score": 93.77278606674686,
+        "evaluation_end_utc": "2027-04-04T12:00:00Z",
+        "evaluation_start_utc": "2027-04-03T06:00:00Z",
+        "final_state": {
+          "S": 0.40641855557705553,
+          "at_utc": "2027-04-04T12:00:00Z",
+          "current_episode_start_utc": null,
+          "inertia": 1.1253516205509362e-07,
+          "last_wake_utc": "2027-04-04T04:00:00Z",
+          "n": 0.5173890855936136,
+          "sleep_mode": false,
+          "x": 0.8864997397894853,
+          "xc": 0.5441103595762676
+        },
+        "initial_state": {
+          "S": 0.14127275947898787,
+          "at_utc": "2027-04-03T06:00:00Z",
+          "configuration_hash": "00e176de15ba81ecffc043715b0aef961dbcebbbf0fb8c425a34643f3a0f5dd6",
+          "current_episode_start_utc": null,
+          "inertia": 0.13533526800663295,
+          "initialization_id": "ebb06b18ad9fea2d452ac02cf9da0f4887654d4da94f24687a14130924747930",
+          "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+          "last_wake_utc": "2027-04-03T05:00:00Z",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "n": 0.16406536105490335,
+          "sleep_mode": false,
+          "x": -0.7260568256557821,
+          "xc": 0.8210819424924442
+        },
+        "initialization": {
+          "checkpoint_reused": false,
+          "history_start_utc": "2027-03-31T06:00:00Z",
+          "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+          "prior_converged": true,
+          "prior_days": 63
+        },
+        "losses": {
+          "excess": 0.0,
+          "need": 0.2,
+          "physiological": 7.679555432178776e-05,
+          "preference": 0.2222222222222222,
+          "sleep_count": 0.0,
+          "total": 0.062272139332531395
+        },
+        "missed_opportunities": [],
+        "mode": "forecast",
+        "model_version": "rooster-sleep-core-v2.1.0",
+        "physiological_metrics": {
+          "above_threshold_hours": 0.0,
+          "actual_sleep_hours": 0,
+          "assumed_light_fraction": 1.0,
+          "domain": "duty",
+          "duty_burden": 0.21297152185103152,
+          "duty_hours": 4.0,
+          "excess_area": 0.0,
+          "fragmentation_interruptions": 0,
+          "history_observation_coverage": 0.3333333333333333,
+          "left_censored": false,
+          "longest_wake_hours": 10.5,
+          "main_count": 1,
+          "mean_burden": 0.21297152185103152,
+          "minimum_burden": 0.18702278273662448,
+          "nap_count": 1,
+          "peak_burden": 0.25932324960297615,
+          "phase_markers": [
+            {
+              "ambiguous": false,
+              "cbtmin_utc": "2027-04-04T02:45:31.628517Z",
+              "dlmo_proxy_utc": "2027-04-03T19:45:31.628517Z",
+              "method": "bounded quadratic, 1-minute bracket"
+            }
+          ],
+          "right_censored": true,
+          "rolling_actual_sleep_hours": {
+            "24": 8.0,
+            "48": 16.0,
+            "72": 24.0
+          },
+          "sleep_count_cost": {
+            "coefficient": 2.0,
+            "fraction_over_threshold": 0.0,
+            "max_rolling_episodes": 3,
+            "points": 0.0,
+            "threshold": 4
+          },
+          "sleep_hours": 9.5,
+          "sleep_piece_count": 2,
+          "sleep_target_buckets": [
+            {
+              "deficit": 0.0,
+              "excess": 0.0,
+              "hours": 24.0,
+              "partial": false,
+              "sleep_hours": 9.5,
+              "start_utc": "2027-04-03T06:00:00+00:00",
+              "target_hours": 8.0
+            },
+            {
+              "deficit": 1.0,
+              "excess": 0.0,
+              "hours": 6.0,
+              "partial": true,
+              "sleep_hours": 0,
+              "start_utc": "2027-04-04T06:00:00+00:00",
+              "target_hours": 2.0
+            }
+          ],
+          "task_marker_coverage": 1.0,
+          "task_markers": [
+            {
+              "C": 0.003536202840234426,
+              "S": 0.34507852563532204,
+              "burden": 0.20794875593001183,
+              "id": "task-a",
+              "inertia": 0.00011726559173335137,
+              "time_utc": "2027-04-03T14:00:00Z"
+            }
+          ],
+          "wake_task_margins": [
+            {
+              "next_task_minutes": 270.0,
+              "wake_utc": "2027-04-03T09:30:00Z"
+            },
+            {
+              "next_task_minutes": null,
+              "wake_utc": "2027-04-04T04:00:00Z"
+            }
+          ],
+          "waso_hours": 0.0
+        },
+        "predicted_sleep": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "episode_id": "sleep-a",
+            "id": "sleep-a-predicted",
+            "opportunity_id": "sleep-a",
+            "role": "main",
+            "source": "predicted",
+            "start_utc": "2027-04-03T20:00:00Z"
+          },
+          {
+            "end_utc": "2027-04-03T09:30:00Z",
+            "episode_id": "nap-b",
+            "id": "nap-b-predicted",
+            "opportunity_id": "nap-b",
+            "role": "nap",
+            "source": "predicted",
+            "start_utc": "2027-04-03T08:00:00Z"
+          }
+        ],
+        "preference_metrics": {
+          "items": [
+            {
+              "id": "pref-bed",
+              "kind": "bedtime",
+              "loss": 0.3333333333333333,
+              "shortfall": 60.0,
+              "unit": "minutes",
+              "weight": 1
+            },
+            {
+              "id": "pref-continuous",
+              "kind": "continuous_sleep",
+              "loss": 0.0,
+              "shortfall": 0.0,
+              "unit": "hours",
+              "weight": 0.5
+            }
+          ],
+          "loss": 0.2222222222222222,
+          "unsupported_preferences": []
+        },
+        "provenance": {
+          "configuration": {
+            "atol": 1e-10,
+            "burden_weights": [
+              0.6,
+              0.25,
+              0.15
+            ],
+            "early_minutes": 0.0,
+            "inertia_hours": 0.5,
+            "latency_minutes": 0.0,
+            "light_factor": 1.0,
+            "max_step_minutes": 15.0,
+            "rank_weights": [
+              0.65,
+              0.2,
+              0.1,
+              0.05
+            ],
+            "rtol": 1e-08,
+            "sleep_count_coefficient": 2.0,
+            "sleep_count_threshold": 4,
+            "softness": 0.05,
+            "tau_s": 4.2,
+            "tau_w": 18.2,
+            "threshold": 0.6
+          },
+          "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+          "equation_source": "sources/circadian/manifest.json",
+          "initialization": {
+            "checkpoint_reused": false,
+            "history_start_utc": "2027-03-31T06:00:00Z",
+            "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+            "prior_converged": true,
+            "prior_days": 63
+          },
+          "input_hash": "f45e6f39075a3dc2fb8692c35900958da1e4bf182a1b65a84644873c2c1d5228",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "opportunity_hash": "9a6927be092a75345d7806f48fd2dbb7b9723574abd88c3c458a5446fca6c4c4",
+          "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
+          "trace_hash": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857"
+        },
+        "publishability": "valid",
+        "resolved_preferences": [
+          {
+            "id": "pref-bed",
+            "kind": "bedtime",
+            "scope_end_utc": "2027-04-04T12:00:00Z",
+            "scope_start_utc": "2027-04-03T06:00:00Z",
+            "target": "21:30",
+            "timezone": "UTC",
+            "tolerance": 30,
+            "weight": 1
+          },
+          {
+            "id": "pref-continuous",
+            "kind": "continuous_sleep",
+            "scope_end_utc": "2027-04-04T12:00:00Z",
+            "scope_start_utc": "2027-04-03T06:00:00Z",
+            "target": 7,
+            "weight": 0.5
+          }
+        ],
+        "scenarios": [
+          {
+            "configuration_hash": "bc477b83199c8f7c82e199a6134d25477e88cd2134ca4131c0dbb1ba11ceef9a",
+            "initial_state": {
+              "S": 0.14127275947898787,
+              "at_utc": "2027-04-03T06:00:00Z",
+              "configuration_hash": "7f467fbd73b43f76bd3e9722b650fe49b2c01b0366f43e19ed81b4c28d776695",
+              "current_episode_start_utc": null,
+              "inertia": 0.13533526800663295,
+              "initialization_id": "d4db3b8ed306ed1083b71b77341610fc1ca2f3b8f2d450d2b80ae0248bdb6dec",
+              "input_prefix_hash": "77ebb95b8a7da4168ae231d8e6101b48918a0682815e0163f52bb5d10aa152bc",
+              "last_wake_utc": "2027-04-03T05:00:00Z",
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "n": 0.16406536105490335,
+              "sleep_mode": false,
+              "x": -0.7260568256557821,
+              "xc": 0.8210819424924442
+            },
+            "losses": {
+              "excess": 0.0,
+              "need": 0.2,
+              "physiological": 8.088904239138023e-05,
+              "preference": 0.2222222222222222,
+              "sleep_count": 0.0,
+              "total": 0.06227480009977662
+            },
+            "name": "latency_low",
+            "predicted_sleep": [
+              {
+                "end_utc": "2027-04-04T04:00:00Z",
+                "episode_id": "sleep-a",
+                "id": "sleep-a-predicted",
+                "opportunity_id": "sleep-a",
+                "role": "main",
+                "source": "predicted",
+                "start_utc": "2027-04-03T20:05:00Z"
+              },
+              {
+                "end_utc": "2027-04-03T09:30:00Z",
+                "episode_id": "nap-b",
+                "id": "nap-b-predicted",
+                "opportunity_id": "nap-b",
+                "role": "nap",
+                "source": "predicted",
+                "start_utc": "2027-04-03T08:05:00Z"
+              }
+            ],
+            "status": "complete",
+            "utility": 93.77251999002235
+          },
+          {
+            "configuration_hash": "8abe97fcda3ce125d1e48e520831a450c1afd0b5ab88da32faed887af838af32",
+            "initial_state": {
+              "S": 0.14127275947898787,
+              "at_utc": "2027-04-03T06:00:00Z",
+              "configuration_hash": "3c15a09fc04af7c94a21c9efa45486e8e1e3e7882795420fbb36cf317bf13fec",
+              "current_episode_start_utc": null,
+              "inertia": 0.13533526800663295,
+              "initialization_id": "af4d2772615c21e05ad0b8dbc09b0032263479e5d0c1b90e7e3613e2048ec076",
+              "input_prefix_hash": "0e2d8017f5c590a9e203432bcc185826ff69e055901b3ff163f52869e42869e2",
+              "last_wake_utc": "2027-04-03T05:00:00Z",
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "n": 0.16406536105490335,
+              "sleep_mode": false,
+              "x": -0.7260568256557821,
+              "xc": 0.8210819424924442
+            },
+            "losses": {
+              "excess": 0.0,
+              "need": 0.25,
+              "physiological": 0.00016170388666676778,
+              "preference": 0.2222222222222222,
+              "sleep_count": 0.0,
+              "total": 0.07232732974855563
+            },
+            "name": "sleep_disrupted",
+            "predicted_sleep": [
+              {
+                "end_utc": "2027-04-04T03:30:00Z",
+                "episode_id": "sleep-a",
+                "id": "sleep-a-predicted",
+                "opportunity_id": "sleep-a",
+                "role": "main",
+                "source": "predicted",
+                "start_utc": "2027-04-03T20:30:00Z"
+              },
+              {
+                "end_utc": "2027-04-03T09:00:00Z",
+                "episode_id": "nap-b",
+                "id": "nap-b-predicted",
+                "opportunity_id": "nap-b",
+                "role": "nap",
+                "source": "predicted",
+                "start_utc": "2027-04-03T08:30:00Z"
+              }
+            ],
+            "status": "complete",
+            "utility": 92.76726702514443
+          },
+          {
+            "configuration_hash": "5810842093e095c0c5856f4f5256e7470bed4058c071390ee11a3e87506ec1d5",
+            "initial_state": {
+              "S": 0.14127275947898787,
+              "at_utc": "2027-04-03T06:00:00Z",
+              "configuration_hash": "1b43c0702ad60d18bde7498ec1c3bef8184fbdb85240abcbbdcebae213a84111",
+              "current_episode_start_utc": null,
+              "inertia": 0.13533526800663295,
+              "initialization_id": "4f212415ae5fae35ea769b04f481f5a10b09b6a718ed24643695d66302448963",
+              "input_prefix_hash": "a7c294a8883c0b0482de1add205aa9491b9edf578368f03ebf8316e75d3b1998",
+              "last_wake_utc": "2027-04-03T05:00:00Z",
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "n": 0.12012790927540362,
+              "sleep_mode": false,
+              "x": -0.7656413907258224,
+              "xc": 0.7689678331278682
+            },
+            "losses": {
+              "excess": 0.0,
+              "need": 0.2,
+              "physiological": 7.442503424920752e-05,
+              "preference": 0.2222222222222222,
+              "sleep_count": 0.0,
+              "total": 0.062270598494484214
+            },
+            "name": "light_dim",
+            "predicted_sleep": [
+              {
+                "end_utc": "2027-04-04T04:00:00Z",
+                "episode_id": "sleep-a",
+                "id": "sleep-a-predicted",
+                "opportunity_id": "sleep-a",
+                "role": "main",
+                "source": "predicted",
+                "start_utc": "2027-04-03T20:00:00Z"
+              },
+              {
+                "end_utc": "2027-04-03T09:30:00Z",
+                "episode_id": "nap-b",
+                "id": "nap-b-predicted",
+                "opportunity_id": "nap-b",
+                "role": "nap",
+                "source": "predicted",
+                "start_utc": "2027-04-03T08:00:00Z"
+              }
+            ],
+            "status": "complete",
+            "utility": 93.77294015055158
+          },
+          {
+            "configuration_hash": "775115346354092aae0d245aa77a6c6d252ea9cc25a0b158dfba80ee7a30a28c",
+            "initial_state": {
+              "S": 0.14127275947898787,
+              "at_utc": "2027-04-03T06:00:00Z",
+              "configuration_hash": "c29814be9c0e8ca0c7cf389339a76e62054852d548330da9f0c5b0aa4cb72cd0",
+              "current_episode_start_utc": null,
+              "inertia": 0.13533526800663295,
+              "initialization_id": "a18c292a94e06e335dd9b487f54590e4da3188748f5f37de0311c9e8bb205573",
+              "input_prefix_hash": "407f2317162ca37a1863dad522d3d14fdfa8b3b7c0468833c802f1fb198ff2e8",
+              "last_wake_utc": "2027-04-03T05:00:00Z",
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "n": 0.22155877554673903,
+              "sleep_mode": false,
+              "x": -0.6928719017017536,
+              "xc": 0.8589656146272214
+            },
+            "losses": {
+              "excess": 0.0,
+              "need": 0.2,
+              "physiological": 8.002270092697995e-05,
+              "preference": 0.2222222222222222,
+              "sleep_count": 0.0,
+              "total": 0.06227423697782476
+            },
+            "name": "light_bright",
+            "predicted_sleep": [
+              {
+                "end_utc": "2027-04-04T04:00:00Z",
+                "episode_id": "sleep-a",
+                "id": "sleep-a-predicted",
+                "opportunity_id": "sleep-a",
+                "role": "main",
+                "source": "predicted",
+                "start_utc": "2027-04-03T20:00:00Z"
+              },
+              {
+                "end_utc": "2027-04-03T09:30:00Z",
+                "episode_id": "nap-b",
+                "id": "nap-b-predicted",
+                "opportunity_id": "nap-b",
+                "role": "nap",
+                "source": "predicted",
+                "start_utc": "2027-04-03T08:00:00Z"
+              }
+            ],
+            "status": "complete",
+            "utility": 93.77257630221753
+          }
+        ],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "sensitivity_range": [
+          92.76726702514443,
+          93.77294015055158
+        ],
+        "status": "complete",
+        "trace": {
+          "digest": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857",
+          "point_count": 1801,
+          "samples": [
+            {
+              "C": 0.8312140261691201,
+              "S": 0.14127275947898787,
+              "amplitude": 1.0960538628956682,
+              "asleep": false,
+              "burden": 0.31286745243066766,
+              "inertia": 0.13533526800663295,
+              "light_lux": 50.0,
+              "light_source": "assumed_indoor",
+              "n": 0.16406536105490335,
+              "phase_rad": -2.2948516439935065,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T06:00:00Z",
+              "x": -0.7260568256557821,
+              "xc": 0.8210819424924442
+            },
+            {
+              "C": 0.48556498194406544,
+              "S": 0.19368777210527563,
+              "amplitude": 1.0358124039349699,
+              "asleep": true,
+              "burden": 0.23760390874918175,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.2955844536882982,
+              "phase_rad": -1.541922278750041,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-03T08:44:00Z",
+              "x": 0.02990394150672463,
+              "xc": 1.0353806500161684
+            },
+            {
+              "C": 0.14646091737358818,
+              "S": 0.24657819867375685,
+              "amplitude": 1.0264457337441821,
+              "asleep": false,
+              "burden": 0.18744726745016452,
+              "inertia": 0.01923412601675588,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.469631452980324,
+              "phase_rad": -0.7854386316201931,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T11:27:00Z",
+              "x": 0.7257773661474246,
+              "xc": 0.7258361103649635
+            },
+            {
+              "C": 0.0012350331205547849,
+              "S": 0.3516426036367688,
+              "amplitude": 1.082685294866229,
+              "asleep": false,
+              "burden": 0.21130651093496144,
+              "inertia": 8.126981840968533e-05,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5157119340699489,
+              "phase_rad": -0.07030055167130447,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T14:11:00Z",
+              "x": 1.0800109904696342,
+              "xc": 0.07605069483162555
+            },
+            {
+              "C": 0.11087453685919468,
+              "S": 0.4420558143141885,
+              "amplitude": 1.1629671493973743,
+              "asleep": false,
+              "burden": 0.29295217431163123,
+              "inertia": 3.433887964854471e-07,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5192734055742865,
+              "phase_rad": 0.6789206932410107,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T16:55:00Z",
+              "x": 0.9050802612535909,
+              "xc": -0.7302891970079981
+            },
+            {
+              "C": 0.37824334724315445,
+              "S": 0.5194210454188362,
+              "amplitude": 1.174192575703506,
+              "asleep": false,
+              "burden": 0.40621346428710486,
+              "inertia": 1.5000973250005674e-09,
+              "light_lux": 50.0,
+              "light_source": "assumed_indoor",
+              "n": 0.4527926633660081,
+              "phase_rad": 1.3248097665462577,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-03T19:38:00Z",
+              "x": 0.2859315154191958,
+              "xc": -1.1388465099947913
+            },
+            {
+              "C": 0.7247505184295694,
+              "S": 0.3011197468307047,
+              "amplitude": 1.0746620637399764,
+              "asleep": true,
+              "burden": 0.36185947770581517,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.14659826978945295,
+              "phase_rad": 2.0370030129938512,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-03T22:22:00Z",
+              "x": -0.48306171192430136,
+              "xc": -0.9599739234555429
+            },
+            {
+              "C": 0.9571306498372589,
+              "S": 0.15769812729893196,
+              "amplitude": 1.0913288373075725,
+              "asleep": true,
+              "burden": 0.3339015388386739,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.0431721662196456,
+              "phase_rad": 2.724477090816817,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-04T01:05:00Z",
+              "x": -0.9977597211691017,
+              "xc": -0.44212460907718587
+            },
+            {
+              "C": 0.9801921494262678,
+              "S": 0.08226032946977052,
+              "amplitude": 1.098816282014541,
+              "asleep": true,
+              "burden": 0.2944042350384293,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.012618903748406749,
+              "phase_rad": -2.8591742852820214,
+              "sleep_source": "predicted",
+              "time_utc": "2027-04-04T03:49:00Z",
+              "x": -1.055285904570285,
+              "xc": 0.30621704922413295
+            },
+            {
+              "C": 0.737626768475448,
+              "S": 0.19918898618647407,
+              "amplitude": 1.0760756112159449,
+              "asleep": false,
+              "burden": 0.30483459571265903,
+              "inertia": 0.006096745879417197,
+              "light_lux": 50.0,
+              "light_source": "assumed_indoor",
+              "n": 0.2687000170099327,
+              "phase_rad": -2.066048495745057,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-04T06:33:00Z",
+              "x": -0.5114087402569748,
+              "xc": 0.9467839359867399
+            },
+            {
+              "C": 0.36554227493247626,
+              "S": 0.31023043216673296,
+              "amplitude": 1.0129961456272512,
+              "asleep": false,
+              "burden": 0.2775278230872834,
+              "inertia": 2.6633694163954962e-05,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.49133145787376814,
+              "phase_rad": -1.298529501115953,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-04T09:16:00Z",
+              "x": 0.2724103144864203,
+              "xc": 0.9756812038863291
+            },
+            {
+              "C": 0.07386475525295022,
+              "S": 0.40641855557705553,
+              "amplitude": 1.040162425799471,
+              "asleep": false,
+              "burden": 0.2623173390397452,
+              "inertia": 1.1253516205509362e-07,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5173890855936136,
+              "phase_rad": -0.5504858201127162,
+              "sleep_source": "predicted_awake",
+              "time_utc": "2027-04-04T12:00:00Z",
+              "x": 0.8864997397894853,
+              "xc": 0.5441103595762676
+            }
+          ],
+          "sampling": {
+            "max_points": 12,
+            "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
+          }
+        },
+        "utility": 93.77278606674686
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-04T12:00:00Z",
+          "mode": "forecast",
+          "preferences": [
+            {
+              "id": "pref-bed",
+              "kind": "bedtime",
+              "scope_end_utc": "2027-04-04T12:00:00Z",
+              "scope_start_utc": "2027-04-03T06:00:00Z",
+              "target": "21:30",
+              "timezone": "UTC",
+              "tolerance": 30,
+              "weight": 1
+            },
+            {
+              "id": "pref-continuous",
+              "kind": "continuous_sleep",
+              "scope_end_utc": "2027-04-04T12:00:00Z",
+              "scope_start_utc": "2027-04-03T06:00:00Z",
+              "target": 7,
+              "weight": 0.5
+            }
+          ],
+          "scenarios": true,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "id": "sleep-a",
+            "role": "main",
+            "start_utc": "2027-04-03T20:00:00Z",
+            "timezone": "UTC"
+          },
+          {
+            "end_utc": "2027-04-03T09:30:00Z",
+            "id": "nap-b",
+            "role": "nap",
+            "start_utc": "2027-04-03T08:00:00Z",
+            "timezone": "UTC"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast",
+          "task_markers": [
+            {
+              "id": "task-a",
+              "time_utc": "2027-04-03T14:00:00Z"
+            }
+          ]
+        }
+      },
+      "projection": "full_result_with_trace_summary"
+    },
+    "evaluate_invalid_empty_window": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "invalid evaluation bounds or mode",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-03T06:00:00Z",
+          "mode": "forecast",
+          "scenarios": false,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "id": "sleep-a",
+            "role": "main",
+            "start_utc": "2027-04-03T20:00:00Z",
+            "timezone": "UTC"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_invalid_forecast_before_now": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "forecast window precedes knowledge cutoff",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-03T06:00:00Z",
+          "mode": "forecast",
+          "scenarios": false,
+          "start_utc": "2027-04-02T06:00:00Z"
+        },
+        "sleep_blocks": [],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_invalid_future_actual": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "future actual observation: sleep-future",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-04T12:00:00Z",
+          "mode": "forecast",
+          "scenarios": false,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "sleep-future",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-03T08:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_invalid_overlapping_blocks": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "overlapping sleep opportunities",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-04T12:00:00Z",
+          "mode": "forecast",
+          "scenarios": false,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [
+          {
+            "end_utc": "2027-04-04T04:00:00Z",
+            "id": "sleep-a",
+            "role": "main",
+            "start_utc": "2027-04-03T20:00:00Z",
+            "timezone": "UTC"
+          },
+          {
+            "end_utc": "2027-04-04T02:00:00Z",
+            "id": "sleep-c",
+            "role": "main",
+            "start_utc": "2027-04-03T22:00:00Z",
+            "timezone": "Asia/Tokyo"
+          }
+        ],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_invalid_retrospective_after_now": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "retrospective end exceeds knowledge cutoff",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-03T18:00:00Z",
+          "mode": "retrospective",
+          "scenarios": false,
+          "start_utc": "2027-04-02T12:00:00Z"
+        },
+        "sleep_blocks": [],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_invalid_sleep_need": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "invalid sleep need",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-04T12:00:00Z",
+          "mode": "forecast",
+          "scenarios": false,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 25
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_invalid_unknown_config": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "unknown planning parameters: bogus_parameter",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "config": {
+            "bogus_parameter": 1
+          },
+          "end_utc": "2027-04-04T12:00:00Z",
+          "mode": "forecast",
+          "scenarios": false,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_invalid_unknown_mode": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "error": "invalid evaluation bounds or mode",
+        "publishability": "invalid",
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "invalid_input",
+        "trace": [],
+        "utility": null
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-04T12:00:00Z",
+          "mode": "backtest",
+          "scenarios": false,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "sleep_blocks": [],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast"
+        }
+      },
+      "projection": "identity"
+    },
+    "evaluate_many": {
+      "api": "app.sleep_model.evaluate_many",
+      "expected": [
+        {
+          "assumptions": [
+            "population parameters; no individual physiological calibration",
+            "unobserved history filled with habit prior",
+            "unmeasured light uses declared photopic scenario",
+            "latency and inertia are engineering assumptions; score is not fitness for duty"
+          ],
+          "constraint_report": [
+            {
+              "id": "schedule_constraints",
+              "status": "pass"
+            },
+            {
+              "id": "aviation_legal_compliance",
+              "message": "no jurisdiction-specific legal rules are encoded",
+              "status": "not_evaluated"
+            }
+          ],
+          "display_score": 95.9839738105153,
+          "evaluation_end_utc": "2027-04-04T12:00:00Z",
+          "evaluation_start_utc": "2027-04-03T06:00:00Z",
+          "final_state": {
+            "S": 0.41342838696666295,
+            "at_utc": "2027-04-04T12:00:00Z",
+            "current_episode_start_utc": null,
+            "inertia": 1.1253516205509362e-07,
+            "last_wake_utc": "2027-04-04T04:00:00Z",
+            "n": 0.517389086271331,
+            "sleep_mode": false,
+            "x": 0.8964185587859904,
+            "xc": 0.5318230633772115
+          },
+          "initial_state": {
+            "S": 0.14127275947898787,
+            "at_utc": "2027-04-03T06:00:00Z",
+            "configuration_hash": "00e176de15ba81ecffc043715b0aef961dbcebbbf0fb8c425a34643f3a0f5dd6",
+            "current_episode_start_utc": null,
+            "inertia": 0.13533526800663295,
+            "initialization_id": "ebb06b18ad9fea2d452ac02cf9da0f4887654d4da94f24687a14130924747930",
+            "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+            "last_wake_utc": "2027-04-03T05:00:00Z",
+            "model_version": "rooster-sleep-core-v2.1.0",
+            "n": 0.16406536105490335,
+            "sleep_mode": false,
+            "x": -0.7260568256557821,
+            "xc": 0.8210819424924442
+          },
+          "initialization": {
+            "checkpoint_reused": false,
+            "history_start_utc": "2027-03-31T06:00:00Z",
+            "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+            "prior_converged": true,
+            "prior_days": 63
+          },
+          "losses": {
+            "excess": 0.0,
+            "need": 0.2,
+            "physiological": 0.0002465567613030732,
+            "preference": 0.0,
+            "sleep_count": 0.0,
+            "total": 0.040160261894847005
+          },
+          "missed_opportunities": [],
+          "mode": "forecast",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "physiological_metrics": {
+            "above_threshold_hours": 0.0,
+            "actual_sleep_hours": 0,
+            "assumed_light_fraction": 1.0,
+            "domain": "duty",
+            "duty_burden": 0.2737147240947159,
+            "duty_hours": 4.0,
+            "excess_area": 0.0,
+            "fragmentation_interruptions": 0,
+            "history_observation_coverage": 0.3333333333333333,
+            "left_censored": false,
+            "longest_wake_hours": 15.0,
+            "main_count": 1,
+            "mean_burden": 0.2737147240947159,
+            "minimum_burden": 0.25259762430244787,
+            "nap_count": 0,
+            "peak_burden": 0.3150776241968606,
+            "phase_markers": [
+              {
+                "ambiguous": false,
+                "cbtmin_utc": "2027-04-04T02:41:33.323581Z",
+                "dlmo_proxy_utc": "2027-04-03T19:41:33.323581Z",
+                "method": "bounded quadratic, 1-minute bracket"
+              }
+            ],
+            "right_censored": true,
+            "rolling_actual_sleep_hours": {
+              "24": 8.0,
+              "48": 16.0,
+              "72": 24.0
+            },
+            "sleep_count_cost": {
+              "coefficient": 2.0,
+              "fraction_over_threshold": 0.0,
+              "max_rolling_episodes": 2,
+              "points": 0.0,
+              "threshold": 4
+            },
+            "sleep_hours": 8.0,
+            "sleep_piece_count": 1,
+            "sleep_target_buckets": [
+              {
+                "deficit": 0.0,
+                "excess": 0.0,
+                "hours": 24.0,
+                "partial": false,
+                "sleep_hours": 8.0,
+                "start_utc": "2027-04-03T06:00:00+00:00",
+                "target_hours": 8.0
+              },
+              {
+                "deficit": 1.0,
+                "excess": 0.0,
+                "hours": 6.0,
+                "partial": true,
+                "sleep_hours": 0,
+                "start_utc": "2027-04-04T06:00:00+00:00",
+                "target_hours": 2.0
+              }
+            ],
+            "task_marker_coverage": 1.0,
+            "task_markers": [
+              {
+                "C": 0.0024382635592207214,
+                "S": 0.446705228279327,
+                "burden": 0.2686327051418981,
+                "id": "task-a",
+                "inertia": 1.5229978030804204e-08,
+                "time_utc": "2027-04-03T14:00:00Z"
+              }
+            ],
+            "wake_task_margins": [
+              {
+                "next_task_minutes": null,
+                "wake_utc": "2027-04-04T04:00:00Z"
+              }
+            ],
+            "waso_hours": 0.0
+          },
+          "predicted_sleep": [
+            {
+              "end_utc": "2027-04-04T04:00:00Z",
+              "episode_id": "sleep-a",
+              "id": "sleep-a-predicted",
+              "opportunity_id": "sleep-a",
+              "role": "main",
+              "source": "predicted",
+              "start_utc": "2027-04-03T20:00:00Z"
+            }
+          ],
+          "preference_metrics": {
+            "items": [],
+            "loss": 0.0,
+            "unsupported_preferences": []
+          },
+          "provenance": {
+            "configuration": {
+              "atol": 1e-10,
+              "burden_weights": [
+                0.6,
+                0.25,
+                0.15
+              ],
+              "early_minutes": 0.0,
+              "inertia_hours": 0.5,
+              "latency_minutes": 0.0,
+              "light_factor": 1.0,
+              "max_step_minutes": 15.0,
+              "rank_weights": [
+                0.65,
+                0.2,
+                0.1,
+                0.05
+              ],
+              "rtol": 1e-08,
+              "sleep_count_coefficient": 2.0,
+              "sleep_count_threshold": 4,
+              "softness": 0.05,
+              "tau_s": 4.2,
+              "tau_w": 18.2,
+              "threshold": 0.6
+            },
+            "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+            "equation_source": "sources/circadian/manifest.json",
+            "initialization": {
+              "checkpoint_reused": false,
+              "history_start_utc": "2027-03-31T06:00:00Z",
+              "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+              "prior_converged": true,
+              "prior_days": 63
+            },
+            "input_hash": "ef0b37b88936110738ad5101047c59b24c35eb97e40742c3de7a8a53cbf25a56",
+            "model_version": "rooster-sleep-core-v2.1.0",
+            "opportunity_hash": "e53111e93f18a82b25526cc0376db10ef00639f25f69cf9a7eae832c503081ae",
+            "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
+            "trace_hash": "69dd00ad5bdac301b62af8c2b6aac48b213314a1d313b661591743f6df59f6c9"
+          },
+          "publishability": "valid",
+          "resolved_preferences": [],
+          "scenarios": [],
+          "scorer_version": "rooster-sleep-core-v2.1.0",
+          "status": "complete",
+          "trace": {
+            "digest": "69dd00ad5bdac301b62af8c2b6aac48b213314a1d313b661591743f6df59f6c9",
+            "point_count": 1801,
+            "samples": [
+              {
+                "C": 0.8312140261691201,
+                "S": 0.14127275947898787,
+                "amplitude": 1.0960538628956682,
+                "asleep": false,
+                "burden": 0.31286745243066766,
+                "inertia": 0.13533526800663295,
+                "light_lux": 50.0,
+                "light_source": "assumed_indoor",
+                "n": 0.16406536105490335,
+                "phase_rad": -2.2948516439935065,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T06:00:00Z",
+                "x": -0.7260568256557821,
+                "xc": 0.8210819424924442
+              },
+              {
+                "C": 0.4770891494693217,
+                "S": 0.2610219708663579,
+                "amplitude": 1.0353821751504648,
+                "asleep": false,
+                "burden": 0.27597124456164096,
+                "inertia": 0.0005718311633054512,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.46501970581600416,
+                "phase_rad": -1.524958575807789,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T08:44:00Z",
+                "x": 0.04744297251400183,
+                "xc": 1.034294645146316
+              },
+              {
+                "C": 0.1388084657074623,
+                "S": 0.36348957868793197,
+                "amplitude": 1.0284847906151715,
+                "asleep": false,
+                "burden": 0.25279623834713144,
+                "inertia": 2.498050044748107e-06,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.5152891648739815,
+                "phase_rad": -0.7635539173204384,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T11:27:00Z",
+                "x": 0.7429599990376664,
+                "xc": 0.7111901323532858
+              },
+              {
+                "C": 0.000623514421090321,
+                "S": 0.4522507328650338,
+                "amplitude": 1.0838071912080791,
+                "asleep": false,
+                "burden": 0.27150631990754187,
+                "inertia": 1.0554993418371427e-08,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.5192407305585567,
+                "phase_rad": -0.04994573272180104,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T14:11:00Z",
+                "x": 1.0824556523812798,
+                "xc": 0.05410904122384391
+              },
+              {
+                "C": 0.11720540794487455,
+                "S": 0.5286341753393,
+                "amplitude": 1.1653459501144026,
+                "asleep": false,
+                "burden": 0.34648185719648833,
+                "inertia": 4.459794001969166e-11,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.5195461394486192,
+                "phase_rad": 0.6988396594874213,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T16:55:00Z",
+                "x": 0.8921762551542706,
+                "xc": -0.7497017494890493
+              },
+              {
+                "C": 0.3863731618601822,
+                "S": 0.593994343784972,
+                "amplitude": 1.1716427607503177,
+                "asleep": false,
+                "burden": 0.45298989673605794,
+                "inertia": 1.9482653834022369e-13,
+                "light_lux": 50.0,
+                "light_source": "assumed_indoor",
+                "n": 0.45281805125200164,
+                "phase_rad": 1.3415396864688118,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T19:38:00Z",
+                "x": 0.2662601246669311,
+                "xc": -1.140987425360585
+              },
+              {
+                "C": 0.7325834391780075,
+                "S": 0.34272156734821324,
+                "amplitude": 1.07429251044418,
+                "asleep": true,
+                "burden": 0.3887788002034298,
+                "inertia": 0.0,
+                "light_lux": 0.0,
+                "light_source": "assumed_dark",
+                "n": 0.14660512130409417,
+                "phase_rad": 2.054619444288417,
+                "sleep_source": "predicted",
+                "time_utc": "2027-04-03T22:22:00Z",
+                "x": -0.4997252935245659,
+                "xc": -0.950988448409467
+              },
+              {
+                "C": 0.9603316247169842,
+                "S": 0.17948523776540642,
+                "amplitude": 1.0921721058241038,
+                "asleep": true,
+                "burden": 0.3477740488384899,
+                "inertia": 0.0,
+                "light_lux": 0.0,
+                "light_source": "assumed_dark",
+                "n": 0.043174183942838194,
+                "phase_rad": 2.7405725029772876,
+                "sleep_source": "predicted",
+                "time_utc": "2027-04-04T01:05:00Z",
+                "x": -1.0055227198891594,
+                "xc": -0.4263378572528651
+              },
+              {
+                "C": 0.9775881796844874,
+                "S": 0.09362517517760292,
+                "amplitude": 1.0993386789497905,
+                "asleep": true,
+                "burden": 0.3005721500276836,
+                "inertia": 0.0,
+                "light_lux": 0.0,
+                "light_source": "assumed_dark",
+                "n": 0.012619493513919746,
+                "phase_rad": -2.8410512700967168,
+                "sleep_source": "predicted",
+                "time_utc": "2027-04-04T03:49:00Z",
+                "x": -1.050062317072759,
+                "xc": 0.3254453276648154
+              },
+              {
+                "C": 0.7303634363680565,
+                "S": 0.20864607119901302,
+                "amplitude": 1.0767302641971144,
+                "asleep": false,
+                "burden": 0.3086930136933345,
+                "inertia": 0.006096745879417197,
+                "light_lux": 50.0,
+                "light_source": "assumed_indoor",
+                "n": 0.26870011597190807,
+                "phase_rad": -2.0496103241975674,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-04T06:33:00Z",
+                "x": -0.4960785674038651,
+                "xc": 0.9556432999820157
+              },
+              {
+                "C": 0.3576412726164766,
+                "S": 0.3183761860706378,
+                "amplitude": 1.013374803867143,
+                "asleep": false,
+                "burden": 0.2804400248506264,
+                "inertia": 2.6633694163954962e-05,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.4913314666424877,
+                "phase_rad": -1.2820846557895609,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-04T09:16:00Z",
+                "x": 0.2885254948821083,
+                "xc": 0.9714327212503217
+              },
+              {
+                "C": 0.06998305970291768,
+                "S": 0.41342838696666295,
+                "amplitude": 1.0423060986465893,
+                "asleep": false,
+                "burden": 0.26555281398600145,
+                "inertia": 1.1253516205509362e-07,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.517389086271331,
+                "phase_rad": -0.5354602563403905,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-04T12:00:00Z",
+                "x": 0.8964185587859904,
+                "xc": 0.5318230633772115
+              }
+            ],
+            "sampling": {
+              "max_points": 12,
+              "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
+            }
+          },
+          "utility": 95.9839738105153
+        },
+        {
+          "assumptions": [
+            "population parameters; no individual physiological calibration",
+            "unobserved history filled with habit prior",
+            "unmeasured light uses declared photopic scenario",
+            "latency and inertia are engineering assumptions; score is not fitness for duty"
+          ],
+          "constraint_report": [
+            {
+              "id": "schedule_constraints",
+              "status": "pass"
+            },
+            {
+              "id": "aviation_legal_compliance",
+              "message": "no jurisdiction-specific legal rules are encoded",
+              "status": "not_evaluated"
+            }
+          ],
+          "display_score": 95.99500828896909,
+          "evaluation_end_utc": "2027-04-04T12:00:00Z",
+          "evaluation_start_utc": "2027-04-03T06:00:00Z",
+          "final_state": {
+            "S": 0.40641855557705553,
+            "at_utc": "2027-04-04T12:00:00Z",
+            "current_episode_start_utc": null,
+            "inertia": 1.1253516205509362e-07,
+            "last_wake_utc": "2027-04-04T04:00:00Z",
+            "n": 0.5173890855936136,
+            "sleep_mode": false,
+            "x": 0.8864997397894853,
+            "xc": 0.5441103595762676
+          },
+          "initial_state": {
+            "S": 0.14127275947898787,
+            "at_utc": "2027-04-03T06:00:00Z",
+            "configuration_hash": "00e176de15ba81ecffc043715b0aef961dbcebbbf0fb8c425a34643f3a0f5dd6",
+            "current_episode_start_utc": null,
+            "inertia": 0.13533526800663295,
+            "initialization_id": "ebb06b18ad9fea2d452ac02cf9da0f4887654d4da94f24687a14130924747930",
+            "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+            "last_wake_utc": "2027-04-03T05:00:00Z",
+            "model_version": "rooster-sleep-core-v2.1.0",
+            "n": 0.16406536105490335,
+            "sleep_mode": false,
+            "x": -0.7260568256557821,
+            "xc": 0.8210819424924442
+          },
+          "initialization": {
+            "checkpoint_reused": false,
+            "history_start_utc": "2027-03-31T06:00:00Z",
+            "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+            "prior_converged": true,
+            "prior_days": 63
+          },
+          "losses": {
+            "excess": 0.0,
+            "need": 0.2,
+            "physiological": 7.679555432178776e-05,
+            "preference": 0.0,
+            "sleep_count": 0.0,
+            "total": 0.04004991711030917
+          },
+          "missed_opportunities": [],
+          "mode": "forecast",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "physiological_metrics": {
+            "above_threshold_hours": 0.0,
+            "actual_sleep_hours": 0,
+            "assumed_light_fraction": 1.0,
+            "domain": "duty",
+            "duty_burden": 0.21297152185103152,
+            "duty_hours": 4.0,
+            "excess_area": 0.0,
+            "fragmentation_interruptions": 0,
+            "history_observation_coverage": 0.3333333333333333,
+            "left_censored": false,
+            "longest_wake_hours": 10.5,
+            "main_count": 1,
+            "mean_burden": 0.21297152185103152,
+            "minimum_burden": 0.18702278273662448,
+            "nap_count": 1,
+            "peak_burden": 0.25932324960297615,
+            "phase_markers": [
+              {
+                "ambiguous": false,
+                "cbtmin_utc": "2027-04-04T02:45:31.628517Z",
+                "dlmo_proxy_utc": "2027-04-03T19:45:31.628517Z",
+                "method": "bounded quadratic, 1-minute bracket"
+              }
+            ],
+            "right_censored": true,
+            "rolling_actual_sleep_hours": {
+              "24": 8.0,
+              "48": 16.0,
+              "72": 24.0
+            },
+            "sleep_count_cost": {
+              "coefficient": 2.0,
+              "fraction_over_threshold": 0.0,
+              "max_rolling_episodes": 3,
+              "points": 0.0,
+              "threshold": 4
+            },
+            "sleep_hours": 9.5,
+            "sleep_piece_count": 2,
+            "sleep_target_buckets": [
+              {
+                "deficit": 0.0,
+                "excess": 0.0,
+                "hours": 24.0,
+                "partial": false,
+                "sleep_hours": 9.5,
+                "start_utc": "2027-04-03T06:00:00+00:00",
+                "target_hours": 8.0
+              },
+              {
+                "deficit": 1.0,
+                "excess": 0.0,
+                "hours": 6.0,
+                "partial": true,
+                "sleep_hours": 0,
+                "start_utc": "2027-04-04T06:00:00+00:00",
+                "target_hours": 2.0
+              }
+            ],
+            "task_marker_coverage": 1.0,
+            "task_markers": [
+              {
+                "C": 0.003536202840234426,
+                "S": 0.34507852563532204,
+                "burden": 0.20794875593001183,
+                "id": "task-a",
+                "inertia": 0.00011726559173335137,
+                "time_utc": "2027-04-03T14:00:00Z"
+              }
+            ],
+            "wake_task_margins": [
+              {
+                "next_task_minutes": 270.0,
+                "wake_utc": "2027-04-03T09:30:00Z"
+              },
+              {
+                "next_task_minutes": null,
+                "wake_utc": "2027-04-04T04:00:00Z"
+              }
+            ],
+            "waso_hours": 0.0
+          },
+          "predicted_sleep": [
+            {
+              "end_utc": "2027-04-04T04:00:00Z",
+              "episode_id": "sleep-a",
+              "id": "sleep-a-predicted",
+              "opportunity_id": "sleep-a",
+              "role": "main",
+              "source": "predicted",
+              "start_utc": "2027-04-03T20:00:00Z"
+            },
+            {
+              "end_utc": "2027-04-03T09:30:00Z",
+              "episode_id": "nap-b",
+              "id": "nap-b-predicted",
+              "opportunity_id": "nap-b",
+              "role": "nap",
+              "source": "predicted",
+              "start_utc": "2027-04-03T08:00:00Z"
+            }
+          ],
+          "preference_metrics": {
+            "items": [],
+            "loss": 0.0,
+            "unsupported_preferences": []
+          },
+          "provenance": {
+            "configuration": {
+              "atol": 1e-10,
+              "burden_weights": [
+                0.6,
+                0.25,
+                0.15
+              ],
+              "early_minutes": 0.0,
+              "inertia_hours": 0.5,
+              "latency_minutes": 0.0,
+              "light_factor": 1.0,
+              "max_step_minutes": 15.0,
+              "rank_weights": [
+                0.65,
+                0.2,
+                0.1,
+                0.05
+              ],
+              "rtol": 1e-08,
+              "sleep_count_coefficient": 2.0,
+              "sleep_count_threshold": 4,
+              "softness": 0.05,
+              "tau_s": 4.2,
+              "tau_w": 18.2,
+              "threshold": 0.6
+            },
+            "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+            "equation_source": "sources/circadian/manifest.json",
+            "initialization": {
+              "checkpoint_reused": false,
+              "history_start_utc": "2027-03-31T06:00:00Z",
+              "input_prefix_hash": "fcdbd943f51f3ffe99d53b6ad05497d611015588af87a5aeb553a853da1a2a30",
+              "prior_converged": true,
+              "prior_days": 63
+            },
+            "input_hash": "b5854214c9ccc60415afd0c3e1eef6e9c2c0992f153b795ad187b504412d3246",
+            "model_version": "rooster-sleep-core-v2.1.0",
+            "opportunity_hash": "9a6927be092a75345d7806f48fd2dbb7b9723574abd88c3c458a5446fca6c4c4",
+            "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
+            "trace_hash": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857"
+          },
+          "publishability": "valid",
+          "resolved_preferences": [],
+          "scenarios": [],
+          "scorer_version": "rooster-sleep-core-v2.1.0",
+          "status": "complete",
+          "trace": {
+            "digest": "1455a437899e14724ba595d30ebadcaa187cf76a8bb234581923d1dda711c857",
+            "point_count": 1801,
+            "samples": [
+              {
+                "C": 0.8312140261691201,
+                "S": 0.14127275947898787,
+                "amplitude": 1.0960538628956682,
+                "asleep": false,
+                "burden": 0.31286745243066766,
+                "inertia": 0.13533526800663295,
+                "light_lux": 50.0,
+                "light_source": "assumed_indoor",
+                "n": 0.16406536105490335,
+                "phase_rad": -2.2948516439935065,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T06:00:00Z",
+                "x": -0.7260568256557821,
+                "xc": 0.8210819424924442
+              },
+              {
+                "C": 0.48556498194406544,
+                "S": 0.19368777210527563,
+                "amplitude": 1.0358124039349699,
+                "asleep": true,
+                "burden": 0.23760390874918175,
+                "inertia": 0.0,
+                "light_lux": 0.0,
+                "light_source": "assumed_dark",
+                "n": 0.2955844536882982,
+                "phase_rad": -1.541922278750041,
+                "sleep_source": "predicted",
+                "time_utc": "2027-04-03T08:44:00Z",
+                "x": 0.02990394150672463,
+                "xc": 1.0353806500161684
+              },
+              {
+                "C": 0.14646091737358818,
+                "S": 0.24657819867375685,
+                "amplitude": 1.0264457337441821,
+                "asleep": false,
+                "burden": 0.18744726745016452,
+                "inertia": 0.01923412601675588,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.469631452980324,
+                "phase_rad": -0.7854386316201931,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T11:27:00Z",
+                "x": 0.7257773661474246,
+                "xc": 0.7258361103649635
+              },
+              {
+                "C": 0.0012350331205547849,
+                "S": 0.3516426036367688,
+                "amplitude": 1.082685294866229,
+                "asleep": false,
+                "burden": 0.21130651093496144,
+                "inertia": 8.126981840968533e-05,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.5157119340699489,
+                "phase_rad": -0.07030055167130447,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T14:11:00Z",
+                "x": 1.0800109904696342,
+                "xc": 0.07605069483162555
+              },
+              {
+                "C": 0.11087453685919468,
+                "S": 0.4420558143141885,
+                "amplitude": 1.1629671493973743,
+                "asleep": false,
+                "burden": 0.29295217431163123,
+                "inertia": 3.433887964854471e-07,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.5192734055742865,
+                "phase_rad": 0.6789206932410107,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T16:55:00Z",
+                "x": 0.9050802612535909,
+                "xc": -0.7302891970079981
+              },
+              {
+                "C": 0.37824334724315445,
+                "S": 0.5194210454188362,
+                "amplitude": 1.174192575703506,
+                "asleep": false,
+                "burden": 0.40621346428710486,
+                "inertia": 1.5000973250005674e-09,
+                "light_lux": 50.0,
+                "light_source": "assumed_indoor",
+                "n": 0.4527926633660081,
+                "phase_rad": 1.3248097665462577,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-03T19:38:00Z",
+                "x": 0.2859315154191958,
+                "xc": -1.1388465099947913
+              },
+              {
+                "C": 0.7247505184295694,
+                "S": 0.3011197468307047,
+                "amplitude": 1.0746620637399764,
+                "asleep": true,
+                "burden": 0.36185947770581517,
+                "inertia": 0.0,
+                "light_lux": 0.0,
+                "light_source": "assumed_dark",
+                "n": 0.14659826978945295,
+                "phase_rad": 2.0370030129938512,
+                "sleep_source": "predicted",
+                "time_utc": "2027-04-03T22:22:00Z",
+                "x": -0.48306171192430136,
+                "xc": -0.9599739234555429
+              },
+              {
+                "C": 0.9571306498372589,
+                "S": 0.15769812729893196,
+                "amplitude": 1.0913288373075725,
+                "asleep": true,
+                "burden": 0.3339015388386739,
+                "inertia": 0.0,
+                "light_lux": 0.0,
+                "light_source": "assumed_dark",
+                "n": 0.0431721662196456,
+                "phase_rad": 2.724477090816817,
+                "sleep_source": "predicted",
+                "time_utc": "2027-04-04T01:05:00Z",
+                "x": -0.9977597211691017,
+                "xc": -0.44212460907718587
+              },
+              {
+                "C": 0.9801921494262678,
+                "S": 0.08226032946977052,
+                "amplitude": 1.098816282014541,
+                "asleep": true,
+                "burden": 0.2944042350384293,
+                "inertia": 0.0,
+                "light_lux": 0.0,
+                "light_source": "assumed_dark",
+                "n": 0.012618903748406749,
+                "phase_rad": -2.8591742852820214,
+                "sleep_source": "predicted",
+                "time_utc": "2027-04-04T03:49:00Z",
+                "x": -1.055285904570285,
+                "xc": 0.30621704922413295
+              },
+              {
+                "C": 0.737626768475448,
+                "S": 0.19918898618647407,
+                "amplitude": 1.0760756112159449,
+                "asleep": false,
+                "burden": 0.30483459571265903,
+                "inertia": 0.006096745879417197,
+                "light_lux": 50.0,
+                "light_source": "assumed_indoor",
+                "n": 0.2687000170099327,
+                "phase_rad": -2.066048495745057,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-04T06:33:00Z",
+                "x": -0.5114087402569748,
+                "xc": 0.9467839359867399
+              },
+              {
+                "C": 0.36554227493247626,
+                "S": 0.31023043216673296,
+                "amplitude": 1.0129961456272512,
+                "asleep": false,
+                "burden": 0.2775278230872834,
+                "inertia": 2.6633694163954962e-05,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.49133145787376814,
+                "phase_rad": -1.298529501115953,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-04T09:16:00Z",
+                "x": 0.2724103144864203,
+                "xc": 0.9756812038863291
+              },
+              {
+                "C": 0.07386475525295022,
+                "S": 0.40641855557705553,
+                "amplitude": 1.040162425799471,
+                "asleep": false,
+                "burden": 0.2623173390397452,
+                "inertia": 1.1253516205509362e-07,
+                "light_lux": 250.0,
+                "light_source": "assumed_indoor",
+                "n": 0.5173890855936136,
+                "phase_rad": -0.5504858201127162,
+                "sleep_source": "predicted_awake",
+                "time_utc": "2027-04-04T12:00:00Z",
+                "x": 0.8864997397894853,
+                "xc": 0.5441103595762676
+              }
+            ],
+            "sampling": {
+              "max_points": 12,
+              "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
+            }
+          },
+          "utility": 95.99500828896909
+        }
+      ],
+      "inputs": {
+        "candidates": [
+          [
+            {
+              "end_utc": "2027-04-04T04:00:00Z",
+              "id": "sleep-a",
+              "role": "main",
+              "start_utc": "2027-04-03T20:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          [
+            {
+              "end_utc": "2027-04-04T04:00:00Z",
+              "id": "sleep-a",
+              "role": "main",
+              "start_utc": "2027-04-03T20:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T09:30:00Z",
+              "id": "nap-b",
+              "role": "nap",
+              "start_utc": "2027-04-03T08:00:00Z",
+              "timezone": "UTC"
+            }
+          ]
+        ],
+        "kwargs": {
+          "end_utc": "2027-04-04T12:00:00Z",
+          "mode": "forecast",
+          "scenarios": false,
+          "start_utc": "2027-04-03T06:00:00Z"
+        },
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T16:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-03T12:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 7,
+          "snapshot_id": "decouple-baseline-forecast",
+          "task_markers": [
+            {
+              "id": "task-a",
+              "time_utc": "2027-04-03T14:00:00Z"
+            }
+          ]
+        }
+      },
+      "projection": "full_result_with_trace_summary"
+    },
+    "evaluate_retrospective": {
+      "api": "app.sleep_model.evaluate",
+      "expected": {
+        "assumptions": [
+          "population parameters; no individual physiological calibration",
+          "unobserved history filled with habit prior",
+          "unmeasured light uses declared photopic scenario",
+          "latency and inertia are engineering assumptions; score is not fitness for duty"
+        ],
+        "constraint_report": [
+          {
+            "id": "aviation_legal_compliance",
+            "status": "not_evaluated"
+          }
+        ],
+        "display_score": 99.55564685211324,
+        "evaluation_end_utc": "2027-04-03T06:00:00Z",
+        "evaluation_start_utc": "2027-04-02T12:00:00Z",
+        "final_state": {
+          "S": 0.14127275947898787,
+          "at_utc": "2027-04-03T06:00:00Z",
+          "current_episode_start_utc": null,
+          "inertia": 0.13533526800663295,
+          "last_wake_utc": "2027-04-03T05:00:00Z",
+          "n": 0.1640653610549033,
+          "sleep_mode": false,
+          "x": -0.7391183237188432,
+          "xc": 0.8076349601845715
+        },
+        "initial_state": {
+          "S": 0.38218003454319804,
+          "at_utc": "2027-04-02T12:00:00Z",
+          "configuration_hash": "00e176de15ba81ecffc043715b0aef961dbcebbbf0fb8c425a34643f3a0f5dd6",
+          "current_episode_start_utc": null,
+          "inertia": 8.315286255273385e-07,
+          "initialization_id": "ebb06b18ad9fea2d452ac02cf9da0f4887654d4da94f24687a14130924747930",
+          "input_prefix_hash": "4730339aebbbcfebf851bca84ca14110b30d2b9036d40d194a0e11deeff6d8fc",
+          "last_wake_utc": "2027-04-02T05:00:00Z",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "n": 0.5170133142494867,
+          "sleep_mode": false,
+          "x": 0.7917478572930717,
+          "xc": 0.6570079090682787
+        },
+        "initialization": {
+          "checkpoint_reused": false,
+          "history_start_utc": "2027-03-30T12:00:00Z",
+          "input_prefix_hash": "4730339aebbbcfebf851bca84ca14110b30d2b9036d40d194a0e11deeff6d8fc",
+          "prior_converged": true,
+          "prior_days": 63
+        },
+        "losses": {
+          "excess": 0.08333333333333333,
+          "need": 0.0,
+          "physiological": 0.00042594586492436537,
+          "preference": 0.0,
+          "sleep_count": 0.0,
+          "total": 0.004443531478867504
+        },
+        "missed_opportunities": [],
+        "mode": "retrospective",
+        "model_version": "rooster-sleep-core-v2.1.0",
+        "physiological_metrics": {
+          "above_threshold_hours": 0.0,
+          "actual_sleep_hours": 8.0,
+          "assumed_light_fraction": 1.0,
+          "domain": "duty",
+          "duty_burden": 0.2916497720318454,
+          "duty_hours": 4.0,
+          "excess_area": 0.0,
+          "fragmentation_interruptions": null,
+          "history_observation_coverage": 0.2222222222222222,
+          "left_censored": false,
+          "longest_wake_hours": 16.0,
+          "main_count": 0,
+          "mean_burden": 0.2916497720318454,
+          "minimum_burden": 0.2606390821718762,
+          "nap_count": 0,
+          "peak_burden": 0.3435648051069572,
+          "phase_markers": [
+            {
+              "ambiguous": false,
+              "cbtmin_utc": "2027-04-03T03:01:46.966606Z",
+              "dlmo_proxy_utc": "2027-04-02T20:01:46.966606Z",
+              "method": "bounded quadratic, 1-minute bracket"
+            }
+          ],
+          "right_censored": true,
+          "rolling_actual_sleep_hours": {
+            "24": 8.0,
+            "48": 16.0,
+            "72": 16.0
+          },
+          "sleep_count_cost": {
+            "coefficient": 2.0,
+            "fraction_over_threshold": 0.0,
+            "max_rolling_episodes": 2,
+            "points": 0.0,
+            "threshold": 4
+          },
+          "sleep_hours": 8.0,
+          "sleep_piece_count": 1,
+          "sleep_target_buckets": [
+            {
+              "deficit": 0.0,
+              "excess": 0.08333333333333333,
+              "hours": 18.0,
+              "partial": true,
+              "sleep_hours": 8.0,
+              "start_utc": "2027-04-02T12:00:00+00:00",
+              "target_hours": 6.0
+            }
+          ],
+          "task_marker_coverage": null,
+          "task_markers": [],
+          "wake_task_margins": [
+            {
+              "next_task_minutes": null,
+              "wake_utc": "2027-04-03T05:00:00Z"
+            }
+          ],
+          "waso_hours": null
+        },
+        "predicted_sleep": [],
+        "preference_metrics": {
+          "items": [],
+          "loss": 0.0,
+          "unsupported_preferences": []
+        },
+        "provenance": {
+          "configuration": {
+            "atol": 1e-10,
+            "burden_weights": [
+              0.6,
+              0.25,
+              0.15
+            ],
+            "early_minutes": 0.0,
+            "inertia_hours": 0.5,
+            "latency_minutes": 0.0,
+            "light_factor": 1.0,
+            "max_step_minutes": 15.0,
+            "rank_weights": [
+              0.65,
+              0.2,
+              0.1,
+              0.05
+            ],
+            "rtol": 1e-08,
+            "sleep_count_coefficient": 2.0,
+            "sleep_count_threshold": 4,
+            "softness": 0.05,
+            "tau_s": 4.2,
+            "tau_w": 18.2,
+            "threshold": 0.6
+          },
+          "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+          "equation_source": "sources/circadian/manifest.json",
+          "initialization": {
+            "checkpoint_reused": false,
+            "history_start_utc": "2027-03-30T12:00:00Z",
+            "input_prefix_hash": "4730339aebbbcfebf851bca84ca14110b30d2b9036d40d194a0e11deeff6d8fc",
+            "prior_converged": true,
+            "prior_days": 63
+          },
+          "input_hash": "a20cf06d1c6e3f7434dd05ab39e5eae9a88b293a637f5a27782759502e534947",
+          "model_version": "rooster-sleep-core-v2.1.0",
+          "opportunity_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "snapshot_hash": "3bedca4e393de44c26144526eaf679f71dc8c6f900515a8f57d14559c4f61b85",
+          "trace_hash": "a1ba9d9cc5d56015a30a6548d7b5433b63c92e1a43d3b0b42cbd814a664967dc"
+        },
+        "publishability": "valid",
+        "resolved_preferences": [],
+        "scenarios": [],
+        "scorer_version": "rooster-sleep-core-v2.1.0",
+        "status": "complete",
+        "trace": {
+          "digest": "a1ba9d9cc5d56015a30a6548d7b5433b63c92e1a43d3b0b42cbd814a664967dc",
+          "point_count": 1081,
+          "samples": [
+            {
+              "C": 0.11522527746297656,
+              "S": 0.38218003454319804,
+              "amplitude": 1.0288459856103058,
+              "asleep": false,
+              "burden": 0.2581144648209568,
+              "inertia": 8.315286255273385e-07,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5170133142494867,
+              "phase_rad": -0.6926610249232982,
+              "sleep_source": "inferred_or_observed_awake",
+              "time_utc": "2027-04-02T12:00:00Z",
+              "x": 0.7917478572930717,
+              "xc": 0.6570079090682787
+            },
+            {
+              "C": 0.017994363296854998,
+              "S": 0.4352102673704825,
+              "amplitude": 1.0634256580849806,
+              "asleep": false,
+              "burden": 0.2656247560028461,
+              "inertia": 3.170895261044966e-08,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5190176710068798,
+              "phase_rad": -0.26909733280708736,
+              "sleep_source": "inferred_or_observed_awake",
+              "time_utc": "2027-04-02T13:38:00Z",
+              "x": 1.0251543228234241,
+              "xc": 0.2827237957263603
+            },
+            {
+              "C": 0.0070455199527968415,
+              "S": 0.4836886796821629,
+              "amplitude": 1.0958437828443062,
+              "asleep": false,
+              "burden": 0.2919745879788721,
+              "inertia": 1.2091678443590582e-09,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5194517356652727,
+              "phase_rad": 0.16807294679881743,
+              "sleep_source": "inferred_or_observed_awake",
+              "time_utc": "2027-04-02T15:16:00Z",
+              "x": 1.0804022043699504,
+              "xc": -0.18331577452873749
+            },
+            {
+              "C": 0.09424748736150013,
+              "S": 0.528438005572921,
+              "amplitude": 1.1500401456453149,
+              "asleep": false,
+              "burden": 0.34062467519081735,
+              "inertia": 4.459794001969166e-11,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.5195461394486196,
+              "phase_rad": 0.6240732239780201,
+              "sleep_source": "inferred_or_observed_awake",
+              "time_utc": "2027-04-02T16:55:00Z",
+              "x": 0.9332633574614657,
+              "xc": -0.672020715614965
+            },
+            {
+              "C": 0.24236747177265605,
+              "S": 0.5689142668709464,
+              "amplitude": 1.1943049574850808,
+              "asleep": false,
+              "burden": 0.4019404280659869,
+              "inertia": 1.7006678100964375e-12,
+              "light_lux": 250.0,
+              "light_source": "assumed_indoor",
+              "n": 0.519566181096599,
+              "phase_rad": 1.0294794333531236,
+              "sleep_source": "inferred_or_observed_awake",
+              "time_utc": "2027-04-02T18:33:00Z",
+              "x": 0.6153836113426638,
+              "xc": -1.0235562233528268
+            },
+            {
+              "C": 0.4189288517970456,
+              "S": 0.6059162708114498,
+              "amplitude": 1.1539707921203872,
+              "asleep": false,
+              "burden": 0.468281975436141,
+              "inertia": 6.485212095045571e-14,
+              "light_lux": 50.0,
+              "light_source": "assumed_indoor",
+              "n": 0.41383887825120746,
+              "phase_rad": 1.407935034505155,
+              "sleep_source": "inferred_or_observed_awake",
+              "time_utc": "2027-04-02T20:11:00Z",
+              "x": 0.18710747421974527,
+              "xc": -1.1387007430216516
+            },
+            {
+              "C": 0.6219881065683482,
+              "S": 0.5130826380447902,
+              "amplitude": 1.08657020476732,
+              "asleep": true,
+              "burden": 0.4633466094689611,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.26099972172577596,
+              "phase_rad": 1.8172601904204913,
+              "sleep_source": "observed",
+              "time_utc": "2027-04-02T21:49:00Z",
+              "x": -0.26509728386629566,
+              "xc": -1.053735374738273
+            },
+            {
+              "C": 0.8144610866320234,
+              "S": 0.34777232637506234,
+              "amplitude": 1.0687384578993977,
+              "asleep": true,
+              "burden": 0.41227866748304326,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.1251507913584404,
+              "phase_rad": 2.250962430771315,
+              "sleep_source": "observed",
+              "time_utc": "2027-04-02T23:27:00Z",
+              "x": -0.6721533135929554,
+              "xc": -0.8309102324674987
+            },
+            {
+              "C": 0.9428074739645839,
+              "S": 0.23572341378225473,
+              "amplitude": 1.0850805714724925,
+              "asleep": true,
+              "burden": 0.3771359167604988,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.06001048765139915,
+              "phase_rad": 2.658612790294016,
+              "sleep_source": "observed",
+              "time_utc": "2027-04-03T01:05:00Z",
+              "x": -0.9609635738035631,
+              "xc": -0.5039333848930382
+            },
+            {
+              "C": 0.9985510852305379,
+              "S": 0.1591428138460266,
+              "amplitude": 1.0938742314129002,
+              "asleep": true,
+              "burden": 0.3451234596152504,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.028560348538826795,
+              "phase_rad": 3.0654450312921058,
+              "sleep_source": "observed",
+              "time_utc": "2027-04-03T02:44:00Z",
+              "x": -1.0907043703532437,
+              "xc": -0.08321544713271074
+            },
+            {
+              "C": 0.9681166121307124,
+              "S": 0.10786852349557521,
+              "amplitude": 1.0965013783360171,
+              "asleep": true,
+              "burden": 0.30675026713002324,
+              "inertia": 0.0,
+              "light_lux": 0.0,
+              "light_source": "assumed_dark",
+              "n": 0.013694843034593231,
+              "phase_rad": -2.78254880767584,
+              "sleep_source": "observed",
+              "time_utc": "2027-04-03T04:22:00Z",
+              "x": -1.026581020846626,
+              "xc": 0.3852877889711597
+            },
+            {
+              "C": 0.8375609878724314,
+              "S": 0.14127275947898787,
+              "amplitude": 1.0947922749861214,
+              "asleep": false,
+              "burden": 0.3144541928564955,
+              "inertia": 0.13533526800663295,
+              "light_lux": 50.0,
+              "light_source": "assumed_indoor",
+              "n": 0.1640653610549033,
+              "phase_rad": -2.3119263611202365,
+              "sleep_source": "inferred_or_observed_awake",
+              "time_utc": "2027-04-03T06:00:00Z",
+              "x": -0.7391183237188432,
+              "xc": 0.8076349601845715
+            }
+          ],
+          "sampling": {
+            "max_points": 12,
+            "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
+          }
+        },
+        "utility": 99.55564685211324
+      },
+      "inputs": {
+        "kwargs": {
+          "end_utc": "2027-04-03T06:00:00Z",
+          "mode": "retrospective",
+          "scenarios": false,
+          "start_utc": "2027-04-02T12:00:00Z"
+        },
+        "sleep_blocks": [],
+        "snapshot": {
+          "events": [
+            {
+              "end_utc": "2027-04-01T05:00:00Z",
+              "id": "sleep-3",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-03-31T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T05:00:00Z",
+              "id": "sleep-2",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-01T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T05:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T21:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-05T00:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-01T00:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-02T17:00:00Z",
+              "id": "duty-a",
+              "kind": "duty",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "UTC"
+            },
+            {
+              "end_utc": "2027-04-03T11:00:00Z",
+              "id": "duty-b",
+              "kind": "duty",
+              "start_utc": "2027-04-03T08:00:00Z",
+              "timezone": "UTC"
+            }
+          ],
+          "horizon_end_utc": "2027-04-04T12:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T12:00:00Z",
+          "profile": {
+            "habit_bed_local": "23:00",
+            "habit_wake_local": "07:00",
+            "home_timezone": "UTC",
+            "sleep_need_hours": 8
+          },
+          "revision": 5,
+          "snapshot_id": "decouple-baseline-retrospective"
+        }
+      },
+      "projection": "full_result_with_trace_summary"
+    },
+    "planning_candidates_order": {
+      "api": "app.planning.engine.plan",
+      "expected": {
+        "candidates": [
+          {
+            "checks": [
+              {
+                "id": "schedule_constraints",
+                "status": "pass"
+              },
+              {
+                "id": "aviation_legal_compliance",
+                "message": "no jurisdiction-specific legal rules are encoded",
+                "status": "not_evaluated"
+              }
+            ],
+            "id": "candidate-001",
+            "metrics": {
+              "duty_burden": 0.2204361337233378,
+              "error": null,
+              "fragmentation": 0,
+              "longest_wake_hours": 17.5,
+              "losses": {
+                "excess": 0.0,
+                "need": 0.0,
+                "physiological": 6.63226214396811e-05,
+                "preference": 0.4895833333333333,
+                "sleep_count": 0.0,
+                "total": 0.049001443037269124
+              },
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "provenance": {
+                "configuration": {
+                  "atol": 1e-10,
+                  "burden_weights": [
+                    0.6,
+                    0.25,
+                    0.15
+                  ],
+                  "early_minutes": 0.0,
+                  "inertia_hours": 0.5,
+                  "latency_minutes": 0.0,
+                  "light_factor": 1.0,
+                  "max_step_minutes": 15.0,
+                  "rank_weights": [
+                    0.65,
+                    0.2,
+                    0.1,
+                    0.05
+                  ],
+                  "rtol": 1e-08,
+                  "sleep_count_coefficient": 2.0,
+                  "sleep_count_threshold": 4,
+                  "softness": 0.05,
+                  "tau_s": 4.2,
+                  "tau_w": 18.2,
+                  "threshold": 0.6
+                },
+                "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+                "equation_source": "sources/circadian/manifest.json",
+                "initialization": {
+                  "checkpoint_reused": false,
+                  "history_start_utc": "2027-03-31T06:00:00Z",
+                  "input_prefix_hash": "328427bfbf0bcd0150ef43712b229aabb8dad29f0fccc0776e60cc77666e0cf6",
+                  "prior_converged": true,
+                  "prior_days": 59
+                },
+                "input_hash": "24ead4e468dfb0c9fdc5e5ce7a2ea32f4c66d36c3bb6083d36cd4bb80a7c23a2",
+                "model_version": "rooster-sleep-core-v2.1.0",
+                "opportunity_hash": "2437342b8e904d0a8e71806138574eab64bcecf8407a41c9157de3cdf7ab179b",
+                "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
+                "trace_hash": "4c01af5e7bc2008677116d02c8044a05139aed0f0241bcc2622e5606103b950d"
+              },
+              "publishability": "valid",
+              "rolling_sleep_hours_24": 8.0,
+              "rolling_sleep_hours_48": 8.0,
+              "rolling_sleep_hours_72": 8.0,
+              "scorer_version": "rooster-sleep-core-v2.1.0",
+              "sleep_hours": 16.0,
+              "status": "complete",
+              "utility": 95.09985569627308
+            },
+            "sleep_blocks": [
+              {
+                "end_utc": "2027-04-03T22:30:00Z",
+                "id": "sleep-1",
+                "role": "main",
+                "start_utc": "2027-04-03T14:30:00Z",
+                "timezone": "Asia/Tokyo"
+              },
+              {
+                "end_utc": "2027-04-04T22:30:00Z",
+                "id": "sleep-2",
+                "role": "main",
+                "start_utc": "2027-04-04T14:30:00Z",
+                "timezone": "Asia/Tokyo"
+              }
+            ]
+          },
+          {
+            "checks": [
+              {
+                "id": "schedule_constraints",
+                "status": "pass"
+              },
+              {
+                "id": "aviation_legal_compliance",
+                "message": "no jurisdiction-specific legal rules are encoded",
+                "status": "not_evaluated"
+              }
+            ],
+            "id": "candidate-002",
+            "metrics": {
+              "duty_burden": 0.2463668675055432,
+              "error": null,
+              "fragmentation": 0,
+              "longest_wake_hours": 16.0,
+              "losses": {
+                "excess": 0.0,
+                "need": 0.0,
+                "physiological": 0.00011184488950773394,
+                "preference": 0.5,
+                "sleep_count": 0.0,
+                "total": 0.05007269917818003
+              },
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "provenance": {
+                "configuration": {
+                  "atol": 1e-10,
+                  "burden_weights": [
+                    0.6,
+                    0.25,
+                    0.15
+                  ],
+                  "early_minutes": 0.0,
+                  "inertia_hours": 0.5,
+                  "latency_minutes": 0.0,
+                  "light_factor": 1.0,
+                  "max_step_minutes": 15.0,
+                  "rank_weights": [
+                    0.65,
+                    0.2,
+                    0.1,
+                    0.05
+                  ],
+                  "rtol": 1e-08,
+                  "sleep_count_coefficient": 2.0,
+                  "sleep_count_threshold": 4,
+                  "softness": 0.05,
+                  "tau_s": 4.2,
+                  "tau_w": 18.2,
+                  "threshold": 0.6
+                },
+                "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+                "equation_source": "sources/circadian/manifest.json",
+                "initialization": {
+                  "checkpoint_reused": false,
+                  "history_start_utc": "2027-03-31T06:00:00Z",
+                  "input_prefix_hash": "328427bfbf0bcd0150ef43712b229aabb8dad29f0fccc0776e60cc77666e0cf6",
+                  "prior_converged": true,
+                  "prior_days": 59
+                },
+                "input_hash": "12732f4f59a6ab20e6240f205031a2d73799d3814acc57b2b37f1d60be17f37d",
+                "model_version": "rooster-sleep-core-v2.1.0",
+                "opportunity_hash": "c98c521c45a3fad52bc1264ca9008b838c880c01044e9538fe8bcb0e83bff1aa",
+                "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
+                "trace_hash": "718725d48225c3121017101f43cfa519b2ff69bc0d7dde9799dde22404858e68"
+              },
+              "publishability": "valid",
+              "rolling_sleep_hours_24": 8.0,
+              "rolling_sleep_hours_48": 8.0,
+              "rolling_sleep_hours_72": 8.0,
+              "scorer_version": "rooster-sleep-core-v2.1.0",
+              "sleep_hours": 16.0,
+              "status": "complete",
+              "utility": 94.99273008218199
+            },
+            "sleep_blocks": [
+              {
+                "end_utc": "2027-04-03T21:00:00Z",
+                "id": "sleep-1",
+                "role": "main",
+                "start_utc": "2027-04-03T13:00:00Z",
+                "timezone": "Asia/Tokyo"
+              },
+              {
+                "end_utc": "2027-04-04T21:00:00Z",
+                "id": "sleep-2",
+                "role": "main",
+                "start_utc": "2027-04-04T13:00:00Z",
+                "timezone": "Asia/Tokyo"
+              }
+            ]
+          },
+          {
+            "checks": [
+              {
+                "id": "schedule_constraints",
+                "status": "pass"
+              },
+              {
+                "id": "aviation_legal_compliance",
+                "message": "no jurisdiction-specific legal rules are encoded",
+                "status": "not_evaluated"
+              }
+            ],
+            "id": "candidate-003",
+            "metrics": {
+              "duty_burden": 0.2098236635550235,
+              "error": null,
+              "fragmentation": 0,
+              "longest_wake_hours": 19.0,
+              "losses": {
+                "excess": 0.0,
+                "need": 0.03125,
+                "physiological": 5.5852869553814776e-05,
+                "preference": 0.6458333333333333,
+                "sleep_count": 0.0,
+                "total": 0.0708696376985433
+              },
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "provenance": {
+                "configuration": {
+                  "atol": 1e-10,
+                  "burden_weights": [
+                    0.6,
+                    0.25,
+                    0.15
+                  ],
+                  "early_minutes": 0.0,
+                  "inertia_hours": 0.5,
+                  "latency_minutes": 0.0,
+                  "light_factor": 1.0,
+                  "max_step_minutes": 15.0,
+                  "rank_weights": [
+                    0.65,
+                    0.2,
+                    0.1,
+                    0.05
+                  ],
+                  "rtol": 1e-08,
+                  "sleep_count_coefficient": 2.0,
+                  "sleep_count_threshold": 4,
+                  "softness": 0.05,
+                  "tau_s": 4.2,
+                  "tau_w": 18.2,
+                  "threshold": 0.6
+                },
+                "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+                "equation_source": "sources/circadian/manifest.json",
+                "initialization": {
+                  "checkpoint_reused": false,
+                  "history_start_utc": "2027-03-31T06:00:00Z",
+                  "input_prefix_hash": "328427bfbf0bcd0150ef43712b229aabb8dad29f0fccc0776e60cc77666e0cf6",
+                  "prior_converged": true,
+                  "prior_days": 59
+                },
+                "input_hash": "ca4ffe1056e15e642fa4c4181c390b28016a9b3043d48fce83ac68658ff16ad7",
+                "model_version": "rooster-sleep-core-v2.1.0",
+                "opportunity_hash": "af56e9c2f4eefedca9bb34cb8f82e67badaace8bbc5e2d4a18f2343b3a8417a7",
+                "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
+                "trace_hash": "97d5c92b063702fb7468810541ddfee1ff62a8659a0134bfe72682b7ff30db6a"
+              },
+              "publishability": "valid",
+              "rolling_sleep_hours_24": 8.0,
+              "rolling_sleep_hours_48": 8.0,
+              "rolling_sleep_hours_72": 8.0,
+              "scorer_version": "rooster-sleep-core-v2.1.0",
+              "sleep_hours": 15.5,
+              "status": "complete",
+              "utility": 92.91303623014568
+            },
+            "sleep_blocks": [
+              {
+                "end_utc": "2027-04-03T23:30:00Z",
+                "id": "sleep-1",
+                "role": "main",
+                "start_utc": "2027-04-03T16:00:00Z",
+                "timezone": "Asia/Tokyo"
+              },
+              {
+                "end_utc": "2027-04-05T00:00:00Z",
+                "id": "sleep-2",
+                "role": "main",
+                "start_utc": "2027-04-04T16:00:00Z",
+                "timezone": "Asia/Tokyo"
+              }
+            ]
+          }
+        ],
+        "checks": [
+          {
+            "id": "schedule_constraints",
+            "status": "pass"
+          },
+          {
+            "id": "aviation_legal_compliance",
+            "message": "no jurisdiction-specific legal rules are encoded",
+            "status": "not_evaluated"
+          }
+        ],
+        "model_version": "rooster-sleep-core-v2.1.0",
+        "policy_version": "schedule-constraints-v2",
+        "revision": 12,
+        "search": {
+          "approximate": true,
+          "beam_width": 64,
+          "evaluated_candidates": 19,
+          "expanded": 10331,
+          "feasible_candidates": 3,
+          "grid_minutes": 30,
+          "ranking": "sleep model utility including rolling sleep-count cost; external heuristics excluded",
+          "ranking_version": "search-ranking-v2",
+          "returned_candidates": 3,
+          "status": "complete",
+          "surrogate": "model S/C/I burden + existing fixed-bucket need/excess; reference C approximation; full model reranks finalists",
+          "version": "sleep-beam-v2"
+        },
+        "search_version": "sleep-beam-v2",
+        "selected": {
+          "checks": [
+            {
+              "id": "schedule_constraints",
+              "status": "pass"
+            },
+            {
+              "id": "aviation_legal_compliance",
+              "message": "no jurisdiction-specific legal rules are encoded",
+              "status": "not_evaluated"
+            }
+          ],
+          "id": "candidate-001",
+          "metrics": {
+            "duty_burden": 0.2204361337233378,
+            "error": null,
+            "fragmentation": 0,
+            "longest_wake_hours": 17.5,
+            "losses": {
+              "excess": 0.0,
+              "need": 0.0,
+              "physiological": 6.63226214396811e-05,
+              "preference": 0.4895833333333333,
+              "sleep_count": 0.0,
+              "total": 0.049001443037269124
+            },
+            "model_version": "rooster-sleep-core-v2.1.0",
+            "provenance": {
+              "configuration": {
+                "atol": 1e-10,
+                "burden_weights": [
+                  0.6,
+                  0.25,
+                  0.15
+                ],
+                "early_minutes": 0.0,
+                "inertia_hours": 0.5,
+                "latency_minutes": 0.0,
+                "light_factor": 1.0,
+                "max_step_minutes": 15.0,
+                "rank_weights": [
+                  0.65,
+                  0.2,
+                  0.1,
+                  0.05
+                ],
+                "rtol": 1e-08,
+                "sleep_count_coefficient": 2.0,
+                "sleep_count_threshold": 4,
+                "softness": 0.05,
+                "tau_s": 4.2,
+                "tau_w": 18.2,
+                "threshold": 0.6
+              },
+              "configuration_hash": "807772e34142fb5338c7ac2952a93b3cd3c87951cecb25f369dc3a0248a810f5",
+              "equation_source": "sources/circadian/manifest.json",
+              "initialization": {
+                "checkpoint_reused": false,
+                "history_start_utc": "2027-03-31T06:00:00Z",
+                "input_prefix_hash": "328427bfbf0bcd0150ef43712b229aabb8dad29f0fccc0776e60cc77666e0cf6",
+                "prior_converged": true,
+                "prior_days": 59
+              },
+              "input_hash": "24ead4e468dfb0c9fdc5e5ce7a2ea32f4c66d36c3bb6083d36cd4bb80a7c23a2",
+              "model_version": "rooster-sleep-core-v2.1.0",
+              "opportunity_hash": "2437342b8e904d0a8e71806138574eab64bcecf8407a41c9157de3cdf7ab179b",
+              "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
+              "trace_hash": "4c01af5e7bc2008677116d02c8044a05139aed0f0241bcc2622e5606103b950d"
+            },
+            "publishability": "valid",
+            "rolling_sleep_hours_24": 8.0,
+            "rolling_sleep_hours_48": 8.0,
+            "rolling_sleep_hours_72": 8.0,
+            "scorer_version": "rooster-sleep-core-v2.1.0",
+            "sleep_hours": 16.0,
+            "status": "complete",
+            "utility": 95.09985569627308
+          },
+          "sleep_blocks": [
+            {
+              "end_utc": "2027-04-03T22:30:00Z",
+              "id": "sleep-1",
+              "role": "main",
+              "start_utc": "2027-04-03T14:30:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T22:30:00Z",
+              "id": "sleep-2",
+              "role": "main",
+              "start_utc": "2027-04-04T14:30:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ]
+        },
+        "status": "ready"
+      },
+      "inputs": {
+        "requests": {
+          "requests": [
+            {
+              "date": "2027-04-03",
+              "start": "23:00",
+              "timezone": "Asia/Tokyo",
+              "type": "start_by"
+            },
+            {
+              "date": "2027-04-04",
+              "end": "06:00",
+              "start": "22:00",
+              "timezone": "Asia/Tokyo",
+              "type": "free_window"
+            }
+          ]
+        },
+        "snapshot": {
+          "events": [
+            {
+              "availability": "available",
+              "confirmed": true,
+              "end_utc": "2027-04-06T06:00:00Z",
+              "id": "env-home",
+              "kind": "environment",
+              "location": "home",
+              "start_utc": "2027-04-03T06:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-02T21:00:00Z",
+              "id": "sleep-1",
+              "kind": "sleep_actual",
+              "source": "synthetic_observation",
+              "start_utc": "2027-04-02T13:00:00Z",
+              "timezone": "Asia/Tokyo"
+            },
+            {
+              "end_utc": "2027-04-04T05:00:00Z",
+              "id": "duty-1",
+              "kind": "duty",
+              "start_utc": "2027-04-04T01:00:00Z",
+              "timezone": "Asia/Tokyo"
+            }
+          ],
+          "horizon_end_utc": "2027-04-05T06:00:00Z",
+          "initial_state": {},
+          "now_utc": "2027-04-03T06:00:00Z",
+          "profile": {
+            "home_timezone": "Asia/Tokyo",
+            "preferred_sleep_start_hour": 22,
+            "sleep_need_hours": 8
+          },
+          "revision": 12,
+          "scheduling_policy": {
+            "maximum_wake_hours": 20.0,
+            "minimum_sleep_minutes": 90
+          },
+          "snapshot_id": "decouple-baseline-planning"
+        }
+      },
+      "projection": "identity"
+    }
+  },
+  "origin": {
+    "base_ref": "codex/rooster-multigroup-integration",
+    "conda_env": "205agent",
+    "digest_scheme": {
+      "algorithm": "sha256",
+      "serialization": "json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)"
+    },
+    "generation_note": "Layer 1 scoring separation; derived from preserved decoupling-baseline fixture inputs; current worktree execution twice.",
+    "generation_utc": "2026-10-20T15:32:39+00:00",
+    "generator_command": "python -m tests.test_decoupling_baseline --rebuild-fixture",
+    "model_version": "rooster-sleep-core-v2.1.0",
+    "numpy_version": "1.26.4",
+    "policy_version": "schedule-constraints-v2",
+    "python_version": "3.11.15",
+    "scipy_version": "1.16.2",
+    "search_version": "sleep-beam-v2",
+    "source_commit": "fbe9053e81551603f24e672209d82c2acd23fe84",
+    "zoneinfo_probes": {
+      "Asia/Tokyo": true,
+      "UTC": true
+    }
+  },
+  "projection_origin": {
+    "base_commit": "dbf5d001822eb311564d9ccffdee2c731325a47e",
+    "generation": "Each source case executed twice and compared for determinism before projection; original origin describes source fixture inputs.",
+    "source_fixture": "tests/fixtures/decoupling-baseline.json",
+    "tracked_diff_sha256": "c7d8a43dc5da8bd0c1c245b10d2a72ff8c62863bd96688b1e4ed5fbcb252c922",
+    "verification_note": "Source hashes identify the later worktree used to verify these projections; they are not a claim of exact source contents at generation time.",
+    "verification_worktree_files_sha256": {
+      "app/planning/__init__.py": "97bd7503449534baea093d9bcdf198b66ee64cbe471b2f086d4b2308261fa415",
+      "app/planning/adapter.py": "15991fc55c6bfd8fe1d0a5202080fa944cafaecd24819f0004fe26e535c4dfe3",
+      "app/planning/agent.py": "55acda87cc66895f58186546da721258acc8c0f2ed97515c601f24dbd46ce368",
+      "app/planning/archive.py": "f5b2296d1add57df24bd239dd135cd27069ca01763cbfed5901e7cfc8fba76e9",
+      "app/planning/audit.py": "1839b54731d90035b94fb5888f7ee1531551514658f9bc68357632d916ae9160",
+      "app/planning/engine.py": "78d3051e2c8d4edafc4f492afc9a03eade8d6b286e832ce84e28b387473e19e1",
+      "app/planning/evaluation.py": "272852e3339bc66600ceacf3bf8f66c486bad0aef56f007ddb467952fb94c5f8",
+      "app/planning/melatonin_diagnostics.py": "4c65bf35cd81861c99250aeecc1617bedfcf7e3d3791a7587cc77bb2cc85877d",
+      "app/planning/metrics.py": "0e30270cee69ed742d9e4c0cf8767386c96d769bb9411a6b0d7a9dd431e93169",
+      "app/planning/model_archive.py": "c98e57a8e014af6d430da3e94bbe336212bcc77128070f03c6876650728b9cc8",
+      "app/planning/observation.py": "afa132620f65d58655a530cdd0d37a6b88cea8f3eb83ed5149c1fcdfabfa9e7a",
+      "app/planning/policy.py": "89d94e09c88aa33764d05fc0eeae92c66b447847d8fde2cf0bdf5a474be76a75",
+      "app/planning/preferences.py": "7a29d77ab8d481b36811134c046f9c227b4b36a2b546c579d0efa8a8bd47e6ba",
+      "app/planning/provider.py": "6d56d5fc273848da340d034bedf155d57a22cf4e580160a7d41c4e064512942a",
+      "app/planning/reactive_review.py": "d5344c00f13fae047198c8be116bfcb333ec21feb385b9126fcb749258e183c1",
+      "app/planning/safety.py": "bc6997a2e21b130a5a5b744757910e9c9976c52083f1a0e997a641ef91a01a11",
+      "app/planning/schedule_edit.py": "fae772a641e2f2ea2afb46b747f75af0d52e347279cbf9545a5f4574d273e247",
+      "app/planning/scoring.py": "44da042ad5af5a112665c9afa7e39c5ec7cda113c553df53cd467c35417c073c",
+      "app/planning/search.py": "f0569aeeb5756c719b85d74e2cd2f7a6a201267e29920330cb5adb7189246cf7",
+      "app/planning/sleep_count.py": "40fb593b28c1724819e89d0825500e1d11d20c6d08f597062851eef5f36f74db",
+      "app/planning/sleep_deficit.py": "f8a98209725f1e9d6b5fec80ccd4845bf4615e71934bd756a94c033fb67c5266",
+      "app/planning/sleep_feasibility.py": "1c8bc6cb5face805b2ff7bb9a5f2d10569e517feb0cb382bd1ccf7630332760e",
+      "app/planning/state.py": "cb67a5c9f962d2d3c9394d8afa7cd608e96868572426e60c967f8af32842318a",
+      "app/planning/timeline_agent.py": "029825cb74172b3352bbbe41ef846c9a7136385b657d080b4d9b6230b85062b9",
+      "app/sleep_model/__init__.py": "bd4cecdd7fcc10046ed31a97faf46f0f95107969a71c0f40ff6e53c76a21962d",
+      "app/sleep_model/api.py": "9811b1eb17d0ee74fc54c77c51d66b796c96b010ea1e7dfe69d6fcd839603120",
+      "app/sleep_model/circadian.py": "48a491f84529975831a15100953a79203fcaf0027f7228031d152c32f542d826",
+      "app/sleep_model/contracts.py": "db9304c997c2d47ea2b933e6e0e19305845a673bf71f81b70b495ed42cdfba18",
+      "app/sleep_model/experiments.py": "3634c0e2a809ab1449262fbcead1c99aa2df47604e8d15b58e97c334dcc38d3f",
+      "app/sleep_model/homeostat.py": "2d24224e8a08095a346a792c9470c157d7fa5f80d3cee0cddb663c8f6356f919",
+      "app/sleep_model/initialization.py": "004e6a035d718d1fd070d747e58dbd409dc1a0f657db7890c78f6865f5208c92",
+      "app/sleep_model/light.py": "3c19983ddf0ddad4a0bb1eae7dc00578731980c94387a2858c85e192283703aa",
+      "app/sleep_model/literature.py": "ec947a5cbcdc3ed60ae9d8752e02e5a566d1404a909f89d5a516d5a1039c32fe",
+      "app/sleep_model/melatonin.py": "8bc31bc1d82e326ac0ecf511ebb2dec84ff250f56814eb03b93a7a4c5c5f39fb",
+      "app/sleep_model/normalize.py": "57abea6057684cc2b2ee6459ef402c9638b91868cf3fcd94081b61f92e21c2a0",
+      "app/sleep_model/pipeline.py": "509eee0ce5268b9d3845646eeedf318be09ccb9802909cdc0d0202359013e821",
+      "app/sleep_model/simulation.py": "674b963a46072c6da6dde930b973d41c9b37b27064fea941be443dc46105fcb1",
+      "app/sleep_model/sleep_forecast.py": "2f92cf6681ee6f23562a6592918d6a84d778dfc8dad3ab2e19cc0ae437813b99"
+    },
+    "worktree_dirty": true
+  },
+  "schema_version": 1,
+  "tolerances": {
+    "atol": 1e-12,
+    "rtol": 1e-09
+  },
+  "trace_sampling": {
+    "max_points": 12,
+    "rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
+  }
+}

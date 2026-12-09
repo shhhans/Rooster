@@ -39,16 +39,16 @@ import pytest
 from app.planning.engine import (POLICY_VERSION, available_windows, check_plan,
                                  plan)
 from app.planning.search import VERSION as SEARCH_VERSION
-from app.sleep_model import evaluate as model_evaluate
-from app.sleep_model import evaluate_many as model_evaluate_many
-from app.sleep_model.adapter import score as adapter_score
+from app.planning.evaluation import evaluate as model_evaluate
+from app.planning.evaluation import evaluate_many as model_evaluate_many
+from app.planning.adapter import score as adapter_score
 from app.sleep_model.contracts import SCENARIOS, VERSION as MODEL_VERSION, digest
-from app.sleep_model.evaluation import check_constraints
+from app.planning.evaluation import check_constraints
 
 SOURCE_COMMIT = 'fbe9053e81551603f24e672209d82c2acd23fe84'
 BASE_REF = 'codex/rooster-multigroup-integration'
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FIXTURE_PATH = Path(__file__).resolve().parent / 'fixtures' / 'decoupling-baseline.json'
+FIXTURE_PATH = Path(__file__).resolve().parent / 'fixtures' / 'layer1-planning-baseline.json'
 RTOL = 1e-9
 ATOL = 1e-12
 TRACE_SAMPLE_TARGET = 12

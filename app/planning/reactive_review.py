@@ -5,6 +5,9 @@ from app.contracts.time import dt, interval, overlap, stamp
 from app.planning.engine import check_plan
 from app.planning.sleep_deficit import check_sleep_deficit
 from app.planning.sleep_feasibility import check_sleep_feasibility, pressure_thresholds
+from app.planning.metrics import measure
+from app.planning.policy import planning_configuration
+from app.planning.scoring import burden
 from app.sleep_model.api import compute
 from app.sleep_model.contracts import VERSION as MODEL_VERSION
 
@@ -78,9 +81,14 @@ def review(snapshot, blocks, window):
                                          cutoff_utc=snapshot['now_utc'], start_utc=stamp(start),
                                          end_utc=stamp(end),
                                          config=model['provenance']['configuration'])['issues'])
-        result.update(physiological_loss=model['physiological_loss'] if model['status'] == 'complete' else None,
+        _, policy, full = planning_configuration(model['provenance']['configuration'])
+        trace = [dict(row, burden=burden(row['S'], row['C'], row['inertia'], policy))
+                 for row in model['trace']]
+        metrics, loss = measure(trace, model['normalized']['snapshot'], model['effective_sleep'],
+                                start, end, full, model['initial_state'])
+        result.update(physiological_loss=loss if model['status'] == 'complete' else None,
                       assumptions=model['assumptions'],
-                      task_burden=model['physiological_metrics']['task_markers'])
+                      task_burden=metrics['task_markers'])
     except ValueError as exc:
         result['model_unavailable'] = str(exc)
         # A successful hard-conflict check alone cannot establish that sleep

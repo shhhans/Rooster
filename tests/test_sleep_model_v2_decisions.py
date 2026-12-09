@@ -9,10 +9,14 @@ import re
 
 import pytest
 
-from app.sleep_model import evaluate as evaluate_model
-from app.sleep_model.contracts import configuration
-from app.sleep_model.metrics import measure, penalty
+from app.planning.evaluation import evaluate as evaluate_model
+from app.planning.policy import planning_configuration
+from app.planning.metrics import measure, penalty
 from tests.test_sleep_model_v2 import NOW, evaluate, iso, opportunity, synthetic_snapshot
+
+
+def configuration():
+    return planning_configuration()[2]
 
 
 def test_process_s_state_is_bounded_and_piecewise_sleep_reduces_it():

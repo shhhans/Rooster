@@ -517,7 +517,7 @@ def test_zero_h3_checkpoint_is_dropped_and_recorded_on_every_resume():
 # ---------------------------------------------------------------------------
 
 def test_component_selection_keeps_melatonin_opt_in_only():
-    legacy = ['burden', 'circadian', 'inertia', 'metrics', 'pressure']
+    legacy = ['circadian', 'inertia', 'pressure']
     assert api.resolve_components(None) == (legacy, legacy)
     assert api.resolve_components(legacy) == (legacy, legacy)
     assert api.resolve_components(['melatonin']) == (['melatonin'], ['melatonin'])
