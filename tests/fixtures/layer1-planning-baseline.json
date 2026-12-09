@@ -4750,7 +4750,7 @@
       "algorithm": "sha256",
       "serialization": "json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)"
     },
-    "generation_utc": "2026-12-09T06:37:26+00:00",
+    "generation_utc": "2026-12-09T07:28:51+00:00",
     "generator_command": "python -m tests.test_decoupling_baseline --rebuild-fixture",
     "model_version": "rooster-sleep-core-v2.1.0",
     "numpy_version": "1.26.4",
@@ -4758,11 +4758,22 @@
     "python_version": "3.11.15",
     "scipy_version": "1.16.2",
     "search_version": "sleep-beam-v2",
-    "source_commit": "9dd4f95e31a873b143f6ccb0c4e740d32c2091da",
+    "source_commit": "ff5fe81708e2cec453c931592128476cacf34ad8",
     "zoneinfo_probes": {
       "Asia/Tokyo": true,
       "UTC": true
     }
+  },
+  "projection_origin": {
+    "inputs": "cases are built programmatically by build_cases() in this generator; no external source fixture is read at rebuild time",
+    "note": "the hand-authored projection_origin block of the original layer1 freeze (derived from tests/fixtures/decoupling-baseline.json, with base_commit and verification file hashes) is historical provenance preserved in the replaced fixture's git history; tool-produced re-freezes record this block explicitly instead of dropping it.",
+    "projections": {
+      "full": "full_result_with_trace_summary",
+      "identity": "identity",
+      "trace_sample_target": 12,
+      "trace_sampling_rule": "indices round(k*(point_count-1)/11) for k in 0..11 (round-half-even), deduplicated, first and last forced"
+    },
+    "source_fixture": null
   },
   "schema_version": 1,
   "tolerances": {
