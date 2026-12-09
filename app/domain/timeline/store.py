@@ -542,12 +542,19 @@ class EventStore:
         status: str,
         title: str,
         payload: Dict[str, Any],
+        duty_start_utc: Optional[datetime] = None,
+        duty_end_utc: Optional[datetime] = None,
     ) -> Optional[ScheduleEvent]:
         """Find an existing correction whose content matches the candidate.
 
         Content equality is checked on (occurred_at_utc, status, title,
-        payload). The payload is compared via JSON normalization to ignore
-        key ordering and trivial whitespace differences.
+        payload, duty_start_utc, duty_end_utc). The payload is compared
+        via JSON normalization to ignore key ordering and trivial
+        whitespace differences. The duty instants only carry meaning for
+        ``schedule`` events titled ``flight`` (they are derived from the
+        payload at insert time and stored in dedicated columns); callers
+        that do not deal with duty boundaries pass nothing and compare
+        against the stored ``NULL``/``None`` values.
         """
         with self._lock:
             rows = self._conn.execute(
@@ -561,6 +568,8 @@ class EventStore:
                     and e.status == status
                     and e.title == title
                     and json.dumps(e.payload or {}, sort_keys=True) == candidate_payload_json
+                    and e.duty_start_utc == duty_start_utc
+                    and e.duty_end_utc == duty_end_utc
                 ):
                     return e
             return None
