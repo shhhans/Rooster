@@ -4,14 +4,30 @@ from datetime import timedelta
 from app.contracts.time import dt, interval, overlap, stamp
 from app.planning.engine import check_plan
 from app.planning.sleep_deficit import check_sleep_deficit
-from app.planning.sleep_feasibility import check_sleep_feasibility, pressure_thresholds
+from app.planning.sleep_feasibility import (assess_soft_feasibility, check_sleep_feasibility,
+                                            pressure_thresholds)
 from app.planning.metrics import measure
 from app.planning.policy import planning_configuration
 from app.planning.scoring import burden
 from app.sleep_model.api import compute
 from app.sleep_model.contracts import VERSION as MODEL_VERSION
+from app.sleep_model.literature import circadian_phase_offset_hours
 
 PRESSURE_ISSUES = {'sleep_onset_pressure_low', 'sleep_maintenance_pressure_low'}
+
+
+def _soft_phase_offset(model, anchor, home_timezone):
+    """Delta_phi(t) in hours from the model's own circadian oscillator trace at
+    the anchor (Route 1 phase injection). The nominal UMP anchor (offset 0) is
+    used when the oscillator amplitude is unavailable."""
+    for row in model.get('trace') or []:
+        if dt(row['time_utc']) >= anchor and row.get('x') is not None and row.get('xc') is not None:
+            try:
+                return circadian_phase_offset_hours(row['x'], row['xc'], anchor,
+                                                    home_timezone=home_timezone)
+            except ValueError:
+                return 0.0
+    return 0.0
 
 
 def review(snapshot, blocks, window):
@@ -75,6 +91,15 @@ def review(snapshot, blocks, window):
                        if overlap(interval(facts[check['proposal_id']]), (start, end))],
             **thresholds,
         })
+        # Route 1 soft feasibility (UMP + Vital-Lopez 2021): continuous SOL /
+        # spontaneous-duration / truncation / cliff metrics as NEW fields. The
+        # hard-threshold report above keeps its semantics untouched.
+        home_timezone = model['normalized']['snapshot']['profile'].get('home_timezone', 'UTC')
+        result['soft_feasibility'] = assess_soft_feasibility(
+            [dict(b, start_utc=stamp(max(anchor, dt(b['start_utc'])))) for b in proposals],
+            anchor_utc=anchor, observed_sleep=model['actual_sleep'],
+            phase_offset_hours=_soft_phase_offset(model, anchor, home_timezone),
+            home_timezone=home_timezone)
         duties = [e for e in model['normalized']['snapshot']['events'] if e['kind'] == 'duty']
         flights = [e for e in events if e['kind'] == 'flight']
         issues.extend(check_sleep_deficit(model['actual_sleep'], future, duties=duties, flights=flights,

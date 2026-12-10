@@ -10,12 +10,16 @@ from . import pipeline
 from .contracts import (VERSION, compatibility_configuration,
                         digest, physiological_configuration)
 from .homeostat import advance as _homeostat_advance
-from .literature import compare_models, dbb84_feasibility, pr07_feasibility
+from .literature import (compare_models, dbb84_feasibility, pr07_feasibility,
+                         advance_ump, alertness_impairment, circadian_phase_offset_hours,
+                         cliff_analysis, initial_ump_state, sleep_latency_minutes,
+                         spontaneous_sleep_duration_hours)
 from .initialization import build_state, checkpoint_key
 from .melatonin import compute_melatonin
 from .normalize import dt, normalize, stamp
 from .simulation import simulate
 from .sleep_forecast import forecast_sleep as _forecast_sleep
+from .sleep_forecast import sleep_expectation
 from .sleep_forecast import sleep_hours
 from .simulation import phase_markers
 
@@ -30,11 +34,15 @@ __all__ = [
     'compute', 'initialize', 'advance_state', 'concatenate_traces',
     # search-component physiological helpers
     'advance_pressure', 'advance_inertia', 'forecast_sleep_opportunities',
-    'sleep_hours', 'phase_markers',
+    'sleep_hours', 'sleep_expectation', 'phase_markers',
     # component selection and units
     'resolve_components', 'COMPONENT_DEPENDENCIES', 'DEFAULT_COMPONENTS', 'UNITS',
     # published-equation feasibility re-exports (app.sleep_model.literature)
     'compare_models', 'dbb84_feasibility', 'pr07_feasibility',
+    # Route 1 UMP + Vital-Lopez (2021) kernel surface (app.sleep_model.ump)
+    'initial_ump_state', 'advance_ump', 'alertness_impairment',
+    'sleep_latency_minutes', 'spontaneous_sleep_duration_hours',
+    'cliff_analysis', 'circadian_phase_offset_hours',
 ]
 
 
@@ -74,6 +82,15 @@ UNITS = {
     'onset_margin_mV': 'mV',
     'V_v_mV': 'mV', 'V_m_mV': 'mV', 'H_nM': 'nM',
     'sleep_rate_hz': 'spikes per second', 'wake_rate_hz': 'spikes per second',
+    # UMP (Route 1) kernel numeric outputs (app.sleep_model.ump)
+    'ump_S_ms': 'ms, UMP homeostatic process S (mean PVT RT scale)',
+    'ump_debt': 'dimensionless UMP sleep debt d; lower asymptote L = U * d',
+    'ump_alertness_ms': 'ms, mean PVT response time P = S + kappa*C',
+    'sleep_latency_minutes': 'minutes',
+    'spontaneous_sleep_duration_hours': 'hours',
+    'truncation_deficit_hours': 'hours', 'lost_natural_sleep_hours': 'hours',
+    'cliff_margin_hours': 'hours (planned onset minus the bifurcation onset)',
+    'phase_offset_hours': 'hours of internal-clock lead over local time (delta_phi)',
 }
 
 _PHYSIOLOGY_ASSUMPTIONS = [

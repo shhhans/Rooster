@@ -4,9 +4,15 @@ import hashlib
 import json
 from pathlib import Path
 
-from app.contracts.time import dt, stamp
+from app.contracts.time import dt, interval, stamp
 from app.sleep_model.api import advance_pressure
 from app.sleep_model.contracts import VERSION as MODEL_VERSION, physiological_configuration
+from app.sleep_model.literature import (MODE_BPRIME, advance_ump, alertness_impairment,
+                                        cliff_analysis, initial_ump_state, latency_band,
+                                        local_clock_hours, sleep_latency_minutes,
+                                        soft_feasibility_score,
+                                        spontaneous_sleep_duration_hours,
+                                        state_from_sleep_history)
 
 PRESSURE_THRESHOLDS = {'onset_threshold': .4, 'maintenance_threshold': .05}
 CALIBRATION_DIR = Path(__file__).resolve().parents[2] / 'fixtures' / 'sleep-feasibility-review'
@@ -87,3 +93,97 @@ def check_sleep_feasibility(proposals, *, anchor_utc, initial_s,
     return {'issues': issues, 'checks': checks, 'threshold_status': threshold_status,
             'model_version': MODEL_VERSION, 'onset_threshold': onset_threshold,
             'maintenance_threshold': maintenance_threshold}
+
+
+def assess_soft_feasibility(proposals, *, anchor_utc, observed_sleep=(), initial_state=None,
+                            phase_offset_hours=0.0, home_timezone='UTC', mode=MODE_BPRIME,
+                            lookback_days=4.0):
+    """UMP/Vital-Lopez soft feasibility over ordered sleep proposals.
+
+    Complements (never replaces) :func:`check_sleep_feasibility`: the legacy
+    hard-threshold issue report keeps its semantics, while this layer adds the
+    continuous published-equation metrics per proposal -- predicted onset
+    latency in minutes with band and soft score (Eq 2), spontaneous sleep
+    duration (Eq 3), the truncation deficit against the planned window, the
+    lost natural sleep when duty cuts a longer spontaneous sleep short, and
+    the bifurcation (cliff) margin around each onset.
+
+    The UMP kernel carries its own state ``(S ms, d)``: it replays
+    ``observed_sleep`` (event dicts or (start, end) pairs) from the well-rested
+    Vital-Lopez prior over ``lookback_days``, then advances through the same
+    wake gaps and planned sleep windows as the hard checks (planned sleep is
+    assumed to occur in full). ``phase_offset_hours`` is the injected internal
+    circadian offset delta_phi(t) from the Forger99/Breslow13 oscillator.
+    Invalid orderings raise ``ValueError`` like the hard checks.
+    """
+    anchor = dt(anchor_utc)
+    pairs = []
+    for record in observed_sleep:
+        if isinstance(record, dict):
+            a, b = interval(record)
+        else:
+            a, b = record
+        if b > anchor:
+            b = anchor
+        if a < b:
+            pairs.append((a, b))
+    state = state_from_sleep_history(pairs, anchor_utc=anchor, initial=initial_state,
+                                     lookback_days=lookback_days, mode=mode)
+    cursor = anchor
+    seen = set()
+    rows = []
+    for proposal in proposals:
+        identifier = proposal['id']
+        if not isinstance(identifier, str) or not identifier or identifier in seen:
+            raise ValueError('proposal IDs must be unique nonempty strings')
+        seen.add(identifier)
+        start, end = dt(proposal['start_utc']), dt(proposal['end_utc'])
+        if start < cursor or end <= start:
+            raise ValueError('proposals must be ordered, non-overlapping and after anchor')
+        gap_hours = (start - cursor).total_seconds() / 3600.0
+        state = advance_ump(state, gap_hours, asleep=False, mode=mode)
+        onset_clock = local_clock_hours(start, home_timezone=home_timezone)
+        planned_hours = (end - start).total_seconds() / 3600.0
+        latency = sleep_latency_minutes(state, clock_hours=onset_clock,
+                                        phase_offset_hours=phase_offset_hours)
+        natural = spontaneous_sleep_duration_hours(state, onset_clock_hours=onset_clock,
+                                                   phase_offset_hours=phase_offset_hours,
+                                                   mode=mode)
+        cliff = cliff_analysis(state, state_clock_hours=onset_clock,
+                               planned_onset_clock_hours=onset_clock,
+                               phase_offset_hours=phase_offset_hours, mode=mode)
+        rows.append({
+            'proposal_id': identifier,
+            'start_utc': stamp(start), 'end_utc': stamp(end),
+            'sleep_latency_minutes': latency,
+            'latency_band': latency_band(latency),
+            'soft_score': soft_feasibility_score(latency),
+            'alertness_ms': alertness_impairment(state[0], state[1], onset_clock,
+                                                 phase_offset_hours=phase_offset_hours),
+            'spontaneous_sleep_duration_hours': natural,
+            'planned_hours': planned_hours,
+            'truncation_deficit_hours': (max(0.0, planned_hours - natural)
+                                         if natural is not None else 0.0),
+            'lost_natural_sleep_hours': (max(0.0, natural - planned_hours)
+                                         if natural is not None else None),
+            'critical_onset_clock_hours': cliff['critical_onset_clock_hours'],
+            'cliff_margin_hours': cliff['cliff_margin_hours'],
+            'cliff_side': cliff['cliff_side'],
+            'onset_clock_hours': onset_clock,
+        })
+        state = advance_ump(state, planned_hours, asleep=True, mode=mode)
+        cursor = end
+    return {
+        'kernel': 'ump-vl2021-' + mode,
+        'model_version': MODEL_VERSION,
+        'anchor_utc': stamp(anchor),
+        'phase_offset_hours': phase_offset_hours,
+        'home_timezone': home_timezone,
+        'proposals': rows,
+        'assumptions': [
+            'UMP soft metrics replay observed sleep history from the well-rested '
+            'Vital-Lopez prior over a %g-day lookback' % lookback_days,
+            'planned sleep is assumed to occur in full after the forecast cutoff',
+            'model outputs are model calculations, not clinical fatigue or fitness judgments',
+        ],
+    }
