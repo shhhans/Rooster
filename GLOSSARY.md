@@ -56,6 +56,18 @@ _Avoid_: Suggestion, plan diff
 A detected conflict or physiological risk on the active **Sleep Plan** or **Baseline** (such as an overlap, low sleep pressure, or sleep deficit) that may trigger a **Proposal**.
 _Avoid_: Bug, warning, alert
 
+**UMP Kernel**:
+The Route 1 default Layer 1 physiology kernel (Ramakrishnan 2016b Unified Model of Performance with the Vital-Lopez 2021 sleep-latency and sleep-duration equations and the plan-B' anti-drift asymptote), exposed through `app/sleep_model/literature.py`. Produces continuous alertness (PVT mean RT), sleep-onset latency, and spontaneous sleep duration; the legacy DBB84/PR07 equations remain available as research comparisons.
+_Avoid_: New model, replacement model
+
+**Sleep Debt**:
+The UMP kernel's slow dimensionless state `d` (lower asymptote `L = U*d`); it rises toward +1 in wakefulness and recovers during sleep toward the plan-B' asymptote `3*d0 - 2`, with a protective floor for extreme over-sleep. The 8 h/night steady state centers exactly on the well-rested level `d0 = L0/U`.
+_Avoid_: Sleep pressure, fatigue score
+
+**Soft Feasibility**:
+The continuous, published-equation view of **Sleep Feasibility**: predicted onset latency in minutes, spontaneous sleep duration, truncation deficit, and the bifurcation (cliff) margin around each planned onset, reported alongside the legacy hard-threshold issues without replacing them.
+_Avoid_: Binary feasibility, pass/fail check
+
 ### Time Boundaries & Evaluation
 
 **Reference Time**:

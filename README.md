@@ -28,6 +28,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 同一个 PowerShell 会话中切回实际数据库时，先停止后端，再执行 `Remove-Item Env:ROOSTER_TIMELINE_DB`，并从 `D:\Coding\Projects\Rooster-main` 启动后端。数据库文件为本地数据，不随 Git 提交。
 
+## Layer 1 生理模型
+
+默认内核为 UMP（Ramakrishnan 2016b）+ Vital-Lopez (2021)（SLEEP 44(5):zsaa263），含方案 B' 抗漂移睡眠债渐近线与软可行性评估；历史 DBB84/PR07 模型保留为研究对照。公式、相位锚定与数值锚点见 `docs/ump-vl2021-kernel.md`，对照基准见 `benchmarks/ump_vl2021_comparison.py`。
+
 运行测试：
 
 ```powershell
