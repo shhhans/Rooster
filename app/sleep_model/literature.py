@@ -5,6 +5,12 @@ threshold variants. C is a dimensionless phase proxy, one at modeled
 core-body-temperature minimum and zero half a cycle later.
 The optional endogenous Breslow oscillator supplies its own phase; no oral
 melatonin dose or direct melatonin-to-sleep effect is modeled here.
+
+This module is the unified literature contract for Layer 1: the historical
+DBB84/PR07 equations below stay importable for research comparison, and the
+Route 1 default kernel (UMP, Ramakrishnan 2016b, with the Vital-Lopez 2021
+SOL/duration equations and the plan B' anti-drift asymptote) is re-exported
+from :mod:`app.sleep_model.ump` at the bottom of this file.
 """
 import math
 from functools import lru_cache
@@ -280,3 +286,39 @@ def pr07_feasibility(homeostat, circadian, *, variant='pr07_paper_0_1'):
             'sleep_branch_exists': sleep is not None, 'wake_branch_exists': wake is not None,
             'sleep_rate_hz': sleep[0] if sleep else None,
             'wake_rate_hz': wake[0] if wake else None}
+
+
+# ---------------------------------------------------------------------------
+# Route 1 default kernel: UMP (Ramakrishnan 2016b) + Vital-Lopez (2021) with
+# the plan B' anti-drift asymptote. The names below are the unified Layer 1
+# literature surface; see app/sleep_model/ump.py for the equations, the Eq (S3)
+# docx-misprint fix and the B' vs Eq (S5) asymptote comparison.
+# ---------------------------------------------------------------------------
+from .ump import (  # noqa: E402  (deliberate contract re-exports)
+    BIFURCATION_LONG_HOURS,
+    CIRCADIAN_ORIGIN_HOURS,
+    D0,
+    D_SLEEP_ASYMPTOTE_BPRIME,
+    D_SLEEP_ASYMPTOTE_PAPER,
+    HARMONIC_AMPLITUDES,
+    MODE_BPRIME,
+    MODE_PAPER,
+    NOMINAL_CBTMIN_LOCAL_HOUR,
+    SLEEP_DEBT_FLOOR,
+    UMP_PARAMETERS,
+    VL2021_DURATION_PARAMETERS,
+    VL2021_SOL_PARAMETERS,
+    advance_ump,
+    alertness_impairment,
+    circadian_phase_offset_hours,
+    circadian_process,
+    cliff_analysis,
+    initial_ump_state,
+    latency_band,
+    local_clock_hours,
+    sleep_latency_minutes,
+    sleep_termination_threshold_ms,
+    soft_feasibility_score,
+    spontaneous_sleep_duration_hours,
+    state_from_sleep_history,
+)
