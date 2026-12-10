@@ -39,7 +39,7 @@ def test_sleep_expectation_reports_continuous_metrics():
     result = sleep_expectation(block_start, block_end, state=state)
     for key in ('sleep_latency_minutes', 'latency_band', 'soft_score',
                 'spontaneous_sleep_duration_hours', 'planned_hours',
-                'truncation_deficit_hours', 'lost_natural_sleep_hours',
+                'unfilled_plan_hours', 'truncation_deficit_hours',
                 'onset_clock_hours', 'phase_offset_hours', 'kernel'):
         assert key in result
     assert result['sleep_latency_minutes'] > 0
@@ -47,8 +47,12 @@ def test_sleep_expectation_reports_continuous_metrics():
     assert result['planned_hours'] == pytest.approx(8.0)
     natural = result['spontaneous_sleep_duration_hours']
     assert natural is None or natural > 0
-    assert result['truncation_deficit_hours'] == pytest.approx(
+    # unfilled_plan_hours: plan beyond the natural sleep; truncation_deficit_hours:
+    # natural sleep lost to the window edge (sleep-science truncation deficit).
+    assert result['unfilled_plan_hours'] == pytest.approx(
         max(0.0, 8.0 - natural) if natural is not None else 0.0)
+    assert result['truncation_deficit_hours'] == pytest.approx(
+        max(0.0, natural - 8.0) if natural is not None else None)
     assert result['latency_band'] in ('facilitated', 'neutral', 'resisted')
     assert result['kernel'].startswith('ump-vl2021')
 
@@ -60,8 +64,8 @@ def test_sleep_expectation_deficit_for_over_allocated_nap():
     result = sleep_expectation(block_start, block_start + timedelta(hours=4),
                                state=rested)
     assert result['spontaneous_sleep_duration_hours'] == pytest.approx(0.0)
-    assert result['truncation_deficit_hours'] == pytest.approx(4.0)
-    assert result['lost_natural_sleep_hours'] == pytest.approx(0.0)
+    assert result['unfilled_plan_hours'] == pytest.approx(4.0)
+    assert result['truncation_deficit_hours'] == pytest.approx(0.0)
 
 
 def test_assess_soft_feasibility_covers_ordered_proposals():
@@ -79,18 +83,21 @@ def test_assess_soft_feasibility_covers_ordered_proposals():
             1.0 / (1.0 + row['sleep_latency_minutes'] / 10.0))
         assert row['planned_hours'] > 0
         assert row['truncation_deficit_hours'] >= 0
-        assert row['lost_natural_sleep_hours'] >= 0
+        assert row['unfilled_plan_hours'] >= 0
         assert row['cliff_side'] in ('short_nap', 'long_sleep', None)
     nap_row, main_row = report['proposals']
-    # The 4 h afternoon nap over-allocates against the short natural duration.
-    assert nap_row['truncation_deficit_hours'] > 0
-    assert nap_row['lost_natural_sleep_hours'] == pytest.approx(0.0, abs=1e-9)
+    # The 4 h afternoon nap over-allocates against the short natural duration:
+    # the plan cannot be filled, and no natural sleep is truncated.
+    assert nap_row['unfilled_plan_hours'] > 0
+    assert nap_row['truncation_deficit_hours'] == pytest.approx(0.0, abs=1e-9)
     # After a full afternoon nap the night block cannot fill 8 h: the report
     # quantifies the over-allocation instead of a binary pass/fail.
-    assert main_row['truncation_deficit_hours'] > 0
-    assert main_row['lost_natural_sleep_hours'] == pytest.approx(0.0, abs=1e-9)
+    assert main_row['unfilled_plan_hours'] > 0
+    assert main_row['truncation_deficit_hours'] == pytest.approx(0.0, abs=1e-9)
     # The nap onset sits on the short-nap side of the 15:00-17:00 bifurcation.
     assert nap_row['cliff_side'] == 'short_nap'
+    assert report['soft_status'] in ('ok', 'risk')
+    assert report['soft_issues'] == [dict(item) for item in report['soft_issues']]
     assert 'assumptions' in report and report['assumptions']
 
 

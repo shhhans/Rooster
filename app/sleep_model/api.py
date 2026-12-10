@@ -10,10 +10,13 @@ from . import pipeline
 from .contracts import (VERSION, compatibility_configuration,
                         digest, physiological_configuration)
 from .homeostat import advance as _homeostat_advance
-from .literature import (compare_models, dbb84_feasibility, pr07_feasibility,
+from .literature import (DEFAULT_LAYER1_KERNEL, LAYER1_KERNELS, compare_models,
+                         dbb84_feasibility, pr07_feasibility, resolve_layer1_kernel,
                          advance_ump, alertness_impairment, circadian_phase_offset_hours,
-                         cliff_analysis, initial_ump_state, sleep_latency_minutes,
+                         cliff_analysis, entrained_baseline, entrained_cbtmin_local_hour,
+                         initial_ump_state, kernel_label, sleep_latency_minutes,
                          spontaneous_sleep_duration_hours)
+from .sleep_forecast import soft_metrics_row
 from .initialization import build_state, checkpoint_key
 from .melatonin import compute_melatonin
 from .normalize import dt, normalize, stamp
@@ -34,15 +37,18 @@ __all__ = [
     'compute', 'initialize', 'advance_state', 'concatenate_traces',
     # search-component physiological helpers
     'advance_pressure', 'advance_inertia', 'forecast_sleep_opportunities',
-    'sleep_hours', 'sleep_expectation', 'phase_markers',
+    'sleep_hours', 'sleep_expectation', 'soft_metrics_row', 'phase_markers',
     # component selection and units
     'resolve_components', 'COMPONENT_DEPENDENCIES', 'DEFAULT_COMPONENTS', 'UNITS',
+    # Layer 1 physiology kernel selection (default main kernel + comparison switches)
+    'resolve_layer1_kernel', 'LAYER1_KERNELS', 'DEFAULT_LAYER1_KERNEL',
     # published-equation feasibility re-exports (app.sleep_model.literature)
     'compare_models', 'dbb84_feasibility', 'pr07_feasibility',
     # Route 1 UMP + Vital-Lopez (2021) kernel surface (app.sleep_model.ump)
     'initial_ump_state', 'advance_ump', 'alertness_impairment',
     'sleep_latency_minutes', 'spontaneous_sleep_duration_hours',
     'cliff_analysis', 'circadian_phase_offset_hours',
+    'entrained_baseline', 'entrained_cbtmin_local_hour', 'kernel_label',
 ]
 
 
@@ -82,15 +88,24 @@ UNITS = {
     'onset_margin_mV': 'mV',
     'V_v_mV': 'mV', 'V_m_mV': 'mV', 'H_nM': 'nM',
     'sleep_rate_hz': 'spikes per second', 'wake_rate_hz': 'spikes per second',
-    # UMP (Route 1) kernel numeric outputs (app.sleep_model.ump)
+    # UMP (Route 1) kernel numeric outputs (app.sleep_model.ump); the default
+    # ``ump_vl2021`` pipeline kernel emits the ump_* fields on every trace row.
     'ump_S_ms': 'ms, UMP homeostatic process S (mean PVT RT scale)',
     'ump_debt': 'dimensionless UMP sleep debt d; lower asymptote L = U * d',
     'ump_alertness_ms': 'ms, mean PVT response time P = S + kappa*C',
+    'ump_sol_min': 'minutes, predicted sleep-onset latency (Vital-Lopez 2021 Eq 2)',
+    'ump_phase_offset_hours': 'hours of internal-clock lead over local time (delta_phi)',
     'sleep_latency_minutes': 'minutes',
     'spontaneous_sleep_duration_hours': 'hours',
-    'truncation_deficit_hours': 'hours', 'lost_natural_sleep_hours': 'hours',
+    'unfilled_plan_hours': 'hours, planned window beyond the predicted natural sleep',
+    'truncation_deficit_hours': 'hours, natural sleep lost to duty truncation',
     'cliff_margin_hours': 'hours (planned onset minus the bifurcation onset)',
     'phase_offset_hours': 'hours of internal-clock lead over local time (delta_phi)',
+    'soft_score': 'dimensionless in (0, 1]: 1/(1 + SOL minutes / 10)',
+    'alertness_ms': 'ms, mean PVT response time P = S + kappa*C',
+    'planned_hours': 'hours',
+    'onset_clock_hours': 'hours since local midnight',
+    'critical_onset_clock_hours': 'hours since local midnight (None when no long-sleep onset exists in the search window)',
 }
 
 _PHYSIOLOGY_ASSUMPTIONS = [
@@ -176,7 +191,7 @@ def _validate_state(state):
 
 def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='forecast',
             config=None, components=None, melatonin_config=None, melatonin_summaries=None,
-            melatonin_crossings=False):
+            melatonin_crossings=False, kernel=None):
     """Full pure physiological computation over an evaluation window.
 
     Returns normalized inputs, actual/effective/predicted sleeps, the UTC
@@ -186,6 +201,20 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     weights are computed or returned. In retrospective mode ``sleep_blocks``
     are validated and normalized but do not become predicted sleep.
     Invalid inputs raise ``ValueError``.
+
+    ``kernel`` selects the Layer 1 physiology kernel
+    (:func:`resolve_layer1_kernel`); ``None`` runs the default main kernel
+    ``ump_vl2021``, whose fields (``ump_S_ms``, ``ump_debt``,
+    ``ump_alertness_ms``, ``ump_sol_min``, ``ump_phase_offset_hours``) are
+    attached to every ``trace``/``full_trace`` row on top of the untouched
+    legacy compat fields (recorded in
+    ``provenance['legacy_compat_fields']``). The comparison selections
+    ``dbb84``/``ba99``/``pr07`` attach their own per-row fields instead. The
+    selected kernel is recorded as ``result['physiology_kernel']`` and
+    ``provenance['physiology_kernel']``. ``result['full_trace']`` is the
+    unclipped trajectory from the knowledge cutoff (forecast mode) or window
+    start (retrospective mode) so phase consumers can match oscillator states
+    at instants before a clipped evaluation window.
 
     ``components`` selects the physiological components; an omitted/None
     selection keeps the default components and carries no ``melatonin``
@@ -198,11 +227,13 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     physio = physiological_configuration(config)
     compat = compatibility_configuration(physio)
     requested, resolved = resolve_components(components)
+    selection = resolve_layer1_kernel(kernel)
     _validate_snapshot(snapshot)
     if end_utc is None and 'horizon_end_utc' not in snapshot:
         raise ValueError('snapshot missing required field: horizon_end_utc (or pass end_utc)')
     core = pipeline.run(deepcopy(snapshot), deepcopy(sleep_blocks or []),
-                        start_utc=start_utc, end_utc=end_utc, mode=mode, config=compat)
+                        start_utc=start_utc, end_utc=end_utc, mode=mode, config=compat,
+                        kernel=selection)
     snap = core['snapshot']
     blocks = core['blocks']
     initialization = core['initialization']
@@ -225,13 +256,18 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
                                    'limitation of the current implementation)'},
         'knowledge_cutoff_utc': stamp(core['now']),
         'evaluation_start_utc': stamp(core['start']), 'evaluation_end_utc': stamp(core['end']),
+        'physiology_kernel': core['physiology_kernel'],
         'normalized': {'snapshot': snap, 'sleep_blocks': blocks},
         'actual_sleep': core['actual'], 'effective_sleep': core['measured_sleeps'],
         'predicted_sleep': core['predicted'],
-        'trace': core['trace'], 'initial_state': core['state'], 'final_state': core['final'],
+        'trace': core['trace'], 'full_trace': core['full_trace'],
+        'initial_state': core['state'], 'final_state': core['final'],
         'units': dict(UNITS), 'assumptions': assumptions,
         'provenance': {
             'model_version': VERSION, 'api_version': API_VERSION,
+            'physiology_kernel': core['physiology_kernel'],
+            'legacy_compat_fields': list(pipeline.LEGACY_COMPAT_FIELDS),
+            'kernel_row_fields': {name: list(fields) for name, fields in pipeline.KERNEL_ROW_FIELDS.items()},
             'configuration': physio, 'model_config_hash': digest(physio),
             'compatibility_configuration': compat, 'compatibility_configuration_hash': digest(compat),
             'snapshot_hash': digest(snapshot),

@@ -113,14 +113,45 @@ so the published 24 h behavior reproduces the paper's phase direction:
   published 15:00 -> 17:00 short-nap/long-sleep bifurcation.
 
 `delta_phi(t)` (hours) is injected from the existing Forger99 / endogenous
-Breslow13 engines via
-`circadian_phase_offset_hours(x, xc, at_utc, home_timezone=...)`: the body
-clock lead/lag of the oscillator's instantaneous phase
-(`atan2(-xc, x) = pi` at the modeled CBT minimum) against the nominal
-`NOMINAL_CBTMIN_LOCAL_HOUR = 3.5` anchor. Cross-timezone / photopic shifts
-therefore translate the UMP's `C(t_circ)` and the Eq (3) threshold `T` in
-lock-step; with `delta_phi = 0` the model is bit-identical to the paper
-configuration.
+Breslow13 engines via `circadian_phase_offset_hours(x, xc, at_utc, ...)`: the
+body clock lead/lag of the oscillator's instantaneous state, where `(x, xc)`
+and `at_utc` are always the same sampled instant. The sign convention is the
+classic jet-lag statement: **negative when the internal clock lags local time
+(e.g. after eastward travel), positive when it runs ahead (e.g. after westward
+travel)**.
+
+### Entrained baseline (product anchoring)
+
+The nominal reference point is the profile's own **entrained baseline**: the
+CBTmin local hour and minute-grid limit cycle that the same Forger99
+oscillator used by the habit initialization (`prior`) settles on under the
+profile's habitual sleep hours and the home light prior
+(`app/sleep_model/entrainment.py`, cached per (bed, wake, light, integrator)
+configuration). The oscillator state is read against that orbit by
+nearest-point inversion -- not by assuming a uniform angular rate for the raw
+`atan2` phase, which varies with light and would leave an O(0.5 h) systematic
+wobble even on the entrained cycle. Therefore:
+
+- any habitual schedule (22:00-06:00, 23:00-07:00, 01:00-09:00, ...) without
+  travel and without a light/phase shift yields `delta_phi(t) == 0` on the
+  baseline orbit (float-exact on the orbit; product trajectories ride the
+  orbit to integrator precision, ~1e-5 h), and the product path degenerates
+  **100%** to the verbatim Vital-Lopez (2021) model (spec 1);
+- a real cross-timezone relocation or light shift tilts `delta_phi` away from
+  zero with the classic jet-lag sign (eastward < 0, westward > 0), because the
+  oscillator re-entrains toward the destination light-dark cycle while the
+  anchor stays the habitual equilibrium (spec 6's cross-timezone translation).
+
+Each planned sleep block is evaluated in its own local frame: the block's
+`timezone` when present, else the profile `home_timezone`. The baseline hour
+is frame-universal (an adapted CBTmin sits at the same local hour), so the
+per-proposal `delta_phi` in the destination frame is the classic lead/lag.
+Without `baseline=`, `circadian_phase_offset_hours` keeps the verbatim-paper
+anchor (`NOMINAL_CBTMIN_LOCAL_HOUR = 3.5`) for research use.
+
+Cross-timezone / photopic shifts therefore translate the UMP's `C(t_circ)` and
+the Eq (3) threshold `T` in lock-step; with `delta_phi = 0` the model is
+bit-identical to the paper configuration.
 
 ## 6. Behavioral anchors (calibration persona)
 
@@ -141,41 +172,111 @@ point**. Measured values (`benchmarks/ump_vl2021_comparison.py`):
 | Alertness P peak (awake persona) | 04:30-05:00 local |
 | SOL shift error at delta_phi = +6 h | 0.0 min |
 
-## 7. Soft-feasibility contract
+## 7. Default-kernel wiring and soft-feasibility contract
 
-New fields only; all legacy fields keep their semantics.
+### 7.1 Layer 1 kernel selection
 
-- `app/sleep_model/sleep_forecast.py::sleep_expectation` — one planned block:
-  `sleep_latency_minutes` (Eq 2), `latency_band` ('facilitated' <= 5 min,
+`app/sleep_model/literature.py` carries the kernel registry
+(`LAYER1_KERNELS` + `resolve_layer1_kernel`): the default main kernel is
+`ump_vl2021`; `dbb84`, `ba99` and `pr07` are explicit research-comparison
+selections. `pipeline.run(..., kernel=...)` / `api.compute(..., kernel=...)`
+attach per-row fields of the selected kernel on top of the untouched legacy
+compat fields (`provenance['legacy_compat_fields']`):
+
+- `ump_vl2021` (default): every trajectory row reports the Vital-Lopez (2021)
+  outputs -- `ump_S_ms`, `ump_debt`, `ump_alertness_ms` (Eq 1), `ump_sol_min`
+  (Eq 2), `ump_phase_offset_hours` -- with the UMP state `(S ms, d)` replayed
+  along the trajectory's own sleep/wake segments from the observed-sleep
+  replay (the same well-rested-prior convention the soft layer uses), and
+  `delta_phi` measured from each row's own oscillator state against the
+  profile's entrained baseline orbit. Units are registered in
+  `app/sleep_model/api.py::UNITS` one-to-one with the emitted numerics.
+- `dbb84` / `ba99`: per-row `onset_feasible` / `onset_margin` /
+  `maintenance_margin` / `upper_threshold` / `lower_threshold` from the named
+  five-harmonic threshold variant (no UMP fields).
+- `pr07`: per-row PR07 paper-variant integration on the shared trajectory
+  (`V_v_mV`, `V_m_mV`, `H_nM`, `onset_feasible`, `sleep_branch_exists`,
+  `onset_margin_mV`; documented initial state (-8 mV, 1 mV, 12 nM)).
+
+The selection is recorded as `result['physiology_kernel']` and
+`provenance['physiology_kernel']`. `result['full_trace']` is the unclipped
+trajectory from the knowledge cutoff (forecast) or window start
+(retrospective), so phase consumers can match oscillator states at instants
+before a clipped evaluation window.
+
+### 7.2 Soft metrics (one shared row builder)
+
+`soft_metrics_row` in `app/sleep_model/sleep_forecast.py` is the single
+builder behind both soft surfaces; field semantics:
+
+- `sleep_latency_minutes` (Eq 2), `latency_band` ('facilitated' <= 5 min,
   'neutral' <= 15, 'resisted' > 15), `soft_score = 1/(1 + SOL/10)`,
-  `spontaneous_sleep_duration_hours` (Eq 3), `planned_hours`,
-  `truncation_deficit_hours` (planned window longer than the natural sleep),
-  `lost_natural_sleep_hours` (duty truncation of a longer spontaneous sleep),
-  `critical_onset_clock_hours` / `cliff_margin_hours` / `cliff_side`
-  (bifurcation distance and side; `None` when no long-sleep onset exists in
-  the search window).
-- `app/planning/sleep_feasibility.py::assess_soft_feasibility` — ordered
+  `alertness_ms` (Eq 1);
+- `spontaneous_sleep_duration_hours` (Eq 3), `planned_hours`;
+- `unfilled_plan_hours` -- planned window longer than the natural sleep (plan
+  time natural sleep cannot fill);
+- `truncation_deficit_hours` -- natural sleep lost because duty/wake truncates
+  it (the sleep-science truncation deficit; the pre-rework
+  `lost_natural_sleep_hours` value, renamed so the two gaps cannot be
+  confused);
+- `critical_onset_clock_hours` / `cliff_margin_hours` / `cliff_side` --
+  bifurcation distance and side (`None` when no long-sleep onset exists in the
+  search window);
+- `onset_clock_hours` / `phase_offset_hours` / `kernel` label
+  (`ump-vl2021-bprime` / `ump-vl2021-paper` via `kernel_label`).
+
+- `app/sleep_model/sleep_forecast.py::sleep_expectation` -- one planned block
+  (subset above, no `alertness_ms`).
+- `app/planning/sleep_feasibility.py::assess_soft_feasibility` -- ordered
   proposals; the UMP kernel replays observed sleep history from the well-rested
-  prior (4-day lookback) and advances through the same wake gaps and planned
-  windows as the hard checks. Raises `ValueError` on the same ordering
-  violations as `check_sleep_feasibility`.
-- `app/planning/reactive_review.py::review` — attaches
-  `result['soft_feasibility']` (kernel label `ump-vl2021-bprime`, per-proposal
-  rows, assumptions) computed with the real oscillator-derived `delta_phi`;
-  absent when the model is unavailable, exactly like before.
+  prior (4-day lookback, or a caller-supplied `initial_state` at the anchor)
+  and advances through the same wake gaps and planned windows as the hard
+  checks. Each proposal is evaluated in its own local frame (its `timezone`,
+  else `home_timezone`); `phase_offset_hours` is the anchor-level delta_phi,
+  `proposal_phase_offsets` overrides per proposal (mapping over exactly the
+  proposal ids, or a sequence aligned with them). Raises `ValueError` on the
+  same ordering violations as `check_sleep_feasibility`.
+
+### 7.3 Soft advisories and review consumption
+
+`assess_soft_feasibility` grades the continuous metrics into structured
+advisories (`soft_issues`) and a composite status (`soft_status`: 'ok' or
+'risk'), with documented flagging thresholds
+(`SOFT_LATENCY_RESISTED_MINUTES = 15`, `SOFT_TRUNCATION_HOURS = 1.0`,
+`SOFT_CLIFF_MARGIN_HOURS = 1.0`):
+
+- `soft_onset_latency` -- predicted SOL in the resisted band
+  (wake-maintenance-zone onset risk);
+- `soft_truncation_deficit` -- natural-sleep truncation beyond 1 h;
+- `soft_cliff_margin` -- planned onset on the short-nap side within 1 h of the
+  15:00 -> 17:00 bifurcation boundary.
+
+`app/planning/reactive_review.py::review` computes the soft layer in its own
+guarded block (a soft-layer `ValueError` reports
+`result['soft_feasibility_unavailable']` and never truncates the legacy hard
+report or flips `feasible`) and really consumes it: the result carries
+`result['soft_feasibility']` (per-proposal rows with oscillator-matched
+`delta_phi` -- each proposal's offset comes from the trajectory row closest to
+its own start, in its own frame; the anchor-level offset from the row closest
+to the anchor) plus the top-level `result['soft_advisories']` risk hints that
+ride into the agent's issue-review summary. The legacy verdict, issues,
+thresholds and metrics are untouched; when the model itself is unavailable the
+soft block is absent, exactly like before.
 
 The hard-threshold report (`sleep_onset_pressure_low`,
 `sleep_maintenance_pressure_low`, thresholds, checks) is unchanged: Model A
-(DBB84/BA99 pipeline) and Model B (PR07) remain fully callable for research
-comparison; the UMP kernel is the Route 1 default Layer 1 kernel exposed
-through `app/sleep_model/literature.py`.
+(DBB84/BA99 pipeline) and Model B (PR07) remain fully callable as comparison
+selections (`kernel='dbb84'/'ba99'/'pr07'`, `compare_models`,
+`dbb84_feasibility`, `pr07_feasibility`); the UMP kernel is the Route 1
+default Layer 1 main kernel exposed through `app/sleep_model/literature.py`.
 
 ## 8. Verification
 
 ```bash
 ROOSTER_IMPORT_PATH=app.invocation ROOSTER_RESET_FN=app.invocation.reset_isolated_db \
   D:/Environments/Miniforge/envs/205agent/python.exe -m pytest tests -q
-# 590 passed, 14 skipped (50 new: kernel anchors + soft integration)
+# 610 passed, 14 skipped (Fix-1 rework: +20 blocker regressions; frozen
+# provenance fixtures re-recorded for the new per-row UMP trace fields)
 
 D:/Environments/Miniforge/envs/205agent/python.exe -m benchmarks.ump_vl2021_comparison
 D:/Environments/Miniforge/envs/205agent/python.exe -m benchmarks.physiology_comparison

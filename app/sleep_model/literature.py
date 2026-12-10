@@ -305,6 +305,7 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     MODE_PAPER,
     NOMINAL_CBTMIN_LOCAL_HOUR,
     SLEEP_DEBT_FLOOR,
+    UMP_KERNEL_LABEL_PREFIX,
     UMP_PARAMETERS,
     VL2021_DURATION_PARAMETERS,
     VL2021_SOL_PARAMETERS,
@@ -314,6 +315,7 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     circadian_process,
     cliff_analysis,
     initial_ump_state,
+    kernel_label,
     latency_band,
     local_clock_hours,
     sleep_latency_minutes,
@@ -322,3 +324,39 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     spontaneous_sleep_duration_hours,
     state_from_sleep_history,
 )
+from .entrainment import entrained_baseline, entrained_cbtmin_local_hour, habit_hours  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# Layer 1 physiology kernel registry: the default main kernel plus the
+# explicit research-comparison selections. ``resolve_layer1_kernel`` is the
+# single selection entry point used by the pipeline and the public API; the
+# legacy DBB84/BA99 and PR07 selections keep the published-equation comparison
+# surfaces callable (see ``compare_models``, ``dbb84_feasibility``,
+# ``pr07_feasibility`` above).
+# ---------------------------------------------------------------------------
+DEFAULT_LAYER1_KERNEL = 'ump_vl2021'
+
+LAYER1_KERNELS = {
+    'ump_vl2021': "UMP (Ramakrishnan 2016b) + Vital-Lopez (2021) Eq (2)/(3) with the "
+                  "plan B' asymptote; delta_phi injected from the Forger99 oscillator "
+                  "against the profile's entrained baseline (default main kernel)",
+    'dbb84': 'Daan, Beersma & Borbely (1984) process S with the dbb84_original '
+             'five-harmonic thresholds (legacy compatibility kernel)',
+    'ba99': 'Daan, Beersma & Borbely (1984) process S with the Borbely & Achermann '
+            '(1999) ba99_revised five-harmonic thresholds (legacy compatibility kernel)',
+    'pr07': 'Phillips & Robinson (2007) wake-sleep regulatory model integrated on the '
+            'shared oscillator trace (research comparison kernel, paper drive variant)',
+}
+
+
+def resolve_layer1_kernel(selection=None):
+    """Resolve a Layer 1 kernel selection; ``None`` picks the default main kernel.
+
+    Unknown names are an explicit ``ValueError``; the returned name is one of
+    :data:`LAYER1_KERNELS` and is recorded in the compute provenance as
+    ``physiology_kernel``."""
+    name = DEFAULT_LAYER1_KERNEL if selection is None else selection
+    if name not in LAYER1_KERNELS:
+        raise ValueError('unknown Layer 1 kernel: ' + str(name)
+                         + ' (available: ' + ','.join(sorted(LAYER1_KERNELS)) + ')')
+    return name

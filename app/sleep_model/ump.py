@@ -51,12 +51,18 @@ delta_phi``. With ``delta_phi = 0`` the kernel is the verbatim Vital-Lopez
 troughs at ~19:30 local (wake-maintenance zone, longest SOL), and the Eq (3)
 termination threshold reaches its evening zenith at ~17:30 local, producing
 the published 15:00 -> 17:00 short-nap/long-sleep bifurcation for the
-calibration population. No oral melatonin input (``H3``) is modeled in this
-round.
+calibration population. The product path anchors delta_phi on the profile's
+own entrained equilibrium CBTmin (``app.sleep_model.entrainment``), so any
+habitual schedule without travel or light shift reports ``delta_phi = 0`` and
+runs the paper model verbatim; real relocations/shifts tilt ``delta_phi``
+away from zero with the classic jet-lag sign. No oral melatonin input
+(``H3``) is modeled in this round.
 """
 import math
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+import numpy as np
 
 TWO_PI = 2.0 * math.pi
 
@@ -102,9 +108,12 @@ SLEEP_DEBT_FLOOR = ((24.0 - 8.9) + 8.9 * D_SLEEP_ASYMPTOTE_BPRIME) / 24.0
 #: maximum then falls at ~03:30 local and its minimum at ~19:30 local.
 CIRCADIAN_ORIGIN_HOURS = 2.0
 
-#: Nominal CBTmin local hour of a fully entrained sleeper under the anchor
-#: above (waveform peak t_circ ~ 1.5 h + origin 2.0 h); the reference point
-#: for converting oscillator phase into delta_phi.
+#: Verbatim-paper nominal CBTmin local hour under the anchor above (waveform
+#: peak t_circ ~ 1.5 h + origin 2.0 h). This is the *paper* reference point,
+#: used when no profile-specific entrained baseline is supplied; the product
+#: path passes the profile's own entrained equilibrium CBTmin hour (see
+#: ``app.sleep_model.entrainment``) so that any habitual schedule without
+#: travel or phase shift yields delta_phi identically 0.
 NOMINAL_CBTMIN_LOCAL_HOUR = 3.5
 
 #: Spontaneous duration above which a sleep opportunity is on the "long sleep"
@@ -156,16 +165,71 @@ def _wrap_pm12(hours):
     return ((hours + 12.0) % 24.0) - 12.0
 
 
-def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC'):
+def _baseline_orbit_hour(x, xc, baseline):
+    """Hour-of-day on the entrained baseline orbit nearest to ``(x, xc)``.
+
+    The orbit is an ``(N, 3)`` array of ``(hour_of_day, x, xc)`` samples of
+    the converged habitual prior cycle on a uniform minute grid. The nearest
+    sample in the ``(x, xc)`` plane is refined by projecting the state onto
+    the local orbit tangent, which is exact to first order and -- unlike a
+    parabolic fit of the distance -- reads a state sitting exactly on an
+    orbit sample back as that sample's own hour with no bias. Reading the
+    phase off the baseline orbit (instead of assuming a uniform angular rate
+    for the raw ``atan2`` phase) is what makes ``delta_phi`` vanish identically
+    on the baseline orbit: the real oscillator's angular velocity varies with
+    light, so the raw phase accumulates an O(0.5 h) systematic wobble even on
+    the entrained cycle.
+    """
+    samples = np.asarray(baseline, dtype=float)
+    if samples.ndim != 2 or samples.shape[1] != 3 or len(samples) < 8:
+        raise ValueError('baseline must be an (N, 3) array of (hour, x, xc) orbit samples')
+    distances = (samples[:, 1] - x) ** 2 + (samples[:, 2] - xc) ** 2
+    index = int(np.argmin(distances))
+    count = len(samples)
+    hour = float(samples[index, 0])
+    following = (index + 1) % count
+    previous = (index - 1) % count
+    step = ((float(samples[following, 0]) - float(samples[previous, 0])) % 24.0) / 2.0
+    if step <= 0.0:
+        return hour % 24.0
+    speed_x = (float(samples[following, 1]) - float(samples[previous, 1])) / (2.0 * step)
+    speedxc = (float(samples[following, 2]) - float(samples[previous, 2])) / (2.0 * step)
+    speed_squared = speed_x * speed_x + speedxc * speedxc
+    if speed_squared <= 0.0:
+        return hour % 24.0
+    delta = ((x - float(samples[index, 1])) * speed_x
+             + (xc - float(samples[index, 2])) * speedxc) / speed_squared
+    # The true nearest point cannot sit further than one grid step from the
+    # nearest sample; clamp pathological projections.
+    delta = max(-step, min(step, delta))
+    return (hour + delta) % 24.0
+
+
+def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC', baseline=None,
+                                 nominal_cbtmin_local_hour=None):
     """Real-time internal-phase offset delta_phi (hours) of a Forger99 /
     Breslow13 oscillator state against the nominal entrained anchor.
 
+    ``(x, xc)`` and ``at_utc`` must describe the same instant: the caller
+    supplies an oscillator state and the clock time it was sampled at, and
+    this function evaluates the local clock only at ``at_utc``.
+
+    The nominal reference point is the CBTmin local hour of a fully entrained
+    sleeper. With ``baseline=None`` (verbatim-paper default) it is
+    :data:`NOMINAL_CBTMIN_LOCAL_HOUR` (3.5 h), overridable through
+    ``nominal_cbtmin_local_hour``. With the profile's entrained equilibrium
+    (``baseline`` from :func:`app.sleep_model.entrainment.entrained_baseline`)
+    the state is read against that baseline cycle: a habitual schedule under
+    no travel and no phase shift gives ``delta_phi(t) == 0``, so the kernel
+    degenerates 100% to the verbatim Vital-Lopez (2021) model, while a real
+    cross-timezone relocation or light shift produces the classic jet-lag
+    offset: negative when the internal clock lags local time (e.g. after
+    eastward travel), positive when it runs ahead (e.g. after westward travel).
+
     The repository convention (``app.sleep_model.simulation``) places the
-    modeled CBT minimum at oscillator phase ``atan2(-xc, x) = pi``. The offset
-    is the body-clock lead/lag in hours: positive when the internal clock runs
-    ahead of local time (e.g. after eastward travel). Oscillator amplitude
-    below 1e-3 is rejected as phase-unavailable, matching the rest of the
-    codebase."""
+    modeled CBT minimum at oscillator phase ``atan2(-xc, x) = pi``. Oscillator
+    amplitude below 1e-3 is rejected as phase-unavailable, matching the rest
+    of the codebase."""
     x = _finite(x, 'x')
     xc = _finite(xc, 'xc')
     if not isinstance(at_utc, datetime):
@@ -173,10 +237,20 @@ def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC'):
     amplitude = math.hypot(x, xc)
     if amplitude < 1e-3:
         raise ValueError('circadian phase is unavailable')
+    local_hour = local_clock_hours(at_utc, home_timezone=home_timezone)
+    if baseline is not None:
+        # Entrained-baseline anchoring: the state's own hour on the baseline
+        # cycle minus the wall-clock hour, so a state living the baseline
+        # orbit at wall-clock hour h reads delta_phi = 0 at that same hour.
+        orbit_hour = _baseline_orbit_hour(x, xc, baseline[1])
+        nominal_body_hour = _wrap_pm12(local_hour - baseline[0])
+        body_hour = _wrap_pm12(orbit_hour - baseline[0])
+        return _wrap_pm12(body_hour - nominal_body_hour)
+    nominal = NOMINAL_CBTMIN_LOCAL_HOUR if nominal_cbtmin_local_hour is None \
+        else _finite(nominal_cbtmin_local_hour, 'nominal_cbtmin_local_hour')
     phase_rad = math.atan2(-xc, x)
     body_hour = _wrap_pm12((phase_rad - math.pi) / TWO_PI * 24.0)
-    nominal_body_hour = _wrap_pm12(local_clock_hours(at_utc, home_timezone=home_timezone)
-                                   - NOMINAL_CBTMIN_LOCAL_HOUR)
+    nominal_body_hour = _wrap_pm12(local_hour - nominal)
     return _wrap_pm12(body_hour - nominal_body_hour)
 
 
@@ -440,3 +514,15 @@ def soft_feasibility_score(minutes):
     ``1 / (1 + SOL / 10)`` -- 1.0 at instant onset, 0.5 at 10 min, decaying
     smoothly without thresholds."""
     return 1.0 / (1.0 + _finite(minutes, 'minutes') / 10.0)
+
+
+#: Prefix of the UMP kernel label reported by the soft surfaces
+#: (``sleep_expectation`` / ``assess_soft_feasibility`` / pipeline provenance).
+UMP_KERNEL_LABEL_PREFIX = 'ump-vl2021-'
+
+
+def kernel_label(mode=MODE_BPRIME):
+    """Kernel label for a UMP debt-asymptote mode (e.g. ``ump-vl2021-bprime``)."""
+    if mode not in (MODE_BPRIME, MODE_PAPER):
+        raise ValueError('unknown UMP mode: ' + str(mode))
+    return UMP_KERNEL_LABEL_PREFIX + mode

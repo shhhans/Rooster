@@ -3,19 +3,24 @@ from math import isfinite
 import hashlib
 import json
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from app.contracts.time import dt, interval, stamp
-from app.sleep_model.api import advance_pressure
+from app.sleep_model.api import advance_pressure, soft_metrics_row
 from app.sleep_model.contracts import VERSION as MODEL_VERSION, physiological_configuration
-from app.sleep_model.literature import (MODE_BPRIME, advance_ump, alertness_impairment,
-                                        cliff_analysis, initial_ump_state, latency_band,
-                                        local_clock_hours, sleep_latency_minutes,
-                                        soft_feasibility_score,
-                                        spontaneous_sleep_duration_hours,
-                                        state_from_sleep_history)
+from app.sleep_model.literature import (MODE_BPRIME, advance_ump, initial_ump_state,
+                                        kernel_label, state_from_sleep_history)
 
 PRESSURE_THRESHOLDS = {'onset_threshold': .4, 'maintenance_threshold': .05}
 CALIBRATION_DIR = Path(__file__).resolve().parents[2] / 'fixtures' / 'sleep-feasibility-review'
+
+#: Soft-risk thresholds of the UMP/Vital-Lopez advisory layer. They never gate
+#: the legacy hard feasibility verdict; they grade the continuous metrics into
+#: structured advisories so consumers can read the physiological risk without
+#: binary pass/fail semantics.
+SOFT_LATENCY_RESISTED_MINUTES = 15.0   # the 'resisted' latency-band boundary
+SOFT_TRUNCATION_HOURS = 1.0            # natural-sleep truncation worth flagging
+SOFT_CLIFF_MARGIN_HOURS = 1.0          # proximity to the 15:00-17:00 bifurcation
 
 
 def pressure_thresholds(config):
@@ -95,28 +100,98 @@ def check_sleep_feasibility(proposals, *, anchor_utc, initial_s,
             'maintenance_threshold': maintenance_threshold}
 
 
+def _finite_offset(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+        raise ValueError(name + ' must be a finite number')
+    return float(value)
+
+
+def _resolve_phase_offsets(proposals, phase_offset_hours, proposal_phase_offsets):
+    """Effective per-proposal delta_phi values (validated, keyed by id)."""
+    scalar = _finite_offset(phase_offset_hours, 'phase_offset_hours')
+    identifiers = [p['id'] for p in proposals]
+    if proposal_phase_offsets is None:
+        return {identifier: scalar for identifier in identifiers}
+    if isinstance(proposal_phase_offsets, dict):
+        unknown = sorted(set(proposal_phase_offsets) - set(identifiers))
+        missing = [identifier for identifier in identifiers
+                   if identifier not in proposal_phase_offsets]
+        if unknown or missing:
+            raise ValueError('proposal_phase_offsets must cover exactly the proposal ids')
+        return {identifier: _finite_offset(proposal_phase_offsets[identifier],
+                                           'proposal_phase_offsets[%s]' % identifier)
+                for identifier in identifiers}
+    values = list(proposal_phase_offsets)
+    if len(values) != len(proposals):
+        raise ValueError('proposal_phase_offsets sequence must match the proposal count')
+    return {identifier: _finite_offset(value, 'proposal_phase_offsets')
+            for identifier, value in zip(identifiers, values)}
+
+
+def _soft_issues(rows):
+    """Structured soft advisories read directly off the continuous metrics."""
+    issues = []
+    for row in rows:
+        span = {'proposal_id': row['proposal_id'], 'start_utc': row['start_utc'],
+                'end_utc': row['end_utc']}
+        if row['sleep_latency_minutes'] > SOFT_LATENCY_RESISTED_MINUTES:
+            issues.append({**span,
+                'type': 'soft_onset_latency',
+                'metric': 'sleep_latency_minutes', 'value': row['sleep_latency_minutes'],
+                'threshold': SOFT_LATENCY_RESISTED_MINUTES,
+                'message': 'predicted sleep-onset latency is in the resisted band '
+                           '(wake-maintenance-zone SOL risk)'})
+        deficit = row['truncation_deficit_hours'] or 0.0
+        if deficit > SOFT_TRUNCATION_HOURS:
+            issues.append({**span,
+                'type': 'soft_truncation_deficit',
+                'metric': 'truncation_deficit_hours', 'value': deficit,
+                'threshold': SOFT_TRUNCATION_HOURS,
+                'message': 'duty truncates the predicted natural sleep by more than '
+                           'the flagging threshold'})
+        if row['critical_onset_clock_hours'] is not None \
+                and row['cliff_margin_hours'] is not None \
+                and -SOFT_CLIFF_MARGIN_HOURS <= row['cliff_margin_hours'] < 0.0:
+            issues.append({**span,
+                'type': 'soft_cliff_margin',
+                'metric': 'cliff_margin_hours', 'value': row['cliff_margin_hours'],
+                'threshold': SOFT_CLIFF_MARGIN_HOURS,
+                'message': 'planned onset sits on the short-nap side within the flagging '
+                           'margin of the short-nap/long-sleep bifurcation boundary'})
+    return issues
+
+
 def assess_soft_feasibility(proposals, *, anchor_utc, observed_sleep=(), initial_state=None,
-                            phase_offset_hours=0.0, home_timezone='UTC', mode=MODE_BPRIME,
-                            lookback_days=4.0):
+                            phase_offset_hours=0.0, proposal_phase_offsets=None,
+                            home_timezone='UTC', mode=MODE_BPRIME, lookback_days=4.0):
     """UMP/Vital-Lopez soft feasibility over ordered sleep proposals.
 
     Complements (never replaces) :func:`check_sleep_feasibility`: the legacy
     hard-threshold issue report keeps its semantics, while this layer adds the
-    continuous published-equation metrics per proposal -- predicted onset
-    latency in minutes with band and soft score (Eq 2), spontaneous sleep
-    duration (Eq 3), the truncation deficit against the planned window, the
-    lost natural sleep when duty cuts a longer spontaneous sleep short, and
-    the bifurcation (cliff) margin around each onset.
+    continuous published-equation metrics per proposal (built by the shared
+    ``soft_metrics_row`` builder) plus the structured advisories derived from
+    them: ``soft_issues`` (resisted-band onset latency, natural-sleep
+    truncation deficit, bifurcation cliff proximity) and the composite
+    ``soft_status`` ('ok' or 'risk').
 
     The UMP kernel carries its own state ``(S ms, d)``: it replays
     ``observed_sleep`` (event dicts or (start, end) pairs) from the well-rested
     Vital-Lopez prior over ``lookback_days``, then advances through the same
     wake gaps and planned sleep windows as the hard checks (planned sleep is
-    assumed to occur in full). ``phase_offset_hours`` is the injected internal
-    circadian offset delta_phi(t) from the Forger99/Breslow13 oscillator.
-    Invalid orderings raise ``ValueError`` like the hard checks.
+    assumed to occur in full).
+
+    Each proposal is evaluated in its own local frame: the proposal's
+    ``timezone`` when present, else ``home_timezone``. ``phase_offset_hours``
+    is the injected internal circadian offset delta_phi applied to every
+    proposal (the anchor-level value reported back); ``proposal_phase_offsets``
+    overrides it per proposal, either as a mapping ``{proposal_id: delta_phi}``
+    covering exactly the proposal ids or as a sequence aligned with the
+    proposal order. Callers deriving delta_phi from an oscillator must pair
+    each state with the clock instant of the same row. Invalid orderings and
+    incomplete override mappings raise ``ValueError`` like the hard checks.
     """
     anchor = dt(anchor_utc)
+    offsets = _resolve_phase_offsets(proposals, phase_offset_hours, proposal_phase_offsets)
     pairs = []
     for record in observed_sleep:
         if isinstance(record, dict):
@@ -142,48 +217,33 @@ def assess_soft_feasibility(proposals, *, anchor_utc, observed_sleep=(), initial
             raise ValueError('proposals must be ordered, non-overlapping and after anchor')
         gap_hours = (start - cursor).total_seconds() / 3600.0
         state = advance_ump(state, gap_hours, asleep=False, mode=mode)
-        onset_clock = local_clock_hours(start, home_timezone=home_timezone)
-        planned_hours = (end - start).total_seconds() / 3600.0
-        latency = sleep_latency_minutes(state, clock_hours=onset_clock,
-                                        phase_offset_hours=phase_offset_hours)
-        natural = spontaneous_sleep_duration_hours(state, onset_clock_hours=onset_clock,
-                                                   phase_offset_hours=phase_offset_hours,
-                                                   mode=mode)
-        cliff = cliff_analysis(state, state_clock_hours=onset_clock,
-                               planned_onset_clock_hours=onset_clock,
-                               phase_offset_hours=phase_offset_hours, mode=mode)
-        rows.append({
-            'proposal_id': identifier,
-            'start_utc': stamp(start), 'end_utc': stamp(end),
-            'sleep_latency_minutes': latency,
-            'latency_band': latency_band(latency),
-            'soft_score': soft_feasibility_score(latency),
-            'alertness_ms': alertness_impairment(state[0], state[1], onset_clock,
-                                                 phase_offset_hours=phase_offset_hours),
-            'spontaneous_sleep_duration_hours': natural,
-            'planned_hours': planned_hours,
-            'truncation_deficit_hours': (max(0.0, planned_hours - natural)
-                                         if natural is not None else 0.0),
-            'lost_natural_sleep_hours': (max(0.0, natural - planned_hours)
-                                         if natural is not None else None),
-            'critical_onset_clock_hours': cliff['critical_onset_clock_hours'],
-            'cliff_margin_hours': cliff['cliff_margin_hours'],
-            'cliff_side': cliff['cliff_side'],
-            'onset_clock_hours': onset_clock,
-        })
-        state = advance_ump(state, planned_hours, asleep=True, mode=mode)
+        zone = proposal.get('timezone') or home_timezone
+        ZoneInfo(zone)
+        row = soft_metrics_row(state, onset_utc=start, end_utc=end,
+                               phase_offset_hours=offsets[identifier],
+                               home_timezone=zone, mode=mode)
+        row['proposal_id'] = identifier
+        row['start_utc'] = stamp(start)
+        row['end_utc'] = stamp(end)
+        rows.append(row)
+        state = advance_ump(state, row['planned_hours'], asleep=True, mode=mode)
         cursor = end
+    issues = _soft_issues(rows)
     return {
-        'kernel': 'ump-vl2021-' + mode,
+        'kernel': kernel_label(mode),
         'model_version': MODEL_VERSION,
         'anchor_utc': stamp(anchor),
-        'phase_offset_hours': phase_offset_hours,
+        'phase_offset_hours': _finite_offset(phase_offset_hours, 'phase_offset_hours'),
         'home_timezone': home_timezone,
         'proposals': rows,
+        'soft_issues': issues,
+        'soft_status': 'ok' if not issues else 'risk',
         'assumptions': [
             'UMP soft metrics replay observed sleep history from the well-rested '
             'Vital-Lopez prior over a %g-day lookback' % lookback_days,
             'planned sleep is assumed to occur in full after the forecast cutoff',
+            'soft advisories grade continuous metrics; they do not change the '
+            'legacy hard feasibility verdict',
             'model outputs are model calculations, not clinical fatigue or fitness judgments',
         ],
     }

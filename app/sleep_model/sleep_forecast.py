@@ -1,7 +1,8 @@
 """Opportunities, forecasts, and observations never share a semantic label."""
 from datetime import timedelta
 from .normalize import dt, interval, stamp, merge
-from .ump import (advance_ump, cliff_analysis, latency_band, local_clock_hours,
+from .ump import (MODE_BPRIME, advance_ump, alertness_impairment, cliff_analysis,
+                  initial_ump_state, kernel_label, latency_band, local_clock_hours,
                   sleep_latency_minutes, soft_feasibility_score,
                   spontaneous_sleep_duration_hours)
 
@@ -26,46 +27,79 @@ def sleep_hours(records, start, end):
         (max(start,a),min(end,b)) for e in records for a,b in [interval(e)] if a < end and b > start))
 
 
-def sleep_expectation(block_start_utc, block_end_utc, *, state=None, phase_offset_hours=0.0,
-                      home_timezone='UTC', mode='bprime'):
-    """UMP/Vital-Lopez physiological expectation for one planned sleep block.
+def soft_metrics_row(state, *, onset_utc, end_utc, phase_offset_hours, home_timezone,
+                     mode=MODE_BPRIME, with_alertness=True):
+    """Single shared builder for the continuous UMP/Vital-Lopez soft metrics.
 
-    Continuous, serializable counterpart of the legacy latency/early-minute
-    engineering forecast: predicted onset latency (Eq 2, minutes) with its
-    band and soft score, spontaneous duration (Eq 3, hours), and the
-    truncation/lost-sleep gaps against the planned window, plus the
-    bifurcation (cliff) margin around the planned onset. ``state`` is an
-    ``(S_ms, d)`` UMP kernel state and defaults to the well-rested prior.
+    Both :func:`sleep_expectation` (one planned block) and the planning-layer
+    ordered-proposal soft-feasibility assessment build their rows here, so the
+    two surfaces cannot drift apart.
+
+    ``state`` is an ``(S_ms, d)`` UMP kernel state at ``onset_utc``;
+    ``phase_offset_hours`` is the internal circadian offset delta_phi in the
+    ``home_timezone`` evaluation frame (the caller matches oscillator state
+    and clock instant). Field semantics:
+
+    - ``unfilled_plan_hours``: planned window longer than the predicted natural
+      sleep -- plan time that natural sleep cannot fill;
+    - ``truncation_deficit_hours``: natural sleep lost because duty/wake
+      truncates it (``natural > planned``); the sleep-science "truncation
+      deficit" (the pre-rework ``lost_natural_sleep_hours`` value, renamed so
+      the two gaps cannot be confused);
+    - ``cliff_*``: distance and side of the Eq (3) 15:00 -> 17:00
+      short-nap/long-sleep bifurcation around the planned onset.
     """
-    start, end = dt(block_start_utc), dt(block_end_utc)
+    start = dt(onset_utc)
+    end = dt(end_utc)
     if end <= start:
         raise ValueError('invalid sleep block interval')
-    if state is None:
-        from .ump import initial_ump_state
-        state = initial_ump_state()
-    current = tuple(state)
     onset_clock = local_clock_hours(start, home_timezone=home_timezone)
     planned_hours = (end - start).total_seconds() / 3600.0
-    latency = sleep_latency_minutes(current, clock_hours=onset_clock,
+    latency = sleep_latency_minutes(state, clock_hours=onset_clock,
                                     phase_offset_hours=phase_offset_hours)
-    natural = spontaneous_sleep_duration_hours(current, onset_clock_hours=onset_clock,
+    natural = spontaneous_sleep_duration_hours(state, onset_clock_hours=onset_clock,
                                                phase_offset_hours=phase_offset_hours,
                                                mode=mode)
-    cliff = cliff_analysis(current, state_clock_hours=onset_clock,
+    cliff = cliff_analysis(state, state_clock_hours=onset_clock,
                            planned_onset_clock_hours=onset_clock,
                            phase_offset_hours=phase_offset_hours, mode=mode)
-    return {
+    row = {
         'sleep_latency_minutes': latency,
         'latency_band': latency_band(latency),
         'soft_score': soft_feasibility_score(latency),
+        'alertness_ms': alertness_impairment(state[0], state[1], onset_clock,
+                                             phase_offset_hours=phase_offset_hours),
         'spontaneous_sleep_duration_hours': natural,
         'planned_hours': planned_hours,
-        'truncation_deficit_hours': max(0.0, planned_hours - natural) if natural is not None else 0.0,
-        'lost_natural_sleep_hours': max(0.0, natural - planned_hours) if natural is not None else None,
+        'unfilled_plan_hours': (max(0.0, planned_hours - natural)
+                                if natural is not None else 0.0),
+        'truncation_deficit_hours': (max(0.0, natural - planned_hours)
+                                     if natural is not None else None),
         'critical_onset_clock_hours': cliff['critical_onset_clock_hours'],
         'cliff_margin_hours': cliff['cliff_margin_hours'],
         'cliff_side': cliff['cliff_side'],
         'onset_clock_hours': onset_clock,
         'phase_offset_hours': phase_offset_hours,
-        'kernel': 'ump-vl2021-' + mode,
+        'kernel': kernel_label(mode),
     }
+    if not with_alertness:
+        del row['alertness_ms']
+    return row
+
+
+def sleep_expectation(block_start_utc, block_end_utc, *, state=None, phase_offset_hours=0.0,
+                      home_timezone='UTC', mode=MODE_BPRIME):
+    """UMP/Vital-Lopez physiological expectation for one planned sleep block.
+
+    Continuous, serializable counterpart of the legacy latency/early-minute
+    engineering forecast: predicted onset latency (Eq 2, minutes) with its
+    band and soft score, spontaneous duration (Eq 3, hours), the unfilled-plan
+    and truncation-deficit gaps against the planned window, and the
+    bifurcation (cliff) margin around the planned onset. ``state`` is an
+    ``(S_ms, d)`` UMP kernel state and defaults to the well-rested prior.
+    """
+    if state is None:
+        state = initial_ump_state()
+    return soft_metrics_row(tuple(state), onset_utc=block_start_utc, end_utc=block_end_utc,
+                            phase_offset_hours=phase_offset_hours,
+                            home_timezone=home_timezone, mode=mode, with_alertness=False)

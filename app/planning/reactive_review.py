@@ -11,23 +11,84 @@ from app.planning.policy import planning_configuration
 from app.planning.scoring import burden
 from app.sleep_model.api import compute
 from app.sleep_model.contracts import VERSION as MODEL_VERSION
-from app.sleep_model.literature import circadian_phase_offset_hours
+from app.sleep_model.literature import circadian_phase_offset_hours, entrained_baseline
 
 PRESSURE_ISSUES = {'sleep_onset_pressure_low', 'sleep_maintenance_pressure_low'}
 
 
-def _soft_phase_offset(model, anchor, home_timezone):
-    """Delta_phi(t) in hours from the model's own circadian oscillator trace at
-    the anchor (Route 1 phase injection). The nominal UMP anchor (offset 0) is
-    used when the oscillator amplitude is unavailable."""
-    for row in model.get('trace') or []:
-        if dt(row['time_utc']) >= anchor and row.get('x') is not None and row.get('xc') is not None:
-            try:
-                return circadian_phase_offset_hours(row['x'], row['xc'], anchor,
-                                                    home_timezone=home_timezone)
-            except ValueError:
-                return 0.0
-    return 0.0
+def _local_frame_at(events, at, fallback):
+    """Timezone of the single location/environment span active at ``at``.
+
+    The evaluation frame is where the person is, so a relocation mid-window
+    evaluates its spans in the destination frame (the classic jet-lag
+    reference). Ambiguous or absent location data falls back to the profile's
+    ``home_timezone``.
+    """
+    zones = {e.get('timezone') for e in events
+             if e.get('kind') in ('location', 'environment')
+             and dt(e['start_utc']) <= at < dt(e['end_utc']) and e.get('timezone')}
+    return zones.pop() if len(zones) == 1 else fallback
+
+
+def _row_phase_offset(sampled_rows, at, *, home_timezone, baseline):
+    """delta_phi at the trajectory row closest to ``at``.
+
+    ``(x, xc)`` and ``at_utc`` passed to ``circadian_phase_offset_hours`` are
+    always the same row's state and its own ``time_utc``, so an oscillator
+    state can never be interpreted against another instant's clock -- the
+    R1 defect (a window-start row read against the anchor clock) is structurally
+    impossible here. Rows are pre-sampled ``(instant, row)`` pairs from the
+    unclipped trajectory, measured against the profile's entrained baseline
+    orbit. Phase-unavailable rows report 0.0 (the nominal anchor), matching
+    the soft layer's fallback.
+    """
+    if not sampled_rows:
+        return 0.0
+    instant, row = min(sampled_rows, key=lambda pair: abs((pair[0] - at).total_seconds()))
+    if row.get('x') is None or row.get('xc') is None:
+        return 0.0
+    try:
+        return circadian_phase_offset_hours(row['x'], row['xc'], instant,
+                                            home_timezone=home_timezone,
+                                            baseline=baseline)
+    except ValueError:
+        return 0.0
+
+
+def _soft_feasibility(model, proposals, anchor):
+    """Assess the UMP/Vital-Lopez soft layer with oscillator-matched deltas.
+
+    Returns the ``assess_soft_feasibility`` report with per-proposal
+    ``delta_phi`` matched to each proposal's own start instant (in the
+    proposal's local frame) and an anchor-level delta_phi matched to the
+    anchor instant (in the frame the person is in at the anchor).
+    """
+    snapshot = model['normalized']['snapshot']
+    profile = snapshot['profile']
+    home_timezone = profile.get('home_timezone', 'UTC')
+    baseline = entrained_baseline(profile, model['provenance']['configuration'])
+    rows = [(dt(row['time_utc']), row) for row in (model.get('full_trace') or model.get('trace') or [])
+            if row.get('x') is not None and row.get('xc') is not None]
+    anchor_frame = _local_frame_at(snapshot['events'], anchor, home_timezone)
+    anchor_offset = _row_phase_offset(rows, anchor, home_timezone=anchor_frame, baseline=baseline)
+    offsets = {}
+    for proposal in proposals:
+        frame = proposal.get('timezone') or _local_frame_at(
+            snapshot['events'], dt(proposal['start_utc']), home_timezone)
+        offsets[proposal['id']] = _row_phase_offset(
+            rows, dt(proposal['start_utc']), home_timezone=frame, baseline=baseline)
+    report = assess_soft_feasibility(
+        proposals, anchor_utc=anchor, observed_sleep=model['actual_sleep'],
+        phase_offset_hours=anchor_offset, proposal_phase_offsets=offsets,
+        home_timezone=home_timezone)
+    report['anchor_frame_timezone'] = anchor_frame
+    return report
+
+
+def _clamped_proposals(future, anchor):
+    """Ordered future proposals with pre-anchor onsets clamped to the anchor."""
+    return [dict(b, start_utc=stamp(max(anchor, dt(b['start_utc']))))
+            for b in sorted(future, key=lambda b: dt(b['start_utc']))]
 
 
 def review(snapshot, blocks, window):
@@ -57,13 +118,13 @@ def review(snapshot, blocks, window):
     if any(i['rule'] == 'sleep_overlap' for i in issues):
         result['model_unavailable'] = 'overlapping sleep opportunities'
         return result
+    anchor = dt(snapshot['now_utc'])
+    model = None
     try:
         model = compute(snapshot, future, start_utc=stamp(start), end_utc=stamp(end))
         thresholds, threshold_status = pressure_thresholds(model['provenance']['configuration'])
-        anchor = dt(snapshot['now_utc'])
-        proposals = sorted(future, key=lambda b: dt(b['start_utc']))
-        pressure = check_sleep_feasibility(
-            [dict(b, start_utc=stamp(max(anchor, dt(b['start_utc'])))) for b in proposals],
+        clamped = _clamped_proposals(future, anchor)
+        pressure = check_sleep_feasibility(clamped,
             anchor_utc=anchor, initial_s=model['initial_state']['S'],
             pressure_config=model['provenance']['configuration'], **thresholds,
         )
@@ -91,15 +152,6 @@ def review(snapshot, blocks, window):
                        if overlap(interval(facts[check['proposal_id']]), (start, end))],
             **thresholds,
         })
-        # Route 1 soft feasibility (UMP + Vital-Lopez 2021): continuous SOL /
-        # spontaneous-duration / truncation / cliff metrics as NEW fields. The
-        # hard-threshold report above keeps its semantics untouched.
-        home_timezone = model['normalized']['snapshot']['profile'].get('home_timezone', 'UTC')
-        result['soft_feasibility'] = assess_soft_feasibility(
-            [dict(b, start_utc=stamp(max(anchor, dt(b['start_utc'])))) for b in proposals],
-            anchor_utc=anchor, observed_sleep=model['actual_sleep'],
-            phase_offset_hours=_soft_phase_offset(model, anchor, home_timezone),
-            home_timezone=home_timezone)
         duties = [e for e in model['normalized']['snapshot']['events'] if e['kind'] == 'duty']
         flights = [e for e in events if e['kind'] == 'flight']
         issues.extend(check_sleep_deficit(model['actual_sleep'], future, duties=duties, flights=flights,
@@ -120,6 +172,19 @@ def review(snapshot, blocks, window):
         # pressure is sufficient. Preserve any confirmed hard failures.
         if result['feasible']:
             result['feasible'] = None
+    if model is not None:
+        # Route 1 soft feasibility (UMP + Vital-Lopez 2021): continuous SOL /
+        # duration / truncation / cliff metrics as NEW fields, with structured
+        # advisories the review result really carries (top-level
+        # ``soft_advisories``). The layer is guarded independently of the
+        # legacy hard report above: a soft-layer ValueError must never
+        # truncate the legacy issue list or flip ``feasible``.
+        try:
+            soft = _soft_feasibility(model, _clamped_proposals(future, anchor), anchor)
+            result['soft_feasibility'] = soft
+            result['soft_advisories'] = soft['soft_issues']
+        except ValueError as exc:
+            result['soft_feasibility_unavailable'] = str(exc)
     return result
 
 
