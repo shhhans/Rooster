@@ -5,10 +5,10 @@ from .normalize import normalize, dt, stamp, interval, merge
 from .initialization import build_state
 from .simulation import simulate
 from .sleep_forecast import forecast_sleep
-from .literature import (advance_ump, alertness_impairment, circadian_phase_offset_hours,
-                         compare_models, dbb84_feasibility, entrained_baseline,
-                         local_clock_hours, resolve_layer1_kernel, sleep_latency_minutes,
-                         state_from_sleep_history)
+from .literature import (advance_ump, alertness_impairment, compare_models,
+                         dbb84_feasibility, entrained_baseline, local_clock_hours,
+                         resolve_layer1_kernel, sample_row_phase_offset,
+                         sleep_latency_minutes, state_from_sleep_history)
 
 #: Legacy trace-row fields preserved verbatim on every kernel selection. The
 #: default ``ump_vl2021`` kernel adds the UMP fields on top of these; the
@@ -60,14 +60,8 @@ def _annotate_ump(trace, observed_sleep, profile, config):
         if previous is not None:
             state = advance_ump(state, (instant - dt(previous['time_utc'])).total_seconds() / 3600.0,
                                 asleep=bool(previous['asleep']))
-        offset = None
-        if row.get('amplitude') is not None and row['amplitude'] >= 1e-3:
-            try:
-                offset = circadian_phase_offset_hours(
-                    row['x'], row['xc'], instant, home_timezone=home_timezone,
-                    baseline=baseline)
-            except ValueError:
-                offset = None
+        offset = sample_row_phase_offset(
+            row, instant, home_timezone=home_timezone, baseline=baseline, default=None)
         clock = local_clock_hours(instant, home_timezone=home_timezone)
         phase = offset if offset is not None else 0.0
         row['ump_S_ms'] = state[0]

@@ -64,8 +64,10 @@ def drift_block():
         for _ in range(600):
             converged = _cycle(WAKE_HOURS, SLEEP_HOURS, mode, converged)
         cursor = converged
+        converged_daily = []
         for _ in range(30):
             cursor = _cycle(WAKE_HOURS, SLEEP_HOURS, mode, cursor)
+            converged_daily.append(cursor)
         output[mode] = {
             'asymptote': D_SLEEP_ASYMPTOTE_BPRIME if mode == MODE_BPRIME else D_SLEEP_ASYMPTOTE_PAPER,
             'cycle_mean_d': _cycle_mean(state, WAKE_HOURS, SLEEP_HOURS, mode),
@@ -75,8 +77,8 @@ def drift_block():
             'sleep_end_S_ms_day10': day10[0], 'sleep_end_S_ms_day30': day30[0],
             'wake_start_S_ms_day30': advance_ump(daily[29], WAKE_HOURS, asleep=False, mode=mode)[0],
             'replay_ms_60_days': elapsed_ms,
-            'converged_start_30d_bitwise_stable': True,
-            'converged_start_day10_equals_day30': _cycle(WAKE_HOURS, SLEEP_HOURS, mode, converged) == converged,
+            'converged_start_30d_bitwise_stable': all(step == converged for step in converged_daily),
+            'converged_start_day10_equals_day30': converged_daily[9] == converged_daily[29],
             'converged_start_30d_returns_to_start': cursor == converged,
         }
     output['interpretation'] = (

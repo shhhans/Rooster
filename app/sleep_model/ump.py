@@ -242,9 +242,9 @@ def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC', baseline
         # Entrained-baseline anchoring: the state's own hour on the baseline
         # cycle minus the wall-clock hour, so a state living the baseline
         # orbit at wall-clock hour h reads delta_phi = 0 at that same hour.
-        orbit_hour = _baseline_orbit_hour(x, xc, baseline[1])
-        nominal_body_hour = _wrap_pm12(local_hour - baseline[0])
-        body_hour = _wrap_pm12(orbit_hour - baseline[0])
+        orbit_hour = _baseline_orbit_hour(x, xc, baseline.orbit)
+        nominal_body_hour = _wrap_pm12(local_hour - baseline.cbtmin_local_hour)
+        body_hour = _wrap_pm12(orbit_hour - baseline.cbtmin_local_hour)
         return _wrap_pm12(body_hour - nominal_body_hour)
     nominal = NOMINAL_CBTMIN_LOCAL_HOUR if nominal_cbtmin_local_hour is None \
         else _finite(nominal_cbtmin_local_hour, 'nominal_cbtmin_local_hour')
@@ -252,6 +252,27 @@ def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC', baseline
     body_hour = _wrap_pm12((phase_rad - math.pi) / TWO_PI * 24.0)
     nominal_body_hour = _wrap_pm12(local_hour - nominal)
     return _wrap_pm12(body_hour - nominal_body_hour)
+
+
+def sample_row_phase_offset(row, instant, *, home_timezone='UTC', baseline=None, default=None):
+    """Sample ``delta_phi`` (hours) from one trajectory row at its own instant.
+
+    Shared helper for both the physiological pipeline trace annotator and the
+    planning-layer reactive review: ``(row['x'], row['xc'])`` and ``instant``
+    always come from the same trajectory row, and phase-unavailable rows
+    (missing oscillator coordinates or amplitude < 1e-3) return ``default``.
+    """
+    if row is None or row.get('x') is None or row.get('xc') is None:
+        return default
+    amplitude = row.get('amplitude')
+    if amplitude is not None and amplitude < 1e-3:
+        return default
+    try:
+        return circadian_phase_offset_hours(
+            row['x'], row['xc'], instant, home_timezone=home_timezone,
+            baseline=baseline)
+    except ValueError:
+        return default
 
 
 def initial_ump_state():
