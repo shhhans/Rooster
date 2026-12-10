@@ -56,6 +56,22 @@ _Avoid_: Suggestion, plan diff
 A detected conflict or physiological risk on the active **Sleep Plan** or **Baseline** (such as an overlap, low sleep pressure, or sleep deficit) that may trigger a **Proposal**.
 _Avoid_: Bug, warning, alert
 
+**UMP Kernel**:
+The Route 1 default Layer 1 physiology kernel (Ramakrishnan 2016b Unified Model of Performance with the Vital-Lopez 2021 sleep-latency and sleep-duration equations and the plan-B' anti-drift asymptote), exposed through `app/sleep_model/literature.py` and wired as the pipeline's default `physiology_kernel = 'ump_vl2021'` (per-row `ump_*` fields; `dbb84`/`ba99`/`pr07` remain selectable research comparisons). Produces continuous alertness (PVT mean RT), sleep-onset latency, and spontaneous sleep duration.
+_Avoid_: New model, replacement model
+
+**Sleep Debt**:
+The UMP kernel's slow dimensionless state `d` (lower asymptote `L = U*d`); it rises toward +1 in wakefulness and recovers during sleep toward the plan-B' asymptote `3*d0 - 2`, with a protective floor for extreme over-sleep. The 8 h/night steady state centers exactly on the well-rested level `d0 = L0/U`.
+_Avoid_: Sleep pressure, fatigue score
+
+**Entrained Baseline**:
+The CBTmin local hour and limit cycle that the same Forger99 oscillator used by the habit initialization settles on under a profile's habitual sleep hours and home light prior (`app/sleep_model/entrainment.py`). It anchors the kernel's `delta_phi`: zero on the baseline orbit for any habitual schedule without travel or phase shift, classic jet-lag lead/lag (eastward negative, westward positive) after a real relocation or light shift.
+_Avoid_: Hard-coded 03:30 anchor, measured CBTmin
+
+**Soft Feasibility**:
+The continuous, published-equation view of **Sleep Feasibility**: predicted onset latency in minutes, spontaneous sleep duration, the unfilled-plan gap (`unfilled_plan_hours`: plan beyond natural sleep) versus the truncation deficit (`truncation_deficit_hours`: natural sleep lost to duty truncation), and the bifurcation (cliff) margin around each planned onset -- graded into structured soft advisories (`soft_issues`) with a composite status, reported alongside the legacy hard-threshold issues without replacing them.
+_Avoid_: Binary feasibility, pass/fail check
+
 ### Time Boundaries & Evaluation
 
 **Reference Time**:

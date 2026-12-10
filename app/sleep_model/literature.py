@@ -5,6 +5,12 @@ threshold variants. C is a dimensionless phase proxy, one at modeled
 core-body-temperature minimum and zero half a cycle later.
 The optional endogenous Breslow oscillator supplies its own phase; no oral
 melatonin dose or direct melatonin-to-sleep effect is modeled here.
+
+This module is the unified literature contract for Layer 1: the historical
+DBB84/PR07 equations below stay importable for research comparison, and the
+Route 1 default kernel (UMP, Ramakrishnan 2016b, with the Vital-Lopez 2021
+SOL/duration equations and the plan B' anti-drift asymptote) is re-exported
+from :mod:`app.sleep_model.ump` at the bottom of this file.
 """
 import math
 from functools import lru_cache
@@ -280,3 +286,78 @@ def pr07_feasibility(homeostat, circadian, *, variant='pr07_paper_0_1'):
             'sleep_branch_exists': sleep is not None, 'wake_branch_exists': wake is not None,
             'sleep_rate_hz': sleep[0] if sleep else None,
             'wake_rate_hz': wake[0] if wake else None}
+
+
+# ---------------------------------------------------------------------------
+# Route 1 default kernel: UMP (Ramakrishnan 2016b) + Vital-Lopez (2021) with
+# the plan B' anti-drift asymptote. The names below are the unified Layer 1
+# literature surface; see app/sleep_model/ump.py for the equations, the Eq (S3)
+# docx-misprint fix and the B' vs Eq (S5) asymptote comparison.
+# ---------------------------------------------------------------------------
+from .ump import (  # noqa: E402  (deliberate contract re-exports)
+    BIFURCATION_LONG_HOURS,
+    CIRCADIAN_ORIGIN_HOURS,
+    D0,
+    D_SLEEP_ASYMPTOTE_BPRIME,
+    D_SLEEP_ASYMPTOTE_PAPER,
+    HARMONIC_AMPLITUDES,
+    MODE_BPRIME,
+    MODE_PAPER,
+    NOMINAL_CBTMIN_LOCAL_HOUR,
+    SLEEP_DEBT_FLOOR,
+    UMP_KERNEL_LABEL_PREFIX,
+    UMP_PARAMETERS,
+    VL2021_DURATION_PARAMETERS,
+    VL2021_SOL_PARAMETERS,
+    advance_ump,
+    alertness_impairment,
+    circadian_phase_offset_hours,
+    circadian_process,
+    cliff_analysis,
+    initial_ump_state,
+    kernel_label,
+    latency_band,
+    local_clock_hours,
+    sample_row_phase_offset,
+    sleep_latency_minutes,
+    sleep_termination_threshold_ms,
+    soft_feasibility_score,
+    spontaneous_sleep_duration_hours,
+    state_from_sleep_history,
+)
+from .entrainment import entrained_baseline, entrained_cbtmin_local_hour, habit_hours  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# Layer 1 physiology kernel registry: the default main kernel plus the
+# explicit research-comparison selections. ``resolve_layer1_kernel`` is the
+# single selection entry point used by the pipeline and the public API; the
+# legacy DBB84/BA99 and PR07 selections keep the published-equation comparison
+# surfaces callable (see ``compare_models``, ``dbb84_feasibility``,
+# ``pr07_feasibility`` above).
+# ---------------------------------------------------------------------------
+DEFAULT_LAYER1_KERNEL = 'ump_vl2021'
+
+LAYER1_KERNELS = {
+    'ump_vl2021': "UMP (Ramakrishnan 2016b) + Vital-Lopez (2021) Eq (2)/(3) with the "
+                  "plan B' asymptote; delta_phi injected from the Forger99 oscillator "
+                  "against the profile's entrained baseline (default main kernel)",
+    'dbb84': 'Daan, Beersma & Borbely (1984) process S with the dbb84_original '
+             'five-harmonic thresholds (legacy compatibility kernel)',
+    'ba99': 'Daan, Beersma & Borbely (1984) process S with the Borbely & Achermann '
+            '(1999) ba99_revised five-harmonic thresholds (legacy compatibility kernel)',
+    'pr07': 'Phillips & Robinson (2007) wake-sleep regulatory model integrated on the '
+            'shared oscillator trace (research comparison kernel, paper drive variant)',
+}
+
+
+def resolve_layer1_kernel(selection=None):
+    """Resolve a Layer 1 kernel selection; ``None`` picks the default main kernel.
+
+    Unknown names are an explicit ``ValueError``; the returned name is one of
+    :data:`LAYER1_KERNELS` and is recorded in the compute provenance as
+    ``physiology_kernel``."""
+    name = DEFAULT_LAYER1_KERNEL if selection is None else selection
+    if name not in LAYER1_KERNELS:
+        raise ValueError('unknown Layer 1 kernel: ' + str(name)
+                         + ' (available: ' + ','.join(sorted(LAYER1_KERNELS)) + ')')
+    return name
