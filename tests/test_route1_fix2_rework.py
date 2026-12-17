@@ -253,3 +253,43 @@ def test_circadian_phase_offset_uses_named_baseline_fields():
     instant = datetime(2000, 1, 1, tzinfo=UTC) + timedelta(hours=float(hour))
     offset = circadian_phase_offset_hours(x, xc, instant, home_timezone='UTC', baseline=named_only)
     assert abs(offset) < 1e-6
+
+
+# ---------------------------------------------------------------------------
+# Fix 3 -- preserve unknown feasibility (None) when model_unavailable occurs
+#          after compute() succeeds and UMP soft evaluation runs cleanly
+# ---------------------------------------------------------------------------
+
+def test_model_unavailable_preserves_unknown_feasibility_when_ump_has_no_hard_failure(monkeypatch):
+    def _boom(*args, **kwargs):
+        raise ValueError('simulated deficit failure')
+
+    monkeypatch.setattr(reactive_review, 'check_sleep_deficit', _boom)
+
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    snapshot = habit_snapshot(now=now)
+    onset = datetime(2027, 1, 5, 23, 0, tzinfo=UTC)
+    block = opportunity(onset, onset + timedelta(hours=8), identifier='normal-night')
+    result = reactive_review.review(snapshot, [block], (iso(now), iso(now + timedelta(days=1))))
+
+    assert result.get('model_unavailable') == 'simulated deficit failure'
+    assert 'soft_feasibility' in result
+    assert result['feasible'] is None
+
+
+def test_model_unavailable_still_reports_infeasible_when_ump_finds_hard_failure(monkeypatch):
+    def _boom(*args, **kwargs):
+        raise ValueError('simulated deficit failure')
+
+    monkeypatch.setattr(reactive_review, 'check_sleep_deficit', _boom)
+
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    snapshot = habit_snapshot(now=now)
+    onset = datetime(2027, 1, 5, 23, 0, tzinfo=UTC)
+    block = opportunity(onset, onset + timedelta(hours=3), identifier='severely-truncated')
+    result = reactive_review.review(snapshot, [block], (iso(now), iso(now + timedelta(days=1))))
+
+    assert result.get('model_unavailable') == 'simulated deficit failure'
+    assert 'soft_feasibility' in result
+    assert any(i['type'] == 'soft_truncation_deficit' for i in result['issues'])
+    assert result['feasible'] is False

@@ -232,7 +232,13 @@ def review(snapshot, blocks, window):
                     reconciled.append(item)
             reconciled.extend(ump_infeasible_issues)
             issues[:] = reconciled
-            result['feasible'] = not any(i['type'] != 'sleep_deficit' for i in issues)
+            has_hard_failure = any(i['type'] != 'sleep_deficit' for i in issues)
+            if has_hard_failure:
+                result['feasible'] = False
+            elif 'model_unavailable' in result:
+                result['feasible'] = None
+            else:
+                result['feasible'] = True
             result['soft_feasibility'] = soft
             result['soft_advisories'] = soft_advisories
         except ValueError as exc:
