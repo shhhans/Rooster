@@ -190,6 +190,26 @@ def _validate_state(state):
                 raise ValueError('invalid state anchor: ' + key) from None
 
 
+def _input_identity(snapshot, blocks, core, kernel, melatonin_doses, melatonin_config):
+    """The output-affecting input identity behind ``provenance['input_hash']``.
+
+    The legacy default-call payload (snapshot, opportunities, mode, window) is
+    preserved verbatim, so recorded default hashes stay valid; a non-empty
+    ``melatonin_doses`` list, a non-default physiology ``kernel`` and a
+    non-empty ``melatonin_config`` join the payload only when the caller
+    supplies one, because each changes the computation's output.
+    """
+    identity = {'snapshot': snapshot, 'opportunities': blocks, 'mode': core['mode'],
+                'start_utc': stamp(core['start']), 'end_utc': stamp(core['end'])}
+    if melatonin_doses:
+        identity['melatonin_doses'] = melatonin_doses
+    if kernel != DEFAULT_LAYER1_KERNEL:
+        identity['kernel'] = kernel
+    if melatonin_config:
+        identity['melatonin_config'] = melatonin_config
+    return identity
+
+
 def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='forecast',
             config=None, components=None, melatonin_config=None, melatonin_summaries=None,
             melatonin_crossings=False, kernel=None, melatonin_doses=None):
@@ -284,9 +304,8 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
             'compatibility_configuration': compat, 'compatibility_configuration_hash': digest(compat),
             'snapshot_hash': digest(snapshot),
             'opportunity_hash': digest(blocks),
-            'input_hash': digest({'snapshot': snapshot, 'opportunities': blocks, 'mode': core['mode'],
-                                  'start_utc': stamp(core['start']), 'end_utc': stamp(core['end']),
-                                  **({'melatonin_doses': melatonin_doses} if melatonin_doses else {})}),
+            'input_hash': digest(_input_identity(snapshot, blocks, core, selection,
+                                                 melatonin_doses, melatonin_config)),
             'trace_hash': digest(core['trace']),
             'initialization': initialization,
             'equation_source': 'sources/circadian/manifest.json',

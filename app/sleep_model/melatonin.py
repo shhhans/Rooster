@@ -713,7 +713,51 @@ def _checkpoint_state(checkpoint):
     return values, h3
 
 
-def _make_checkpoint(values, at, window_start, config_hash, light_hash, h3=None):
+def _validated_checkpoint_baseline(checkpoint):
+    """The synchronized no-dose baseline persisted in a post-dose checkpoint.
+
+    Returns the validated five values ``(x, xc, n, H1, H2)`` or ``None`` when
+    the checkpoint carries no ``baseline_state`` (a legacy checkpoint). The
+    baseline is the coupled system's second block: a resume must restart from
+    exactly the pair the uninterrupted run held at the checkpoint instant.
+    """
+    baseline = checkpoint.get('baseline_state')
+    if baseline is None:
+        return None
+    if not isinstance(baseline, dict):
+        raise ValueError('melatonin checkpoint baseline_state must be a mapping')
+    missing = [key for key in ('x', 'xc', 'n', 'H1', 'H2') if key not in baseline]
+    if missing:
+        raise ValueError('incomplete melatonin checkpoint baseline_state: ' + ','.join(missing))
+    values = []
+    for key in ('x', 'xc', 'n', 'H1', 'H2'):
+        value = baseline[key]
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise TypeError('melatonin checkpoint baseline_state values must be numbers')
+        if not math.isfinite(value):
+            raise ValueError('non-finite melatonin checkpoint baseline_state')
+        values.append(float(value))
+    if values[3] < 0 or values[4] < 0:
+        raise ValueError('melatonin checkpoint baseline_state requires nonnegative H1 and H2')
+    if not 0 <= values[2] <= 1:
+        raise ValueError('melatonin checkpoint baseline_state requires n in [0, 1]')
+    return values
+
+
+def _make_checkpoint(values, at, window_start, config_hash, light_hash, h3=None,
+                     oral_active=None, baseline_state=None):
+    """Checkpoint state with its identity digest.
+
+    A zero-dose (endogenous five-state) checkpoint carries exactly the
+    pre-dose build's fields and hash. An oral-mode checkpoint additionally
+    carries ``H3``; a post-dose checkpoint (an effective dose has occurred)
+    also persists the ``oral_active`` flag and the synchronized no-dose
+    baseline ``baseline_state`` -- all covered by ``checkpoint_hash``, so the
+    recorded digest attests to the complete coupled restart state.
+    """
+    if (oral_active is None) != (baseline_state is None):
+        raise ValueError('melatonin checkpoint oral_active and baseline_state must be '
+                         'persisted together')
     state = {'x': values[0], 'xc': values[1], 'n': values[2], 'H1': values[3], 'H2': values[4]}
     if h3 is not None:
         # Oral mode: the sixth state rides in the checkpoint (and its identity
@@ -729,14 +773,31 @@ def _make_checkpoint(values, at, window_start, config_hash, light_hash, h3=None)
         'source_sha256': SOURCE_MANIFEST_SHA256,
         'light_prefix_hash': light_hash,
     })
-    checkpoint['checkpoint_hash'] = digest({
+    identity = {
         'state': state, 'at_utc': checkpoint['at_utc'],
         'window_start_utc': checkpoint['window_start_utc'],
         'melatonin_config_hash': config_hash,
         'melatonin_model_version': MELATONIN_MODEL_VERSION,
         'source_sha256': SOURCE_MANIFEST_SHA256,
         'light_prefix_hash': light_hash,
-    })
+    }
+    if oral_active is not None:
+        # Post-dose mode: the flag and the synchronized no-dose baseline join
+        # the checkpoint and its identity hash, so a resume restarts the
+        # augmented system from exactly the pair the uninterrupted run held.
+        if not isinstance(oral_active, bool):
+            raise ValueError('melatonin checkpoint oral_active must be a boolean')
+        baseline_values = [float(value) for value in baseline_state]
+        if len(baseline_values) != 5:
+            raise ValueError('melatonin checkpoint baseline_state needs five values '
+                             '(x, xc, n, H1, H2)')
+        checkpoint['oral_active'] = oral_active
+        checkpoint['baseline_state'] = {'x': baseline_values[0], 'xc': baseline_values[1],
+                                        'n': baseline_values[2], 'H1': baseline_values[3],
+                                        'H2': baseline_values[4]}
+        identity['oral_active'] = oral_active
+        identity['baseline_state'] = checkpoint['baseline_state']
+    checkpoint['checkpoint_hash'] = digest(identity)
     return checkpoint
 
 
@@ -770,7 +831,8 @@ def integrate(grid_hours, light_per_interval, initial, config):
     return states
 
 
-def integrate_oral_delta(grid_hours, light_per_interval, initial, config, dose_boluses):
+def integrate_oral_delta(grid_hours, light_per_interval, initial, config, dose_boluses,
+                         baseline=None):
     """Grid integration with the experimental delta-M swap-out coupling.
 
     Two strictly separated phases (the coupling switch is the first effective
@@ -790,20 +852,29 @@ def integrate_oral_delta(grid_hours, light_per_interval, initial, config, dose_b
       dosed run's pre-dose five-state (bit-identical handoff) and never
       receives a bolus, so ``M0(t)`` is exact at every solver evaluation.
 
-    A run that already carries residual ``H3`` (a resumed dosed checkpoint)
-    starts in the coupled mode at the window start; its synchronized baseline
-    starts from the checkpoint's ``(x, xc, n, H1)`` with ``H2 = 0`` (the no-dose
-    plasma component is not recoverable from a dosed checkpoint; the baseline
-    rebuilds the endogenous plasma level within ~1 h and stays on the
-    endogenous receptor-drive scale throughout, far below solver tolerance).
+    A resumed post-dose checkpoint passes the persisted synchronized baseline
+    via ``baseline`` (the checkpoint's ``baseline_state``): the coupled system
+    restarts from the dosed six-state and that stored no-dose five-state, so
+    the resumed ``Delta_M`` coupling is exactly the uninterrupted run's. A run
+    that only carries residual ``H3`` (a legacy dosed checkpoint without a
+    persisted baseline) starts in the coupled mode at the window start with
+    the documented fallback: its synchronized baseline starts from the dosed
+    ``(x, xc, n, H1)`` with ``H2 = 0`` (the no-dose plasma component is not
+    recoverable there; the baseline rebuilds the endogenous plasma level
+    within ~1 h and stays on the endogenous receptor-drive scale throughout,
+    far below solver tolerance).
 
     ``initial`` is the six-value ``[x, xc, n, H1, H2, H3_initial]`` vector
     (``H3_initial`` nonzero only for a resumed dosed checkpoint);
     ``dose_boluses`` is an ordered ``[(hour, pM), ...]`` list on the same hour
-    origin as ``grid_hours``. Light is piecewise constant per grid interval
+    origin as ``grid_hours``; ``baseline`` (optional five values) is the
+    synchronized no-dose baseline at the window start, restored verbatim from
+    a post-dose checkpoint. Light is piecewise constant per grid interval
     (the interval's left-edge value governs any dose segment inside it),
-    matching :func:`integrate`. Returns the six-state vector at every grid
-    point (post-bolus at instants carrying a dose).
+    matching :func:`integrate`. Returns ``(states, final_baseline)``: the
+    six-state vector at every grid point (post-bolus at instants carrying a
+    dose) and the synchronized no-dose baseline five-state at the final grid
+    point (the state a post-dose checkpoint persists for an exact resume).
     """
     grid_set = set(grid_hours)
     bolus_at = {}
@@ -812,21 +883,33 @@ def integrate_oral_delta(grid_hours, light_per_interval, initial, config, dose_b
     first_dose = min(bolus_at) if bolus_at else None
     residual_h3 = float(initial[5])
     states = []
+    restored_baseline = None
+    if baseline is not None:
+        if len(baseline) != 5:
+            raise ValueError('the synchronized no-dose baseline needs five values '
+                             '(x, xc, n, H1, H2)')
+        restored_baseline = np.array([float(value) for value in baseline], dtype=float)
+        if not np.all(np.isfinite(restored_baseline)):
+            raise ValueError('non-finite synchronized no-dose baseline')
+        if restored_baseline[3] < 0 or restored_baseline[4] < 0 or not 0 <= restored_baseline[2] <= 1:
+            raise ValueError('synchronized no-dose baseline outside its state domain')
 
-    if residual_h3 != 0.0 or first_dose is None:
-        # Coupled from the window start: a resumed dosed checkpoint (residual
-        # H3; the no-dose plasma component is not recoverable, so the baseline
-        # starts from zero plasma and rebuilds the endogenous level within
-        # ~1 h), or a defensive no-dose call (baseline = the same five-state;
-        # Delta_M stays identically zero). An applied dose at the window start
-        # rides in as the opening bolus.
+    if restored_baseline is not None or residual_h3 != 0.0 or first_dose is None:
+        # Coupled from the window start: a resumed post-dose checkpoint (the
+        # persisted synchronized baseline restores the coupled system exactly;
+        # a legacy dosed checkpoint falls back to the documented H2 = 0
+        # reconstruction), or a defensive no-dose call (baseline = the same
+        # five-state; Delta_M stays identically zero). An applied dose at the
+        # window start rides in as the opening bolus.
         handoff = grid_hours[0]
         dosed = np.array(initial, dtype=float)
-        if residual_h3 == 0.0 and first_dose is None:
-            baseline = np.array(initial[:5], dtype=float)
+        if restored_baseline is not None:
+            baseline_arr = restored_baseline
+        elif residual_h3 == 0.0 and first_dose is None:
+            baseline_arr = np.array(initial[:5], dtype=float)
         else:
-            baseline = np.array([initial[0], initial[1], initial[2], initial[3], 0.0],
-                                dtype=float)
+            baseline_arr = np.array([initial[0], initial[1], initial[2], initial[3], 0.0],
+                                    dtype=float)
         dosed[5] += bolus_at.get(handoff, 0.0)
         states.append(dosed.copy())
     else:
@@ -860,18 +943,18 @@ def integrate_oral_delta(grid_hours, light_per_interval, initial, config, dose_b
             current = solution.y[:, -1]
             handoff = first_dose
             dosed = np.append(current, bolus_at.get(handoff, 0.0))
-            baseline = np.array(current, dtype=float)
+            baseline_arr = np.array(current, dtype=float)
         else:
             # The dose sits exactly on grid point m: record that row post-bolus.
             handoff = first_dose
             dosed = np.append(current, bolus_at.get(handoff, 0.0))
-            baseline = np.array(current, dtype=float)
+            baseline_arr = np.array(current, dtype=float)
             states.append(dosed.copy())
 
     # --- phase 2: augmented dosed + synchronized no-dose baseline -------------
     events = sorted(grid_set | set(bolus_at))
     events = [event for event in events if event > handoff]
-    current11 = np.concatenate([dosed, baseline])
+    current11 = np.concatenate([dosed, baseline_arr])
     previous = handoff
     for right in events:
         span = right - previous
@@ -887,17 +970,17 @@ def integrate_oral_delta(grid_hours, light_per_interval, initial, config, dose_b
         if not solution.success or not np.all(np.isfinite(solution.y)):
             raise ArithmeticError('melatonin integration failed: ' + solution.message)
         dosed = solution.y[:6, -1].copy()
-        baseline = solution.y[6:, -1].copy()
+        baseline_arr = solution.y[6:, -1].copy()
         bolus = bolus_at.get(right, 0.0)
         if bolus:
             dosed[5] += bolus
         if right in grid_set:
             states.append(dosed.copy())
         previous = right
-        current11 = np.concatenate([dosed, baseline])
+        current11 = np.concatenate([dosed, baseline_arr])
     if len(states) != len(grid_hours):
         raise ValueError('melatonin oral integration lost a grid point')
-    return states
+    return states, baseline_arr
 
 
 # ---------------------------------------------------------------------------
@@ -1071,7 +1154,9 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     zero.
 
     ``checkpoint``: an optional five-state checkpoint (a six-state checkpoint
-    additionally carries ``H3``); its identity (model version, config hash,
+    additionally carries ``H3``; a post-dose checkpoint also persists the
+    ``oral_active`` flag and the synchronized no-dose ``baseline_state``, both
+    covered by ``checkpoint_hash``); its identity (model version, config hash,
     source pin, ``at_utc`` and the light-prefix hash) is verified, and a
     resume must start exactly at the checkpoint instant. The caller may
     re-supply the consumed light prefix (``light_prefix``) for explicit
@@ -1133,6 +1218,8 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     config_hash = melatonin_model_config_hash(resolved)
     values = None
     initial_h3 = 0.0
+    checkpoint_oral_active = False
+    resume_baseline = None
     initialization_label_override = initialization_label
     initialization_label = INITIALIZATION_LABEL
     window_start = start
@@ -1149,8 +1236,21 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
         if stamp(start) != checkpoint.get('at_utc'):
             raise ValueError('melatonin resume must start exactly at the checkpoint instant')
         values, initial_h3 = _checkpoint_state(checkpoint)
-        if 'H3' in checkpoint and initial_h3 == 0.0:
+        checkpoint_oral_active = checkpoint.get('oral_active', False)
+        if not isinstance(checkpoint_oral_active, bool):
+            raise ValueError('melatonin checkpoint oral_active must be a boolean')
+        if checkpoint_oral_active:
+            # Post-dose resume: restore the persisted synchronized no-dose
+            # baseline directly (never reconstruct it from the dosed state).
+            resume_baseline = _validated_checkpoint_baseline(checkpoint)
+            if resume_baseline is None:
+                raise ValueError('stale or incompatible melatonin checkpoint: '
+                                 'oral_active without the persisted baseline_state')
+        if 'H3' in checkpoint and initial_h3 == 0.0 and not checkpoint_oral_active:
             assumptions.append('external checkpoint carried H3=0; the oral compartment was dropped')
+        if checkpoint_oral_active:
+            assumptions.append('resumed post-dose checkpoint: the persisted oral_active flag and '
+                               'synchronized no-dose baseline state continue the delta-M coupling')
         initialization_label = 'resumed checkpoint (not a personal estimate)'
         window_start = dt(checkpoint.get('window_start_utc', checkpoint['at_utc']))
         stored_light_hash = checkpoint.get('light_prefix_hash')
@@ -1161,10 +1261,13 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
             raise ValueError('melatonin initialization_label must be a non-empty string')
         initialization_label = initialization_label_override
 
-    # The oral path activates only when a dose is applied inside the window or
-    # the initial state carries residual H3; otherwise the run is the pinned
-    # five-state endogenous path, byte-identical to the pre-dose build.
-    oral_mode = bool(applied_doses) or initial_h3 != 0.0
+    # The oral path activates only when a dose is applied inside the window,
+    # the checkpoint records the post-dose mode (an effective dose already
+    # happened), or the incoming state carries residual H3; otherwise the run
+    # is the pinned five-state endogenous path, byte-identical to the
+    # pre-dose build. The persisted flag -- never the transient H3 reading --
+    # keeps a resumed dosed run on the coupled path once H3 has decayed.
+    oral_mode = bool(applied_doses) or checkpoint_oral_active or initial_h3 != 0.0
     if not oral_mode:
         assumptions.append('no doses applied: the oral compartment H3 stays identically zero')
 
@@ -1188,12 +1291,14 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
 
     # --- integration ----------------------------------------------------------
     grid_hours = [(instant - start).total_seconds() / 3600 for instant in grid]
+    final_baseline = None
     if oral_mode:
         dose_boluses = [((instant - start).total_seconds() / 3600.0,
                          PICO_MOLAR_PER_MG * mg) for instant, mg in applied_doses]
-        states = integrate_oral_delta(grid_hours, luxes, [values[0], values[1], values[2],
-                                                          values[3], values[4], initial_h3],
-                                      resolved, dose_boluses)
+        states, final_baseline = integrate_oral_delta(
+            grid_hours, luxes, [values[0], values[1], values[2], values[3], values[4],
+                                initial_h3],
+            resolved, dose_boluses, baseline=resume_baseline)
     else:
         states = integrate(grid_hours, luxes, values, resolved)
 
@@ -1239,13 +1344,36 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     light_hash = _light_prefix_hash(identity_rows)
     # The initial checkpoint consumed nothing: its light-prefix digest covers
     # its (empty) consumed span, while the final checkpoint's covers the
-    # window it actually consumed. Only the oral path carries H3, so a
-    # zero-dose checkpoint stays byte-identical to the pre-dose build.
-    initial_checkpoint = _make_checkpoint(values, start, start, config_hash,
-                                          _light_prefix_hash([]),
-                                          h3=initial_h3 if oral_mode else None)
-    final_checkpoint = _make_checkpoint(final_values, end, start, config_hash, light_hash,
-                                        h3=final_h3 if oral_mode else None)
+    # window it actually consumed. Only the oral path carries H3, and only a
+    # post-dose checkpoint persists oral_active plus the synchronized no-dose
+    # baseline; a zero-dose checkpoint stays byte-identical to the pre-dose
+    # build (fields and hash).
+    if oral_mode:
+        if checkpoint_oral_active or initial_h3 != 0.0:
+            # Post-dose at the window start: persist the restored (or legacy-
+            # reconstructed) synchronized baseline so the next resume restarts
+            # the coupled system exactly.
+            initial_baseline = (resume_baseline if resume_baseline is not None
+                                else [values[0], values[1], values[2], values[3], 0.0])
+            initial_checkpoint = _make_checkpoint(values, start, start, config_hash,
+                                                  _light_prefix_hash([]), h3=initial_h3,
+                                                  oral_active=True,
+                                                  baseline_state=initial_baseline)
+        else:
+            # Doses are scheduled inside the window but none has occurred at
+            # the start instant: the checkpoint stays pre-dose (no flag, no
+            # baseline), so resuming it with the same doses reproduces the
+            # pinned pre-dose phase bit-for-bit.
+            initial_checkpoint = _make_checkpoint(values, start, start, config_hash,
+                                                  _light_prefix_hash([]),
+                                                  h3=initial_h3 if oral_mode else None)
+        final_checkpoint = _make_checkpoint(final_values, end, start, config_hash, light_hash,
+                                            h3=final_h3, oral_active=True,
+                                            baseline_state=final_baseline)
+    else:
+        initial_checkpoint = _make_checkpoint(values, start, start, config_hash,
+                                              _light_prefix_hash([]))
+        final_checkpoint = _make_checkpoint(final_values, end, start, config_hash, light_hash)
 
     summary_provenance = {
         'model_version': MELATONIN_MODEL_VERSION,

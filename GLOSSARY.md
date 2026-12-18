@@ -69,7 +69,7 @@ The CBTmin local hour and limit cycle that the same Forger99 oscillator used by 
 _Avoid_: Hard-coded 03:30 anchor, measured CBTmin
 
 **Circadian Intervention**:
-A deliberate, user-initiated input intended to shift the circadian system rather than mask sleepiness, such as timed bright or dim light or exogenous melatonin taken ahead of the target bedtime. Rooster models such interventions only through their chronobiotic phase-shifting effect on the internal clock, with fixed population pharmacokinetics; it never models acute sedation, never recommends or optimizes doses, and treats any dose record as user-provided fact on the **Timeline**.
+A deliberate, user-initiated input intended to shift the circadian system rather than mask sleepiness, such as timed bright or dim light or exogenous melatonin taken ahead of the target bedtime. Rooster models such interventions only through their chronobiotic phase-shifting effect on the internal clock; it never models acute sedation, never recommends or optimizes doses, and treats any dose record as user-provided fact on the **Timeline**.
 _Avoid_: Sleeping pill, sedative, acute hypnotic, sleep aid
 
 **Phase Shift**:

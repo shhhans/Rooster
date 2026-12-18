@@ -660,6 +660,238 @@ def test_oral_checkpoint_resume_matches_single_window_run():
         assert second['trace'][-1][key] == pytest.approx(whole['trace'][-1][key], rel=1e-7)
 
 
+# ---------------------------------------------------------------------------
+# 4b. Post-dose checkpoint persistence: oral_active + synchronized baseline.
+# The checkpoint stores whether an effective dose has occurred (a run
+# property) -- never inferred from the transient H3 reading -- together with
+# the synchronized no-dose baseline, so a resumed run restarts the coupled
+# system at exactly the state the uninterrupted run held at the seam.
+# ---------------------------------------------------------------------------
+
+def _profiled_lux(start, marks, *, lux_mode):
+    """Per-interval light of the run window; consistent across split seams.
+
+    ``dark`` is the constant-dark control; ``physiological_light`` is a
+    waking-day light profile (1000 lux while the interval's left edge sits in
+    the first 12 h of the run window, darkness afterwards).
+    """
+    if lux_mode == 'dark':
+        return [0.0] * (len(marks) - 1)
+    assert lux_mode == 'physiological_light'
+    return [1000.0 if (mark - start).total_seconds() / 3600.0 < 12.0 else 0.0
+            for mark in marks[:-1]]
+
+
+def _assert_exact_split_resume(*, start, end, split, doses, resume_doses, lux_mode):
+    """Split the run at ``split`` and resume from the segment-1 final
+    checkpoint: the stitched trajectory must reproduce the uninterrupted run
+    (the persisted post-dose state restores the coupled system at the seam,
+    and the seam is a shared grid point, i.e. a solver restart in both runs)."""
+    whole_marks = hourly_grid(start, end)
+    first_marks = hourly_grid(start, split)
+    second_marks = hourly_grid(split, end)
+    label = 'physiological_light' if lux_mode == 'physiological_light' else 'assumed_dark'
+    whole = api.compute_melatonin(start_utc=iso(start), end_utc=iso(end),
+                                  grid_utc=[iso(mark) for mark in whole_marks],
+                                  light_lux=_profiled_lux(start, whole_marks, lux_mode=lux_mode),
+                                  light_provenance=[label] * (len(whole_marks) - 1),
+                                  dose_events=doses)
+    first = api.compute_melatonin(start_utc=iso(start), end_utc=iso(split),
+                                  grid_utc=[iso(mark) for mark in first_marks],
+                                  light_lux=_profiled_lux(start, first_marks, lux_mode=lux_mode),
+                                  light_provenance=[label] * (len(first_marks) - 1),
+                                  dose_events=doses)
+    checkpoint = first['final_checkpoint']
+    assert checkpoint['oral_active'] is True
+    assert set(checkpoint['baseline_state']) == {'x', 'xc', 'n', 'H1', 'H2'}
+    second = api.compute_melatonin(start_utc=iso(split), end_utc=iso(end),
+                                   grid_utc=[iso(mark) for mark in second_marks],
+                                   light_lux=_profiled_lux(start, second_marks, lux_mode=lux_mode),
+                                   light_provenance=[label] * (len(second_marks) - 1),
+                                   dose_events=resume_doses, checkpoint=checkpoint)
+    offset = len(first_marks) - 1
+    worst = 0.0
+    for index, row in enumerate(second['trace']):
+        whole_row = whole['trace'][offset + index]
+        for key in ('x', 'xc', 'n', 'H1', 'H2', 'H3'):
+            worst = max(worst, abs(row[key] - whole_row[key]))
+    assert worst < 1e-7, worst
+    # The resumed run's final checkpoint carries the uninterrupted run's exact
+    # coupled restart state: the same dosed six-state, the same synchronized
+    # no-dose baseline and the same oral_active flag. Only the resumed
+    # window's own identity (window_start_utc, its light-prefix digest and the
+    # derived checkpoint_hash) differs, by documented checkpoint semantics.
+    resumed_final = second['final_checkpoint']
+    whole_final = whole['final_checkpoint']
+    for key in ('x', 'xc', 'n', 'H1', 'H2', 'H3', 'at_utc', 'melatonin_model_version',
+                'melatonin_api_version', 'melatonin_config_hash', 'source_sha256',
+                'oral_active', 'baseline_state'):
+        assert resumed_final[key] == whole_final[key], key
+    return whole, first, second
+
+
+@pytest.mark.parametrize('lux_mode', ['dark', 'physiological_light'])
+def test_split_resume_right_after_the_dose_matches_the_uninterrupted_run(lux_mode):
+    """Seam one hour after the bolus: the freshest coupled state."""
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    _assert_exact_split_resume(start=START, end=START + timedelta(hours=30),
+                               split=START + timedelta(hours=3), doses=doses,
+                               resume_doses=None, lux_mode=lux_mode)
+
+
+@pytest.mark.parametrize('lux_mode', ['dark', 'physiological_light'])
+def test_split_resume_after_multiple_doses_matches_the_uninterrupted_run(lux_mode):
+    doses = [dose(START + timedelta(hours=2), 3.0), dose(START + timedelta(hours=14), 0.5)]
+    # Seam right after the second dose.
+    _assert_exact_split_resume(start=START, end=START + timedelta(hours=30),
+                               split=START + timedelta(hours=15), doses=doses,
+                               resume_doses=None, lux_mode=lux_mode)
+    # Seam before the last dose: the still-future dose is re-supplied to the
+    # resumed segment; the persisted post-dose state plus the new bolus still
+    # reproduce the uninterrupted run exactly.
+    _assert_exact_split_resume(start=START, end=START + timedelta(hours=30),
+                               split=START + timedelta(hours=3), doses=doses,
+                               resume_doses=[dose(START + timedelta(hours=14), 0.5)],
+                               lux_mode=lux_mode)
+
+
+@pytest.mark.parametrize('lux_mode', ['dark', 'physiological_light'])
+def test_split_resume_with_decayed_h3_matches_the_uninterrupted_run(lux_mode):
+    """Seam 24 h after the bolus: H3 has decayed to a near-zero residual
+    while the accumulated phase shift and the delta-M coupling persist."""
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    _whole, first, _second = _assert_exact_split_resume(
+        start=START, end=START + timedelta(hours=30), split=START + timedelta(hours=26),
+        doses=doses, resume_doses=None, lux_mode=lux_mode)
+    seam_h3 = first['final_checkpoint']['H3']
+    assert 0.0 < seam_h3 < 1.0
+
+
+def test_zero_h3_post_dose_checkpoint_stays_on_the_coupled_path():
+    """The persisted ``oral_active`` flag -- never the transient ``H3``
+    reading -- selects the coupled path: a post-dose checkpoint whose H3 has
+    decayed to exactly zero keeps the synchronized-baseline coupling on
+    resume instead of falling back to the endogenous five-state path."""
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    first = grid_run(START, START + timedelta(hours=26), doses=doses)
+    checkpoint = first['final_checkpoint']
+    assert checkpoint['oral_active'] is True
+    zeroed = dict(checkpoint, H3=0.0)
+    resume_grid = hourly_grid(START + timedelta(hours=26), START + timedelta(hours=50))
+    resumed = api.compute_melatonin(start_utc=iso(START + timedelta(hours=26)),
+                                    end_utc=iso(START + timedelta(hours=50)),
+                                    grid_utc=[iso(mark) for mark in resume_grid],
+                                    light_lux=[0.0] * (len(resume_grid) - 1),
+                                    light_provenance=['assumed_dark'] * (len(resume_grid) - 1),
+                                    checkpoint=zeroed)
+    # The post-dose mode is a run property: it survives the zero-H3 resume.
+    assert resumed['final_checkpoint']['oral_active'] is True
+    assert 'baseline_state' in resumed['final_checkpoint']
+    assert all(row['H3'] == 0.0 for row in resumed['trace'])
+    assert any('post-dose' in item for item in resumed['assumptions'])
+    # The same zeroed five-state WITHOUT the persisted pair (the pre-fix
+    # checkpoint world) silently falls back to the endogenous path.
+    stripped = {key: value for key, value in zeroed.items()
+                if key not in ('oral_active', 'baseline_state')}
+    fallback = api.compute_melatonin(start_utc=iso(START + timedelta(hours=26)),
+                                     end_utc=iso(START + timedelta(hours=50)),
+                                     grid_utc=[iso(mark) for mark in resume_grid],
+                                     light_lux=[0.0] * (len(resume_grid) - 1),
+                                     light_provenance=['assumed_dark'] * (len(resume_grid) - 1),
+                                     checkpoint=stripped)
+    assert 'oral_active' not in fallback['final_checkpoint']
+    contrast = max(abs(resumed['trace'][index][key] - fallback['trace'][index][key])
+                   for index in range(len(resumed['trace']))
+                   for key in ('x', 'xc', 'n', 'H1', 'H2'))
+    # The delta-M coupling term is small at this seam but the trajectories are
+    # not identical: the coupled path keeps integrating against the
+    # synchronized baseline while the fallback loses it entirely.
+    assert contrast > 1e-8, contrast
+
+
+def test_oral_delta_rhs_keeps_the_delta_m_coupling_when_h3_is_zero():
+    """Unit guard for the post-dose mode: with ``H3 == 0`` and a distinct
+    synchronized baseline the dosed block's derivative still carries the
+    delta-M coupling term (``-gain * Delta_M``); with baseline == dosed it
+    reduces exactly to the pinned endogenous right-hand side."""
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    checkpoint = grid_run(START, START + timedelta(hours=26), doses=doses)['final_checkpoint']
+    dosed5 = [checkpoint[key] for key in ('x', 'xc', 'n', 'H1', 'H2')]
+    baseline5 = [checkpoint['baseline_state'][key] for key in ('x', 'xc', 'n', 'H1', 'H2')]
+    config = melatonin_configuration()
+    m0 = melatonin_module.melatonin_drive(baseline5[4], config)
+    delta_m = melatonin_module.melatonin_drive(dosed5[4], config) - m0
+    assert delta_m != 0.0
+    coupled = melatonin_module.rhs_oral_delta(0.0, dosed5 + [0.0], 0.0, config, m0)
+    endogenous = melatonin_module.rhs(0.0, dosed5, 0.0, config)
+    assert coupled[0] == pytest.approx(endogenous[0] - EXOGENOUS_GAIN_X_PER_HOUR * delta_m)
+    assert coupled[1] == pytest.approx(endogenous[1] - EXOGENOUS_GAIN_XC_PER_HOUR * delta_m)
+    # The defensive no-dose call (baseline == dosed state) is coupling-free.
+    same = melatonin_module.rhs_oral_delta(0.0, dosed5 + [0.0], 0.0, config,
+                                           melatonin_module.melatonin_drive(dosed5[4], config))
+    assert same[0] == pytest.approx(endogenous[0])
+    assert same[1] == pytest.approx(endogenous[1])
+
+
+def test_post_dose_checkpoint_persists_mode_baseline_and_h3():
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    dosed = grid_run(START, START + timedelta(hours=6), doses=doses)
+    initial, final = dosed['initial_checkpoint'], dosed['final_checkpoint']
+    # The final checkpoint carries the complete post-dose restart state ...
+    assert final['oral_active'] is True
+    assert set(final['baseline_state']) == {'x', 'xc', 'n', 'H1', 'H2'}
+    assert final['H3'] > 0.0
+    # ... whose synchronized baseline is not a copy of the dosed state: the
+    # delta-M coupling has already pulled the two oscillators apart.
+    assert final['baseline_state']['x'] != pytest.approx(final['x'])
+    # The initial checkpoint sits before the first dose: pre-dose format
+    # (residual H3 zero, no flag, no baseline) so resuming it with the same
+    # doses reproduces the pinned pre-dose phase bit-for-bit.
+    assert initial['H3'] == 0.0
+    assert 'oral_active' not in initial
+    assert 'baseline_state' not in initial
+    # A resumed run's initial checkpoint restores the persisted pair verbatim.
+    seam = START + timedelta(hours=6)
+    resumed = api.compute_melatonin(start_utc=iso(seam), end_utc=iso(START + timedelta(hours=9)),
+                                    grid_utc=[iso(mark) for mark in hourly_grid(seam,
+                                                                               START + timedelta(hours=9))],
+                                    light_lux=[0.0] * 3,
+                                    light_provenance=['assumed_dark'] * 3,
+                                    checkpoint=dosed['final_checkpoint'])
+    assert resumed['initial_checkpoint']['oral_active'] is True
+    assert resumed['initial_checkpoint']['baseline_state'] == dosed['final_checkpoint']['baseline_state']
+    assert resumed['initial_checkpoint']['H3'] == dosed['final_checkpoint']['H3']
+
+
+def test_post_dose_checkpoint_fields_are_validated_on_resume():
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    checkpoint = grid_run(START, START + timedelta(hours=6), doses=doses)['final_checkpoint']
+    seam = dt(checkpoint['at_utc'])
+    resume_grid = hourly_grid(seam, seam + timedelta(hours=2))
+
+    def resume_with(bad_checkpoint):
+        return api.compute_melatonin(start_utc=iso(seam),
+                                     end_utc=iso(seam + timedelta(hours=2)),
+                                     grid_utc=[iso(mark) for mark in resume_grid],
+                                     light_lux=[0.0] * (len(resume_grid) - 1),
+                                     light_provenance=['assumed_dark'] * (len(resume_grid) - 1),
+                                     checkpoint=bad_checkpoint)
+
+    with pytest.raises(ValueError, match='oral_active must be a boolean'):
+        resume_with(dict(checkpoint, oral_active='yes'))
+    stripped = {key: value for key, value in checkpoint.items() if key != 'baseline_state'}
+    with pytest.raises(ValueError, match='baseline_state'):
+        resume_with(stripped)
+    with pytest.raises(ValueError, match='baseline_state'):
+        resume_with(dict(checkpoint, baseline_state={'x': 1.0}))
+    with pytest.raises(TypeError, match='baseline_state values must be numbers'):
+        resume_with(dict(checkpoint,
+                         baseline_state=dict(checkpoint['baseline_state'], H2='bad')))
+    with pytest.raises(ValueError, match='baseline_state requires n in'):
+        resume_with(dict(checkpoint,
+                         baseline_state=dict(checkpoint['baseline_state'], n=7.0)))
+
+
 def test_oral_mode_records_summary_and_boundary():
     result = grid_run(START, END, doses=[dose(START + timedelta(hours=2), 3.0)])
     exogenous = result['provenance']['exogenous']
@@ -725,6 +957,41 @@ def test_pipeline_doses_shift_ump_fields_and_surface_provenance():
                         melatonin_doses=[])
     assert empty['trace'] == base['trace']
     assert empty['provenance']['input_hash'] == base['provenance']['input_hash']
+
+
+def test_input_hash_covers_kernel_and_melatonin_config_but_keeps_the_legacy_default():
+    """The input identity covers every output-affecting input: a non-default
+    physiology kernel, a non-empty melatonin override and (as before) a
+    non-empty dose list each change the input_hash, while default/None
+    selections keep the documented legacy payload -- and its recorded hashes
+    (the frozen fixtures) -- byte-identical."""
+    snapshot = habit_snapshot(now=NOW)
+    blocks = [opportunity(NOW + timedelta(hours=11), NOW + timedelta(hours=19))]
+    end = iso(NOW + timedelta(days=1))
+    default = api.compute(snapshot, blocks, end_utc=end)
+    # Default/None selections preserve the legacy identity payload verbatim.
+    legacy_payload = {'snapshot': snapshot, 'opportunities': blocks, 'mode': default['mode'],
+                      'start_utc': default['evaluation_start_utc'],
+                      'end_utc': default['evaluation_end_utc']}
+    assert default['provenance']['input_hash'] == digest(legacy_payload)
+    for kwargs in ({'melatonin_doses': []}, {'melatonin_config': None},
+                   {'kernel': None}, {'kernel': 'ump_vl2021'}):
+        variant = api.compute(snapshot, blocks, end_utc=end, **kwargs)
+        assert variant['provenance']['input_hash'] == default['provenance']['input_hash']
+    # A non-default kernel changes both the computation and the identity.
+    other = api.compute(snapshot, blocks, end_utc=end, kernel='dbb84')
+    assert other['provenance']['input_hash'] != default['provenance']['input_hash']
+    assert api.compute(snapshot, blocks, end_utc=end, kernel='dbb84')[
+        'provenance']['input_hash'] == other['provenance']['input_hash']
+    # A non-empty melatonin override joins the identity as well.
+    configured = api.compute(snapshot, blocks, end_utc=end, melatonin_config={'sigma': 51.0})
+    assert configured['provenance']['input_hash'] != default['provenance']['input_hash']
+    assert configured['provenance']['input_hash'] == api.compute(
+        snapshot, blocks, end_utc=end, melatonin_config={'sigma': 51.0})[
+            'provenance']['input_hash']
+    # The pre-existing dose extension keeps working unchanged.
+    dosed = api.compute(snapshot, blocks, end_utc=end, melatonin_doses=_e2e_doses())
+    assert dosed['provenance']['input_hash'] != default['provenance']['input_hash']
 
 
 def test_integrated_melatonin_block_reports_dosed_trace():

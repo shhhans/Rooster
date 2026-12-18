@@ -154,8 +154,13 @@ def _entrained_baseline(bed, wake, factor, step, rtol, atol, tau_w, tau_s, inert
     """Cached baseline extraction on the converged habitual prior cycle."""
     trace, _converged, _days = prior(bed, wake, factor, step, rtol, atol, tau_w, tau_s,
                                      inertia_hours)
+    orbit = _orbit_samples(trace)
+    # The cached orbit is shared by every caller of this (bed, wake, config)
+    # key: freeze it read-only so a caller cannot silently mutate future
+    # computations for every profile sharing the cache.
+    orbit.flags.writeable = False
     return EntrainedBaseline(cbtmin_local_hour=_crossing_hour(trace, bed, wake, factor),
-                             orbit=_orbit_samples(trace))
+                             orbit=orbit)
 
 
 def _habit_profile(profile):
