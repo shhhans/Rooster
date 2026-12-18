@@ -1,10 +1,11 @@
 """Opportunities, forecasts, and observations never share a semantic label."""
+import math
 from datetime import timedelta
 from .normalize import dt, interval, stamp, merge
 from .ump import (MODE_BPRIME, advance_ump, alertness_impairment, cliff_analysis,
                   initial_ump_state, kernel_label, latency_band, local_clock_hours,
                   sleep_latency_minutes, soft_feasibility_score,
-                  spontaneous_sleep_duration_hours)
+                  spontaneous_sleep_duration_hours, wrap_pm12)
 
 
 def forecast_sleep(blocks, config):
@@ -28,7 +29,7 @@ def sleep_hours(records, start, end):
 
 
 def soft_metrics_row(state, *, onset_utc, end_utc, phase_offset_hours, home_timezone,
-                     mode=MODE_BPRIME, with_alertness=True):
+                     mode=MODE_BPRIME, with_alertness=True, melatonin_phase_shift_hours=0.0):
     """Single shared builder for the continuous UMP/Vital-Lopez soft metrics.
 
     Both :func:`sleep_expectation` (one planned block) and the planning-layer
@@ -38,7 +39,12 @@ def soft_metrics_row(state, *, onset_utc, end_utc, phase_offset_hours, home_time
     ``state`` is an ``(S_ms, d)`` UMP kernel state at ``onset_utc``;
     ``phase_offset_hours`` is the internal circadian offset delta_phi in the
     ``home_timezone`` evaluation frame (the caller matches oscillator state
-    and clock instant). Field semantics:
+    and clock instant). ``melatonin_phase_shift_hours`` is the exogenous-
+    melatonin chronobiotic contribution to delta_phi at the evaluated onset
+    (the dose-channel phase shift the pipeline/planning computed from the
+    supplied ``melatonin_doses``); the two offsets combine into the single
+    circadian phase that drives SOL, natural duration, truncation gap and the
+    bifurcation margins. Field semantics:
 
     - ``unfilled_plan_hours``: planned window longer than the predicted natural
       sleep -- plan time that natural sleep cannot fill;
@@ -53,22 +59,31 @@ def soft_metrics_row(state, *, onset_utc, end_utc, phase_offset_hours, home_time
     end = dt(end_utc)
     if end <= start:
         raise ValueError('invalid sleep block interval')
+    if not isinstance(melatonin_phase_shift_hours, (int, float)) or \
+            isinstance(melatonin_phase_shift_hours, bool) or \
+            not math.isfinite(melatonin_phase_shift_hours):
+        raise ValueError('melatonin_phase_shift_hours must be a finite number')
+    melatonin_phase_shift_hours = float(melatonin_phase_shift_hours)
+    if melatonin_phase_shift_hours == 0.0:
+        combined_phase = phase_offset_hours
+    else:
+        combined_phase = wrap_pm12(phase_offset_hours + melatonin_phase_shift_hours)
     onset_clock = local_clock_hours(start, home_timezone=home_timezone)
     planned_hours = (end - start).total_seconds() / 3600.0
     latency = sleep_latency_minutes(state, clock_hours=onset_clock,
-                                    phase_offset_hours=phase_offset_hours)
+                                    phase_offset_hours=combined_phase)
     natural = spontaneous_sleep_duration_hours(state, onset_clock_hours=onset_clock,
-                                               phase_offset_hours=phase_offset_hours,
+                                               phase_offset_hours=combined_phase,
                                                mode=mode)
     cliff = cliff_analysis(state, state_clock_hours=onset_clock,
                            planned_onset_clock_hours=onset_clock,
-                           phase_offset_hours=phase_offset_hours, mode=mode)
+                           phase_offset_hours=combined_phase, mode=mode)
     row = {
         'sleep_latency_minutes': latency,
         'latency_band': latency_band(latency),
         'soft_score': soft_feasibility_score(latency),
         'alertness_ms': alertness_impairment(state[0], state[1], onset_clock,
-                                             phase_offset_hours=phase_offset_hours),
+                                             phase_offset_hours=combined_phase),
         'spontaneous_sleep_duration_hours': natural,
         'planned_hours': planned_hours,
         'unfilled_plan_hours': (max(0.0, planned_hours - natural)
@@ -80,6 +95,7 @@ def soft_metrics_row(state, *, onset_utc, end_utc, phase_offset_hours, home_time
         'cliff_side': cliff['cliff_side'],
         'onset_clock_hours': onset_clock,
         'phase_offset_hours': phase_offset_hours,
+        'melatonin_phase_shift_hours': melatonin_phase_shift_hours,
         'kernel': kernel_label(mode),
     }
     if not with_alertness:
@@ -88,7 +104,7 @@ def soft_metrics_row(state, *, onset_utc, end_utc, phase_offset_hours, home_time
 
 
 def sleep_expectation(block_start_utc, block_end_utc, *, state=None, phase_offset_hours=0.0,
-                      home_timezone='UTC', mode=MODE_BPRIME):
+                      home_timezone='UTC', mode=MODE_BPRIME, melatonin_phase_shift_hours=0.0):
     """UMP/Vital-Lopez physiological expectation for one planned sleep block.
 
     Continuous, serializable counterpart of the legacy latency/early-minute
@@ -97,9 +113,14 @@ def sleep_expectation(block_start_utc, block_end_utc, *, state=None, phase_offse
     and truncation-deficit gaps against the planned window, and the
     bifurcation (cliff) margin around the planned onset. ``state`` is an
     ``(S_ms, d)`` UMP kernel state and defaults to the well-rested prior.
+    ``melatonin_phase_shift_hours`` folds the exogenous-melatonin chronobiotic
+    phase contribution (computed for the supplied oral doses by the pipeline
+    phase channel) into the circadian phase of every evaluation; the row
+    reports it separately.
     """
     if state is None:
         state = initial_ump_state()
     return soft_metrics_row(tuple(state), onset_utc=block_start_utc, end_utc=block_end_utc,
                             phase_offset_hours=phase_offset_hours,
-                            home_timezone=home_timezone, mode=mode, with_alertness=False)
+                            home_timezone=home_timezone, mode=mode, with_alertness=False,
+                            melatonin_phase_shift_hours=melatonin_phase_shift_hours)

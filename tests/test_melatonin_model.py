@@ -387,7 +387,7 @@ def test_invalid_inputs_are_explicit_errors():
     with pytest.raises(ValueError, match='non-empty strings'):
         api.compute_melatonin(start_utc=iso(START), end_utc=iso(END), grid_utc=grid,
                               light_lux=[0.0] * 5, light_provenance=[''] * 5)
-    with pytest.raises(ValueError, match='oral dose events'):
+    with pytest.raises(ValueError, match='exactly'):
         api.compute_melatonin(start_utc=iso(START), end_utc=iso(END), grid_utc=grid,
                               light_lux=[0.0] * 5, light_provenance=['observed'] * 5,
                               dose_events=[{'id': 'dose-1', 'amount_mg': 3}])
@@ -504,12 +504,25 @@ def test_zero_h3_checkpoint_is_dropped_and_recorded_on_every_resume():
     for key in ('x', 'xc', 'n', 'H1', 'H2'):
         assert resumed['trace'][-1][key] == reference['trace'][-1][key]
     assert resumed['final_checkpoint']['checkpoint_hash'] == reference['final_checkpoint']['checkpoint_hash']
-    with pytest.raises(ValueError, match='H3'):
-        api.compute_melatonin(start_utc=iso(resume_start),
-                              end_utc=iso(resume_start + timedelta(hours=2)),
-                              grid_utc=[iso(mark) for mark in grid], light_lux=[0.0, 0.0],
-                              light_provenance=['observed', 'observed'],
-                              checkpoint=dict(base['final_checkpoint'], H3=1.0))
+    # A checkpoint carrying residual H3 now resumes the oral compartment
+    # (previously the endogenous-only mode rejected any nonzero H3): the
+    # residual decays into plasma exactly as the dose-mode closed form says.
+    dosed_checkpoint = dict(base['final_checkpoint'], H3=1.0)
+    resumed_oral = api.compute_melatonin(start_utc=iso(resume_start),
+                                         end_utc=iso(resume_start + timedelta(hours=2)),
+                                         grid_utc=[iso(mark) for mark in grid], light_lux=[0.0, 0.0],
+                                         light_provenance=['observed', 'observed'],
+                                         checkpoint=dosed_checkpoint)
+    from app.sleep_model.melatonin import PICO_MOLAR_PER_MG
+    import math as _math
+    rates = melatonin_module.melatonin_configuration()
+    hours = [(dt_of(row['time_utc']) - resume_start).total_seconds() / 3600.0
+             for row in resumed_oral['trace']]
+    for row, hour in zip(resumed_oral['trace'], hours):
+        assert row['H3'] == pytest.approx(1.0 * _math.exp(-rates['betaAP'] * hour),
+                                          rel=1e-6, abs=1e-9)
+        assert row['H2'] > 0.0
+    assert resumed_oral['final_checkpoint']['H3'] > 0.0
 
 
 # ---------------------------------------------------------------------------

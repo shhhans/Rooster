@@ -68,6 +68,14 @@ _Avoid_: Sleep pressure, fatigue score
 The CBTmin local hour and limit cycle that the same Forger99 oscillator used by the habit initialization settles on under a profile's habitual sleep hours and home light prior (`app/sleep_model/entrainment.py`). It anchors the kernel's `delta_phi`: zero on the baseline orbit for any habitual schedule without travel or phase shift, classic jet-lag lead/lag (eastward negative, westward positive) after a real relocation or light shift.
 _Avoid_: Hard-coded 03:30 anchor, measured CBTmin
 
+**Circadian Intervention**:
+A deliberate, user-initiated input intended to shift the circadian system rather than mask sleepiness, such as timed bright or dim light or exogenous melatonin taken ahead of the target bedtime. Rooster models such interventions only through their chronobiotic phase-shifting effect on the internal clock, with fixed population pharmacokinetics; it never models acute sedation, never recommends or optimizes doses, and treats any dose record as user-provided fact on the **Timeline**.
+_Avoid_: Sleeping pill, sedative, acute hypnotic, sleep aid
+
+**Phase Shift**:
+The displacement of an internal circadian event (such as the core-body-temperature minimum or the evening melatonin rise) earlier or later in clock time relative to its unperturbed timing. A shift earlier is an advance (the internal clock runs ahead of local time); a shift later is a delay (the internal clock lags). Cross-timezone travel, light exposure, and **Circadian Intervention**s all express themselves through these same two directions, read against the **Entrained Baseline**.
+_Avoid_: Jet lag (the travel condition itself), time-zone change, rescheduling
+
 **Soft Feasibility**:
 The continuous, published-equation view of **Sleep Feasibility**: predicted onset latency in minutes, spontaneous sleep duration, the unfilled-plan gap (`unfilled_plan_hours`: plan beyond natural sleep) versus the truncation deficit (`truncation_deficit_hours`: natural sleep lost to duty truncation), and the bifurcation (cliff) margin around each planned onset -- graded into structured soft advisories (`soft_issues`) with a composite status, reported alongside the legacy hard-threshold issues without replacing them.
 _Avoid_: Binary feasibility, pass/fail check

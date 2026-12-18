@@ -55,8 +55,10 @@ calibration population. The product path anchors delta_phi on the profile's
 own entrained equilibrium CBTmin (``app.sleep_model.entrainment``), so any
 habitual schedule without travel or light shift reports ``delta_phi = 0`` and
 runs the paper model verbatim; real relocations/shifts tilt ``delta_phi``
-away from zero with the classic jet-lag sign. No oral melatonin input
-(``H3``) is modeled in this round.
+away from zero with the classic jet-lag sign. The exogenous-melatonin channel
+(Breslow13 oral ``H3`` doses) contributes an additional chronobiotic shift
+that is summed into ``delta_phi`` when the caller supplies doses; no acute
+hypnotic melatonin effect is ever modeled.
 """
 import math
 from datetime import datetime, timedelta
@@ -163,6 +165,11 @@ def local_clock_hours(instant, *, home_timezone='UTC'):
 def _wrap_pm12(hours):
     """Wrap an hour count into (-12, +12]."""
     return ((hours + 12.0) % 24.0) - 12.0
+
+
+#: Public alias of the kernel's phase-offset wrap convention, shared with the
+#: exogenous-melatonin phase channel so every delta_phi consumer wraps alike.
+wrap_pm12 = _wrap_pm12
 
 
 def _baseline_orbit_hour(x, xc, baseline):

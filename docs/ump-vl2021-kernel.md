@@ -5,7 +5,9 @@ equations, the two deliberate deviations from the printed supplementary
 material, the circadian phase anchoring, and the soft-feasibility contract.
 
 All outputs are model calculations, not clinical fatigue or fitness judgments.
-No oral melatonin dose (`H3`) is modeled in this round.
+Oral melatonin doses (``melatonin_doses``) contribute only the Breslow13
+chronobiotic phase shift through the exogenous ``H3`` channel; no acute
+hypnotic effect is modeled.
 
 ## 1. Sources
 

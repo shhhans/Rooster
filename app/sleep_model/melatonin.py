@@ -1,4 +1,5 @@
-"""Opt-in endogenous-only Breslow13 melatonin component.
+"""Opt-in Breslow13 melatonin component: endogenous core plus the exogenous
+oral dose (``H3``) chronobiotic phase-shift channel.
 
 A small Rooster-owned transcription of the pinned MIT-licensed ``Breslow13``
 class of ``app/sleep_model/sources/circadian/models.py.txt`` (upstream
@@ -32,11 +33,18 @@ Phillips AJK, Huang JM, St. Hilaire MA, Klerman EB, "A Mathematical Model of
 the Circadian Phase-Shifting Effects of Exogenous Melatonin", Journal of
 Biological Rhythms 28(1):79-89 (2013), doi:10.1177/0748730412468081.
 
-Endogenous-only mode: the published equations with the exogenous dose input
-held identically at zero. The oral compartment ``H3`` is identically zero and
-oral-dose events are rejected, never ignored. Five active states
-``(x, xc, n, H1, H2)`` are exposed; the oscillator is independent of the
-Forger99 state used by the legacy sleep model.
+Endogenous mode: the published equations with no dose input. The oral
+compartment ``H3`` is identically zero and the five active states
+``(x, xc, n, H1, H2)`` evolve exactly as before; the oscillator is
+independent of the Forger99 state used by the legacy sleep model. With oral
+dose events the sixth state ``H3`` (oral absorption site, pM) becomes active:
+each dose applies an instantaneous bolus ``eps * D_mg * 1e9 / (Mw * V_blood)``
+to ``H3`` at the dose instant (piecewise integration, so the solver never
+steps across an impulse), and ``H3`` feeds plasma via the published
+``dH2/dt = betaIP*H1 - betaCP*H2 + betaAP*H3``. Oral doses model **only** the
+Breslow13 chronobiotic phase shift (``H3 -> H2 -> M(H2)`` perturbing the
+limit-cycle oscillator); no acute hypnotic effect (no sleep-onset threshold
+or arousal change) is modeled anywhere.
 
 Documented deviations from the printed paper (the pinned numerical RHS and its
 conversions are the executable contract):
@@ -54,15 +62,34 @@ conversions are the executable contract):
   the indexed paper Table 2 prints ``1.0442e-3``; the pinned numerical version
   is preserved and the mismatch is reported in the result provenance;
 * the paper prints second-based labels for some Process L/phase-shape entries
-  that do not establish the source's mixed time conventions.
+  that do not establish the source's mixed time conventions;
+* the oral (``H3``) path implements the melatonin receptor coupling with a
+  **plus** sign (``+eta*M``, ``+xi*M``): the pinned source and the paper print
+  minus signs, which simulate a melatonin PRC antiphase to the paper's own
+  Figures 4-5 (advance/delay sides swapped around the same crossover ~1 h
+  after modeled synthesis onset) and make an evening dose act in the same
+  direction as evening light, contradicting the paper narrative ("exogenous
+  melatonin has the opposite effect" to light). The flipped sign reproduces
+  the published PRC direction. Endogenous behavior is unaffected: plasma
+  ``H2`` stays orders of magnitude below ``Hsat`` without doses, so ``M`` is
+  negligible there and the five-state endogenous RHS keeps the pinned minus
+  signs verbatim;
+* the oral dose input applies the full absorbed amount as an instantaneous
+  bolus at the dose instant (the paper's protocol uses a finite absorption
+  profile), so plasma peaks are higher and earlier than the published curves
+  while the peak TIME and the saturation duration match the published
+  narrative.
 
 No literal paper reproduction and no biological validation is claimed: this is
 a coupled model built from research protocols and population defaults, not a
 personal melatonin assay, clinical assessment, or dosing recommendation. The
 model produces no saliva concentration, and its phase diagnostics are modeled
-synthesis crossings — never a measured DLMO.
+synthesis crossings — never a measured DLMO. Dose inputs are a modeling
+channel, never a recommendation: the model does not suggest, optimize, or
+evaluate doses for the user.
 """
 import math
+from bisect import bisect_right
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
@@ -100,6 +127,23 @@ MELATONIN_DEFAULTS = {
     'max_step_minutes': 15.0, 'rtol': 1e-8, 'atol': 1e-10,
 }
 
+# Exogenous oral-dose channel population defaults (Breslow et al. 2013 Table 2
+# and Methods; standard adult blood volume, Nadler et al. 1962). These are
+# population constants of the dose channel, not per-person parameters, and are
+# reported in the result provenance verbatim.
+ORAL_BIOAVAILABILITY = 0.10          # eps, first-pass hepatic survival fraction
+BLOOD_VOLUME_LITERS = 5.0            # V_blood, accepted average adult volume
+MELATONIN_MOLAR_MASS_G_PER_MOL = 232.278   # Mw
+ORAL_DOSE_MAX_MG = 10.0              # accepted input bound (0 < dose_mg <= 10)
+#: Instantaneous H3 bolus per mg of oral dose: eps * 1e9 / (Mw * V_blood)
+#: (mg -> pmol via 1e9, distributed over V_blood liters) ~ 86103.72 pM/mg.
+PICO_MOLAR_PER_MG = (ORAL_BIOAVAILABILITY * 1e9
+                     / (MELATONIN_MOLAR_MASS_G_PER_MOL * BLOOD_VOLUME_LITERS))
+
+EXOGENOUS_BOUNDARY = ('only the Breslow13 chronobiotic phase shift is modeled for oral doses; '
+                      'no acute hypnotic effect (no sleep-onset threshold or arousal change) '
+                      'is modeled, and doses are never recommended')
+
 # Pinned numerical initialization (not a measured person-specific state).
 DEFAULT_INITIAL_STATE = (-0.219, -1.22, 0.519, 0.0, 0.0)
 
@@ -111,6 +155,7 @@ MELATONIN_UNITS = {
     'n': 'dimensionless fraction of activated retinal photoreceptors in [0, 1]',
     'H1': 'pmol/L (pM) endogenous pineal melatonin concentration',
     'H2': 'pmol/L (pM) plasma melatonin concentration',
+    'H3': 'pmol/L (pM) oral-dose absorption-site concentration (0 without doses)',
     'A': 'pM/hour endogenous synthesis drive',
     'B': 'dimensionless photopic light drive (model convention)',
     'M': 'dimensionless melatonin receptor drive (model convention)',
@@ -132,6 +177,14 @@ DEVIATIONS = (
     'indexed paper Table 2 value 1.0442e-3; the pinned numerical version is preserved and reported',
     'the paper prints second-based labels for some Process L/phase-shape entries that do not '
     'establish the source mixed time conventions',
+    'oral (H3) path melatonin receptor coupling is +eta*M / +xi*M: the pinned source and the '
+    'paper print minus signs, which simulate a melatonin PRC antiphase to the paper Figures 4-5 '
+    '(advance/delay sides swapped around the same crossover ~1 h after modeled synthesis onset) '
+    'and make an evening dose act like evening light, contradicting the paper narrative; the '
+    'flipped sign reproduces the published direction and leaves the endogenous path '
+    '(H2 << Hsat) numerically unaffected',
+    'the oral dose input applies an instantaneous bolus at the dose instant instead of the '
+    'published finite absorption profile',
     'no literal paper reproduction and no biological validation is claimed',
 )
 
@@ -199,7 +252,7 @@ def melatonin_model_config_hash(config):
 
 
 # ---------------------------------------------------------------------------
-# Pinned endogenous-only right-hand side.
+# Pinned five-state endogenous right-hand side (the zero-dose executable contract).
 # ---------------------------------------------------------------------------
 
 def alpha(lux, config):
@@ -257,8 +310,13 @@ def synthesis_drive(phi, config):
 def rhs(t, state, lux, config):
     """Derivative of the five active states ``(x, xc, n, H1, H2)``.
 
-    The oral compartment ``H3`` is identically zero, so the plasma influx term
-    ``betaAP*H3`` is absent and ``dH2/dt = betaIP*H1 - betaCP*H2``.
+    The pinned endogenous right-hand side, verbatim. The plasma influx term
+    ``betaAP*H3`` is absent and the melatonin receptor coupling keeps the
+    pinned (printed) ``-eta*M`` / ``-xi*M`` signs: without doses ``H2`` stays
+    orders of magnitude below ``Hsat``, so ``M`` is negligible and the sign is
+    numerically irrelevant on this path. This function is the zero-dose
+    executable contract and must remain byte-compatible with the pre-dose
+    build.
     """
     x, xc, n, H1, H2 = (float(value) for value in state)
     activation = alpha(lux, config)
@@ -275,6 +333,37 @@ def rhs(t, state, lux, config):
         60.0 * (activation * (1.0 - n) - config['beta'] * n),
         -config['betaIP'] * H1 + A * (1.0 - config['m'] * B) * guard,
         config['betaIP'] * H1 - config['betaCP'] * H2,
+    ])
+
+
+def rhs_oral(t, state, lux, config):
+    """Derivative of the six states ``(x, xc, n, H1, H2, H3)`` with the oral
+    compartment (the paper's Equations 4-5, 8-9).
+
+    Shares the pinned algebra of :func:`rhs` except for the two documented
+    oral-path items (see ``DEVIATIONS``): the plasma influx term
+    ``+ betaAP * H3`` and the melatonin receptor coupling implemented with a
+    **plus** sign (``+eta*M`` / ``+xi*M``). The pinned print's minus signs
+    simulate a melatonin PRC antiphase to the paper's own Figures 4-5; the
+    flipped sign reproduces the published direction. With ``H3 == 0`` and
+    endogenous-scale ``H2`` this reduces to :func:`rhs` to far below solver
+    tolerance.
+    """
+    x, xc, n, H1, H2, H3 = (float(value) for value in state)
+    activation = alpha(lux, config)
+    B = light_drive(x, xc, n, lux, config)
+    gamma_term = config['gamma'] * (x / 3.0 + 4.0 / 3.0 * x ** 3 - 256.0 / 105.0 * x ** 7)
+    tauc_term = (24.0 / (config['f'] * config['tauc'])) ** 2 + config['K'] * B
+    M = melatonin_drive(H2, config)
+    guard = suppression_guard(H1, B, config)
+    A = synthesis_drive(phase(x, xc), config)
+    return np.array([
+        (1.0 / config['kappa']) * (xc + gamma_term + B + config['eta'] * M),
+        (1.0 / config['kappa']) * (B * xc / 3.0 - x * tauc_term + config['xi'] * M),
+        60.0 * (activation * (1.0 - n) - config['beta'] * n),
+        -config['betaIP'] * H1 + A * (1.0 - config['m'] * B) * guard,
+        config['betaIP'] * H1 - config['betaCP'] * H2 + config['betaAP'] * H3,
+        -config['betaAP'] * H3,
     ])
 
 
@@ -407,18 +496,107 @@ def _validate_light(lux_samples, provenance_samples):
     return luxes, labels
 
 
+def _validated_doses(dose_events, start, end):
+    """Validate dose events and apply the documented deterministic rules.
+
+    Per dose: a mapping with exactly ``{'time_utc', 'dose_mg'}``; ``dose_mg`` a
+    finite number (never bool) with ``0 < dose_mg <= 10.0``; ``time_utc`` a
+    parseable timezone-aware instant. Doses are sorted by instant, doses at
+    the same instant are merged into one bolus by summation (a timezone-offset
+    spelling of the same instant merges too), and doses outside the integration
+    window ``[start, end]`` are filtered out and counted. Returns
+    ``(applied, summary)`` where ``applied`` is the ordered
+    ``[(instant, dose_mg), ...]`` list inside the window (doses at the window
+    end are applied: they belong to the body at that instant and to any
+    checkpoint resumed from it).
+    """
+    empty_summary = {'applied_count': 0, 'applied_total_mg': 0.0, 'merged_same_instant_count': 0,
+                     'ignored_outside_window': {'count': 0, 'total_dose_mg': 0.0}}
+    if dose_events is None:
+        return [], empty_summary
+    if isinstance(dose_events, dict) or not isinstance(dose_events, (list, tuple)):
+        raise TypeError('melatonin dose_events must be a list of '
+                        "{'time_utc', 'dose_mg'} mappings")
+    parsed = []
+    for index, item in enumerate(dose_events):
+        if not isinstance(item, dict):
+            raise TypeError('melatonin dose event ' + str(index) + ' must be a mapping')
+        keys = set(item)
+        missing = sorted({'time_utc', 'dose_mg'} - keys)
+        extra = sorted(keys - {'time_utc', 'dose_mg'})
+        if missing or extra:
+            detail = []
+            if missing:
+                detail.append('missing ' + ','.join(missing))
+            if extra:
+                detail.append('unknown ' + ','.join(extra))
+            raise ValueError('melatonin dose event ' + str(index) + ' must have exactly '
+                             "{'time_utc', 'dose_mg'}: " + '; '.join(detail))
+        value = item['dose_mg']
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError('melatonin dose event ' + str(index)
+                            + ' dose_mg must be a number (bool is not a dose)')
+        if not math.isfinite(value):
+            raise ValueError('melatonin dose event ' + str(index) + ' dose_mg must be finite')
+        if not 0 < value <= ORAL_DOSE_MAX_MG:
+            raise ValueError('melatonin dose event ' + str(index) + ' dose_mg must satisfy '
+                             '0 < dose_mg <= ' + str(ORAL_DOSE_MAX_MG))
+        raw_time = item['time_utc']
+        try:
+            instant = dt(raw_time)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError('melatonin dose event ' + str(index)
+                             + ' time_utc is not a valid timezone-aware instant: '
+                             + str(type(raw_time).__name__) + ' ' + str(exc)) from None
+        parsed.append((instant, float(value)))
+    # Deterministic order; Python's sort is stable, so equal instants keep the
+    # caller's relative order before the summation merge.
+    parsed.sort(key=lambda pair: pair[0])
+    merged = {}
+    order = []
+    merged_count = 0
+    for instant, mg in parsed:
+        if instant in merged:
+            merged[instant] += mg
+            merged_count += 1
+        else:
+            merged[instant] = mg
+            order.append(instant)
+    applied = []
+    ignored_count = 0
+    ignored_mg = 0.0
+    for instant in order:
+        mg = merged[instant]
+        if start <= instant <= end:
+            applied.append((instant, mg))
+        else:
+            ignored_count += 1
+            ignored_mg += mg
+    summary = {'applied_count': len(applied),
+               'applied_total_mg': sum(mg for _instant, mg in applied),
+               'merged_same_instant_count': merged_count,
+               'ignored_outside_window': {'count': ignored_count, 'total_dose_mg': ignored_mg}}
+    return applied, summary
+
+
 def _initial_state_values(initial_state):
     if initial_state is None:
-        return list(DEFAULT_INITIAL_STATE), INITIALIZATION_LABEL
+        return list(DEFAULT_INITIAL_STATE), 0.0, INITIALIZATION_LABEL
+    h3 = 0.0
     if isinstance(initial_state, dict):
         missing = [key for key in ('x', 'xc', 'n', 'H1', 'H2') if key not in initial_state]
         if missing:
             raise ValueError('incomplete melatonin initial state: ' + ','.join(missing))
         values = [initial_state[key] for key in ('x', 'xc', 'n', 'H1', 'H2')]
+        if 'H3' in initial_state:
+            h3 = initial_state['H3']
     elif isinstance(initial_state, (list, tuple)):
-        if len(initial_state) != 5:
-            raise ValueError('melatonin initial state needs five values (x, xc, n, H1, H2)')
-        values = list(initial_state)
+        if len(initial_state) not in (5, 6):
+            raise ValueError('melatonin initial state needs five values (x, xc, n, H1, H2) '
+                             'or six with the oral H3')
+        values = list(initial_state[:5])
+        if len(initial_state) == 6:
+            h3 = initial_state[5]
     else:
         raise TypeError('melatonin initial state must be a mapping or a five-value sequence')
     numbers = []
@@ -428,11 +606,15 @@ def _initial_state_values(initial_state):
         if not math.isfinite(value):
             raise ValueError('non-finite melatonin initial state')
         numbers.append(float(value))
+    if isinstance(h3, bool) or not isinstance(h3, (int, float)):
+        raise TypeError('melatonin initial state H3 must be a number')
+    if not math.isfinite(h3) or h3 < 0:
+        raise ValueError('melatonin initial state H3 must be finite and nonnegative')
     if numbers[3] < 0 or numbers[4] < 0:
         raise ValueError('melatonin initial state requires nonnegative H1 and H2')
     if not 0 <= numbers[2] <= 1:
         raise ValueError('melatonin initial state requires n in [0, 1]')
-    return numbers, 'caller supplied initial state'
+    return numbers, float(h3), 'caller supplied initial state'
 
 
 def _checkpoint_state(checkpoint):
@@ -447,11 +629,23 @@ def _checkpoint_state(checkpoint):
         if not math.isfinite(value):
             raise ValueError('non-finite melatonin checkpoint state')
         values.append(float(value))
-    return values
+    h3 = 0.0
+    if 'H3' in checkpoint:
+        value = checkpoint['H3']
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError('melatonin checkpoint H3 must be a number')
+        if not math.isfinite(value) or value < 0:
+            raise ValueError('melatonin checkpoint H3 must be finite and nonnegative')
+        h3 = float(value)
+    return values, h3
 
 
-def _make_checkpoint(values, at, window_start, config_hash, light_hash):
+def _make_checkpoint(values, at, window_start, config_hash, light_hash, h3=None):
     state = {'x': values[0], 'xc': values[1], 'n': values[2], 'H1': values[3], 'H2': values[4]}
+    if h3 is not None:
+        # Oral mode: the sixth state rides in the checkpoint (and its identity
+        # hash) so a resume continues the residual oral compartment exactly.
+        state['H3'] = h3
     checkpoint = dict(state)
     checkpoint.update({
         'at_utc': stamp(at),
@@ -483,7 +677,9 @@ def integrate(grid_hours, light_per_interval, initial, config):
     Returns the state at every grid point. A solver that cannot integrate
     raises ``ArithmeticError`` with the solver message (the convention of the
     existing circadian module); domain problems of the exposed states are
-    reported by the caller as validity markers, never clamped.
+    reported by the caller as validity markers, never clamped. This is the
+    pinned five-state zero-dose path and must remain byte-compatible with the
+    pre-dose build.
     """
     states = [np.array(initial, dtype=float)]
     current = np.array(initial, dtype=float)
@@ -498,6 +694,54 @@ def integrate(grid_hours, light_per_interval, initial, config):
             raise ArithmeticError('melatonin integration failed: ' + solution.message)
         current = solution.y[:, -1]
         states.append(current)
+    return states
+
+
+def integrate_oral(grid_hours, light_per_interval, initial, config, dose_boluses):
+    """Six-state grid integration with instantaneous ``H3`` boluses.
+
+    ``dose_boluses`` is an ordered ``[(hour, pM), ...]`` list (hours on the
+    same origin as ``grid_hours``, pM = ``PICO_MOLAR_PER_MG * dose_mg``).
+    The solver is restarted at every dose instant (segment integration), so no
+    solver step ever spans an impulse: the state is integrated up to the dose
+    instant, the bolus is added to ``H3`` at that instant, and integration
+    continues. Light is piecewise constant per grid interval (the interval's
+    left-edge value governs any dose segment inside it), matching
+    :func:`integrate`. Returns the six-state vector at every grid point
+    (post-bolus at instants carrying a dose).
+    """
+    bolus_at = {}
+    for hour, pM in dose_boluses:
+        bolus_at[hour] = bolus_at.get(hour, 0.0) + pM
+    grid_set = set(grid_hours)
+    events = sorted(grid_set | set(bolus_at))
+    if events[0] != grid_hours[0] or events[-1] != grid_hours[-1]:
+        raise ValueError('melatonin dose events outside the integration window')
+    current = np.array(initial, dtype=float)
+    opening_bolus = bolus_at.get(events[0], 0.0)
+    if opening_bolus:
+        current[5] += opening_bolus
+    states = [current.copy()]
+    for left, right in zip(events, events[1:]):
+        span = right - left
+        if span <= 0:
+            raise ValueError('melatonin integration events must be strictly increasing')
+        index = bisect_right(grid_hours, left) - 1
+        index = min(max(index, 0), len(grid_hours) - 2)
+        lux = light_per_interval[index]
+        solution = solve_ivp(lambda t, s: rhs_oral(t, s, lux, config), (0.0, span), current,
+                             method='DOP853', rtol=config['rtol'], atol=config['atol'],
+                             max_step=config['max_step_minutes'] / 60.0)
+        if not solution.success or not np.all(np.isfinite(solution.y)):
+            raise ArithmeticError('melatonin integration failed: ' + solution.message)
+        current = solution.y[:, -1].copy()
+        bolus = bolus_at.get(right, 0.0)
+        if bolus:
+            current[5] += bolus
+        if right in grid_set:
+            states.append(current.copy())
+    if len(states) != len(grid_hours):
+        raise ValueError('melatonin oral integration lost a grid point')
     return states
 
 
@@ -647,7 +891,8 @@ def interval_summaries(trace, requests, start, end, provenance, crossings=None):
 def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_provenance=None,
                        initial_state=None, checkpoint=None, config=None, dose_events=None,
                        summaries=None, crossings=False, light_prefix=None, identity_light=None):
-    """Full endogenous-only Breslow13 computation over an explicit window.
+    """Full Breslow13 computation over an explicit window, with the optional
+    exogenous oral-dose (``H3``) chronobiotic phase-shift channel.
 
     ``grid_utc`` must be strictly increasing and cover ``[start_utc, end_utc]``
     exactly (default: the UTC minute grid with both endpoints included).
@@ -655,16 +900,28 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     interval (``len(light_lux) == len(grid_utc) - 1``), piecewise constant per
     interval, with per-sample provenance labels.
 
-    ``dose_events``: any non-empty value raises — the endogenous-only mode has
-    no oral input and the oral compartment ``H3`` stays identically zero.
+    ``dose_events``: optional list of ``{'time_utc', 'dose_mg'}`` oral dose
+    events. ``dose_mg`` must satisfy ``0 < dose_mg <= 10`` (finite number,
+    never a bool); ``time_utc`` must be a parseable timezone-aware instant.
+    Deterministic handling: sorted by instant, same-instant doses merged into
+    one bolus by summation, doses outside ``[start_utc, end_utc]`` filtered
+    and counted. Each applied dose adds the instantaneous bolus
+    ``eps * dose_mg * 1e9 / (Mw * V_blood) ~ 86103.72 pM/mg`` to the sixth
+    state ``H3`` at its own instant (segment integration, so no solver step
+    spans an impulse). Oral doses model **only** the Breslow13 chronobiotic
+    phase shift (``H3 -> H2 -> M(H2)``); no acute hypnotic effect is modeled.
+    Without doses (or when every dose falls outside the window) the run is
+    byte-identical to the endogenous-only build and ``H3`` stays identically
+    zero.
 
-    ``checkpoint``: an optional five-state checkpoint; its identity (model
-    version, config hash, source pin, ``at_utc`` and the light-prefix hash) is
-    verified, and a resume must start exactly at the checkpoint instant. The
-    caller may re-supply the consumed light prefix (``light_prefix``) for
-    explicit re-verification — it is canonicalized over the checkpoint's
-    **consumed span** ``[window_start_utc, at_utc)`` and compared with the
-    stored ``light_prefix_hash``; when it is omitted the stored hash is
+    ``checkpoint``: an optional five-state checkpoint (a six-state checkpoint
+    additionally carries ``H3``); its identity (model version, config hash,
+    source pin, ``at_utc`` and the light-prefix hash) is verified, and a
+    resume must start exactly at the checkpoint instant. The caller may
+    re-supply the consumed light prefix (``light_prefix``) for explicit
+    re-verification — it is canonicalized over the checkpoint's **consumed
+    span** ``[window_start_utc, at_utc)`` and compared with the stored
+    ``light_prefix_hash``; when it is omitted the stored hash is
     authoritative and only state, config, version and ``at_utc`` are
     re-verified. ``identity_light`` supplies the canonical light series used
     for the new checkpoint's identity (the caller's own samples by default).
@@ -682,28 +939,29 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     ``crossings`` key is always present and empty when crossings were not
     requested or none fell inside the interval.
 
-    Returns the five state traces, units, validity, assumptions, provenance,
-    initial/final checkpoints, the requested interval summaries and — strictly
-    opt-in — the modeled synthesis phase crossings (trajectory-wide; the
-    per-summary lists are filtered copies of it). Never a saliva concentration
-    and never a DLMO.
+    Returns the six state traces (``H3`` identically zero without doses),
+    units, validity, assumptions, provenance, initial/final checkpoints, the
+    requested interval summaries and — strictly opt-in — the modeled synthesis
+    phase crossings (trajectory-wide; the per-summary lists are filtered
+    copies of it). Never a saliva concentration and never a DLMO.
     """
     declared = _is_declared_experiment_configuration(config)
     resolved = melatonin_configuration(config)
     if resolved['a'] == 0 and not declared:
         raise ValueError('a=0 is only permitted for the declared analytic-clearance experiment channel')
-    if dose_events:
-        raise ValueError('oral dose events are not supported in endogenous-only mode')
     start = dt(start_utc)
     end = dt(end_utc)
     if end <= start:
         raise ValueError('melatonin window must have end_utc after start_utc')
+    applied_doses, dose_summary = _validated_doses(dose_events, start, end)
     grid = default_grid(start, end) if grid_utc is None else _validate_grid(grid_utc, start, end)
     luxes, labels = _validate_light(light_lux, light_provenance)
     if len(luxes) != len(grid) - 1:
         raise ValueError('melatonin light_lux length must be len(grid_utc) - 1')
     assumptions = [
-        'endogenous-only mode: the oral compartment H3 is identically zero and oral events are rejected',
+        'oral dose events model only the Breslow13 chronobiotic phase shift '
+        '(H3 bolus at the dose instant, plasma influx, receptor drive); '
+        'no acute hypnotic effect is modeled and doses are never recommended',
         'no saliva concentration is produced by this model',
         'SynOn/SynOff are modeled synthesis phase diagnostics, not a measured DLMO',
         'photopic lux approximates circadian-effective retinal light; it is not a melatonin assay',
@@ -714,6 +972,7 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     # --- identity and resume -------------------------------------------------
     config_hash = melatonin_model_config_hash(resolved)
     values = None
+    initial_h3 = 0.0
     initialization_label = INITIALIZATION_LABEL
     window_start = start
     stored_light_hash = None
@@ -728,16 +987,21 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
             raise ValueError('stale or incompatible melatonin checkpoint: source pin')
         if stamp(start) != checkpoint.get('at_utc'):
             raise ValueError('melatonin resume must start exactly at the checkpoint instant')
-        if 'H3' in checkpoint:
-            if checkpoint['H3'] != 0:
-                raise ValueError('endogenous-only mode requires H3 to be identically zero')
+        values, initial_h3 = _checkpoint_state(checkpoint)
+        if 'H3' in checkpoint and initial_h3 == 0.0:
             assumptions.append('external checkpoint carried H3=0; the oral compartment was dropped')
-        values = _checkpoint_state(checkpoint)
         initialization_label = 'resumed checkpoint (not a personal estimate)'
         window_start = dt(checkpoint.get('window_start_utc', checkpoint['at_utc']))
         stored_light_hash = checkpoint.get('light_prefix_hash')
     if values is None:
-        values, initialization_label = _initial_state_values(initial_state)
+        values, initial_h3, initialization_label = _initial_state_values(initial_state)
+
+    # The oral path activates only when a dose is applied inside the window or
+    # the initial state carries residual H3; otherwise the run is the pinned
+    # five-state endogenous path, byte-identical to the pre-dose build.
+    oral_mode = bool(applied_doses) or initial_h3 != 0.0
+    if not oral_mode:
+        assumptions.append('no doses applied: the oral compartment H3 stays identically zero')
 
     # --- light identity -------------------------------------------------------
     own_samples = [{'start_utc': stamp(grid[index]), 'light_lux': luxes[index],
@@ -759,13 +1023,24 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
 
     # --- integration ----------------------------------------------------------
     grid_hours = [(instant - start).total_seconds() / 3600 for instant in grid]
-    states = integrate(grid_hours, luxes, values, resolved)
+    if oral_mode:
+        dose_boluses = [((instant - start).total_seconds() / 3600.0,
+                         PICO_MOLAR_PER_MG * mg) for instant, mg in applied_doses]
+        states = integrate_oral(grid_hours, luxes, [values[0], values[1], values[2],
+                                                    values[3], values[4], initial_h3],
+                                resolved, dose_boluses)
+    else:
+        states = integrate(grid_hours, luxes, values, resolved)
 
     rows = []
     failures = []
     guard_activations = 0
     for index, state in enumerate(states):
-        x, xc, n, H1, H2 = (float(value) for value in state)
+        if oral_mode:
+            x, xc, n, H1, H2, H3 = (float(value) for value in state)
+        else:
+            x, xc, n, H1, H2 = (float(value) for value in state)
+            H3 = 0.0
         lux = luxes[index] if index < len(luxes) else luxes[-1]
         label = labels[index] if index < len(labels) else labels[-1]
         B = light_drive(x, xc, n, lux, resolved)
@@ -774,7 +1049,7 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
         A = synthesis_drive(phase(x, xc), resolved)
         if guard == 0:
             guard_activations += 1
-        for name, value in (('H1', H1), ('H2', H2), ('n', n)):
+        for name, value in (('H1', H1), ('H2', H2), ('H3', H3), ('n', n)):
             if not math.isfinite(value):
                 failures.append({'time_utc': stamp(grid[index]), 'state': name, 'value': value,
                                  'reason': 'non-finite exposed state'})
@@ -787,21 +1062,25 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
         rows.append({
             'time_utc': stamp(grid[index]),
             'elapsed_hours': grid_hours[index],
-            'x': x, 'xc': xc, 'n': n, 'H1': H1, 'H2': H2,
+            'x': x, 'xc': xc, 'n': n, 'H1': H1, 'H2': H2, 'H3': H3,
             'phase_rad': phase(x, xc),
             'A': A, 'B': B, 'M': M, 'suppression_guard': guard,
             'light_lux': lux, 'light_provenance': label,
         })
 
     # --- checkpoints ----------------------------------------------------------
+    final_h3 = rows[-1]['H3']
     final_values = [rows[-1]['x'], rows[-1]['xc'], rows[-1]['n'], rows[-1]['H1'], rows[-1]['H2']]
     light_hash = _light_prefix_hash(identity_rows)
     # The initial checkpoint consumed nothing: its light-prefix digest covers
     # its (empty) consumed span, while the final checkpoint's covers the
-    # window it actually consumed.
+    # window it actually consumed. Only the oral path carries H3, so a
+    # zero-dose checkpoint stays byte-identical to the pre-dose build.
     initial_checkpoint = _make_checkpoint(values, start, start, config_hash,
-                                          _light_prefix_hash([]))
-    final_checkpoint = _make_checkpoint(final_values, end, start, config_hash, light_hash)
+                                          _light_prefix_hash([]),
+                                          h3=initial_h3 if oral_mode else None)
+    final_checkpoint = _make_checkpoint(final_values, end, start, config_hash, light_hash,
+                                        h3=final_h3 if oral_mode else None)
 
     summary_provenance = {
         'model_version': MELATONIN_MODEL_VERSION,
@@ -820,7 +1099,8 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
             'status': 'partial' if failures else 'complete',
             'numerical_failures': failures,
             'guard_activations': guard_activations,
-            'nonnegative_concentrations': not any(item['state'] in ('H1', 'H2') for item in failures),
+            'nonnegative_concentrations': not any(item['state'] in ('H1', 'H2', 'H3')
+                                                  for item in failures),
             'state_domain_ok': not any(item['state'] == 'n' for item in failures),
             'finite_states': not any(item['reason'] == 'non-finite exposed state' for item in failures),
             'initialization': initialization_label,
@@ -840,6 +1120,14 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
             'deviations': list(DEVIATIONS),
             'initialization': initialization_label,
             'equation_source': 'sources/circadian/manifest.json',
+            'exogenous': {
+                'boundary': EXOGENOUS_BOUNDARY,
+                'population_defaults': {'oral_bioavailability': ORAL_BIOAVAILABILITY,
+                                        'blood_volume_liters': BLOOD_VOLUME_LITERS,
+                                        'molar_mass_g_per_mol': MELATONIN_MOLAR_MASS_G_PER_MOL},
+                'bolus_pM_per_mg': PICO_MOLAR_PER_MG,
+                'doses': dose_summary,
+            },
         },
         'trace': rows,
         'initial_checkpoint': initial_checkpoint,

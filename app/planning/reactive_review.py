@@ -12,6 +12,7 @@ from app.planning.scoring import burden
 from app.sleep_model.api import compute
 from app.sleep_model.contracts import VERSION as MODEL_VERSION
 from app.sleep_model.literature import entrained_baseline, sample_row_phase_offset
+from app.sleep_model.ump import wrap_pm12
 
 PRESSURE_ISSUES = {'sleep_onset_pressure_low', 'sleep_maintenance_pressure_low'}
 SOFT_INFEASIBLE_ISSUES = {
@@ -42,6 +43,20 @@ def _nearest_phase_offset(sampled_rows, at, *, eval_tz, baseline):
         row, instant, home_timezone=eval_tz, baseline=baseline, default=0.0)
 
 
+def _nearest_melatonin_shift(sampled_rows, at):
+    """Exogenous-melatonin chronobiotic shift at the row closest to ``at``.
+
+    Rows carry ``melatonin_phase_shift_hours`` only when the evaluation ran
+    with oral melatonin doses; without doses every row reads as 0.0 so the
+    combined offset degenerates to the Forger99-only value.
+    """
+    if not sampled_rows:
+        return 0.0
+    _instant, row = min(sampled_rows, key=lambda pair: abs((pair[0] - at).total_seconds()))
+    shift = row.get('melatonin_phase_shift_hours')
+    return float(shift) if isinstance(shift, (int, float)) else 0.0
+
+
 def _soft_feasibility(model, proposals, anchor):
     """Assess the UMP/Vital-Lopez soft layer with oscillator-matched deltas.
 
@@ -58,15 +73,21 @@ def _soft_feasibility(model, proposals, anchor):
     rows = [(dt(row['time_utc']), row) for row in (model.get('full_trace') or model.get('trace') or [])
             if row.get('x') is not None and row.get('xc') is not None]
     anchor_frame = _local_frame_at(snapshot['events'], anchor, home_timezone)
-    anchor_offset = _nearest_phase_offset(rows, anchor, eval_tz=anchor_frame, baseline=baseline)
+    anchor_forger = _nearest_phase_offset(rows, anchor, eval_tz=anchor_frame, baseline=baseline)
+    anchor_mel = _nearest_melatonin_shift(rows, anchor)
+    # Without doses (or where the shift is zero) the offset stays exactly the
+    # pre-dose value; the combined offset is wrapped only when a shift applies.
+    anchor_offset = anchor_forger if anchor_mel == 0.0 else wrap_pm12(anchor_forger + anchor_mel)
     offsets = {}
     proposal_timezones = {}
     for proposal in proposals:
         eval_tz = proposal.get('timezone') or _local_frame_at(
             snapshot['events'], dt(proposal['start_utc']), home_timezone)
         proposal_timezones[proposal['id']] = eval_tz
-        offsets[proposal['id']] = _nearest_phase_offset(
-            rows, dt(proposal['start_utc']), eval_tz=eval_tz, baseline=baseline)
+        forger = _nearest_phase_offset(rows, dt(proposal['start_utc']), eval_tz=eval_tz,
+                                       baseline=baseline)
+        mel = _nearest_melatonin_shift(rows, dt(proposal['start_utc']))
+        offsets[proposal['id']] = forger if mel == 0.0 else wrap_pm12(forger + mel)
     report = assess_soft_feasibility(
         proposals, anchor_utc=anchor, observed_sleep=model['actual_sleep'],
         phase_offset_hours=anchor_offset, proposal_phase_offsets=offsets,
@@ -81,7 +102,16 @@ def _clamped_proposals(future, anchor):
             for b in sorted(future, key=lambda b: dt(b['start_utc']))]
 
 
-def review(snapshot, blocks, window):
+def review(snapshot, blocks, window, melatonin_doses=None):
+    """Reactive review over ``window`` with an optional oral-melatonin dose list.
+
+    ``melatonin_doses`` (``[{'time_utc', 'dose_mg'}, ...]``) is passed through
+    to the physiological evaluation untouched: the dose-induced chronobiotic
+    phase shift drives the UMP soft-feasibility metrics (SOL, spontaneous
+    duration, truncation deficit, cliff margins) exactly as in the pipeline.
+    The review never generates, recommends, or optimizes doses, and no
+    timeline schema or Track is touched.
+    """
     start, end = map(dt, window)
     events = [e for e in snapshot['events'] if e.get('end_utc')]
     future = [b for b in blocks if dt(b['end_utc']) > dt(snapshot['now_utc'])]
@@ -112,7 +142,8 @@ def review(snapshot, blocks, window):
     model = None
     legacy_pressure_issues = []
     try:
-        model = compute(snapshot, future, start_utc=stamp(start), end_utc=stamp(end))
+        model = compute(snapshot, future, start_utc=stamp(start), end_utc=stamp(end),
+                        melatonin_doses=melatonin_doses)
         thresholds, threshold_status = pressure_thresholds(model['provenance']['configuration'])
         clamped = _clamped_proposals(future, anchor)
         pressure = check_sleep_feasibility(clamped,

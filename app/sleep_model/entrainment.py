@@ -25,6 +25,7 @@ initialization reconstructs its states from):
 
 All outputs are model calculations, not clinical measurements.
 """
+import math
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import isfinite
@@ -38,8 +39,10 @@ from .circadian import rhs
 from .contracts import physiological_configuration
 from .initialization import prior
 from .light import light_at
+from .melatonin import compute_melatonin, melatonin_configuration
 from .normalize import clock_hours, dt
 from .simulation import habit_asleep
+from .ump import wrap_pm12
 
 #: Fixed reference epoch of the synthetic habitual day. The prior cycle is
 #: built in this frame (habit hours interpreted as hours-of-day), so the
@@ -192,3 +195,74 @@ def entrained_baseline(profile, config=None):
 def entrained_cbtmin_local_hour(profile, config=None):
     """Steady-state CBTmin local hour of the profile's habitual light-dark cycle."""
     return entrained_baseline(profile, config).cbtmin_local_hour
+
+
+# ---------------------------------------------------------------------------
+# Exogenous-melatonin chronobiotic phase channel.
+#
+# The oral Breslow13 doses perturb the component's own limit-cycle oscillator
+# (H3 bolus -> plasma H2 -> receptor drive M). The dose-induced phase shift
+# is measured against the SAME oscillator without doses, under the SAME light
+# scenario and the SAME initial state, so the light-driven angular-velocity
+# wobble is common-mode and cancels in the difference; the residual phase
+# difference converts to hours at the pinned intrinsic period ``tauc``. The
+# shift sign follows the UMP kernel convention: positive = phase advance =
+# the internal clock ahead of local time.
+# ---------------------------------------------------------------------------
+
+PHASE_SHIFT_DEFINITION = ('wrap12(unwrapped phase difference between the dosed and the zero-dose '
+                          'Breslow13 run, converted to hours at the pinned intrinsic period tauc; '
+                          'positive = phase advance = internal clock ahead)')
+
+
+def melatonin_phase_offsets(doses, *, grid_utc, light_lux, light_provenance=None, config=None,
+                            initial_state=None):
+    """Exogenous-melatonin phase shift ``delta_phi_mel(t)`` per grid instant.
+
+    Runs the Breslow13 component twice over the same grid, light series and
+    initial state -- once with the supplied oral doses and once without -- and
+    returns ``(shifts, meta)``: the per-instant shift in hours (wrapped to
+    ``(-12, +12]``, positive = advance) and a metadata dict whose ``summary``
+    carries the model identity, the phase-shift definition, and the exogenous
+    provenance (population defaults, dose handling summary, the no-acute-
+    hypnotic boundary). The full dosed and zero-dose results ride in
+    ``meta['dosed_result']`` / ``meta['baseline_result']`` for callers that
+    need them.
+
+    ``doses`` must be a non-empty dose list; empty input is an explicit error
+    (the zero-dose path needs no phase channel). All validation of individual
+    doses happens in the component (:func:`app.sleep_model.melatonin.compute_melatonin`)
+    and its errors propagate unchanged. Raises ``ValueError`` when either
+    oscillator trajectory has phase-unavailable amplitude (< 1e-3).
+    """
+    if not doses:
+        raise ValueError('melatonin_phase_offsets requires a non-empty dose list')
+    instants = [dt(value) for value in grid_utc]
+    for previous, current in zip(instants, instants[1:]):
+        if current <= previous:
+            raise ValueError('melatonin phase grid must be strictly increasing')
+    common = dict(start_utc=grid_utc[0], end_utc=grid_utc[-1], grid_utc=list(grid_utc),
+                  light_lux=list(light_lux), light_provenance=light_provenance,
+                  config=config, initial_state=initial_state)
+    dosed = compute_melatonin(dose_events=list(doses), **common)
+    baseline = compute_melatonin(dose_events=None, **common)
+    amplitude_dosed = [math.hypot(row['x'], row['xc']) for row in dosed['trace']]
+    amplitude_baseline = [math.hypot(row['x'], row['xc']) for row in baseline['trace']]
+    if min(amplitude_dosed) < 1e-3 or min(amplitude_baseline) < 1e-3:
+        raise ValueError('circadian phase is unavailable for the melatonin phase channel')
+    resolved = melatonin_configuration(config)
+    difference = [dosed_row['phase_rad'] - baseline_row['phase_rad']
+                  for dosed_row, baseline_row in zip(dosed['trace'], baseline['trace'])]
+    unwrapped = np.unwrap(np.array(difference, dtype=float))
+    shifts = [wrap_pm12(value / (2.0 * math.pi) * resolved['tauc']) for value in unwrapped]
+    exogenous = dosed['provenance']['exogenous']
+    summary = {
+        'melatonin_model_version': dosed['model_version'],
+        'melatonin_api_version': dosed['api_version'],
+        'melatonin_config_hash': dosed['provenance']['melatonin_config_hash'],
+        'phase_shift_definition': PHASE_SHIFT_DEFINITION,
+        'boundary': exogenous['boundary'],
+        'exogenous': exogenous,
+    }
+    meta = {'summary': summary, 'dosed_result': dosed, 'baseline_result': baseline}
+    return shifts, meta
