@@ -944,6 +944,27 @@ def test_post_dose_checkpoint_hash_is_strictly_verified_on_resume():
     assert 'baseline_state' in resumed['final_checkpoint']
 
 
+def test_oral_checkpoint_without_hash_is_rejected_on_resume():
+    """Any checkpoint carrying ``H3`` -- the oral compartment's persisted
+    sixth state, whatever the post-dose mode -- is never accepted without its
+    attesting digest: deleting ``checkpoint_hash`` (with ``oral_active`` and
+    ``baseline_state`` gone too) rejects the resume as stale or corrupted."""
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    checkpoint = grid_run(START, START + timedelta(hours=6), doses=doses)['final_checkpoint']
+    assert checkpoint['H3'] > 0.0
+    stripped = {key: value for key, value in checkpoint.items()
+                if key not in ('checkpoint_hash', 'oral_active', 'baseline_state')}
+    assert 'H3' in stripped and 'checkpoint_hash' not in stripped
+    seam = dt(checkpoint['at_utc'])
+    resume_grid = hourly_grid(seam, seam + timedelta(hours=2))
+    with pytest.raises(ValueError, match='checkpoint_hash'):
+        api.compute_melatonin(start_utc=iso(seam), end_utc=iso(seam + timedelta(hours=2)),
+                              grid_utc=[iso(mark) for mark in resume_grid],
+                              light_lux=[0.0] * (len(resume_grid) - 1),
+                              light_provenance=['assumed_dark'] * (len(resume_grid) - 1),
+                              checkpoint=stripped)
+
+
 def test_oral_mode_records_summary_and_boundary():
     result = grid_run(START, END, doses=[dose(START + timedelta(hours=2), 3.0)])
     exogenous = result['provenance']['exogenous']

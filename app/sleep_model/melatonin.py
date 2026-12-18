@@ -1193,20 +1193,21 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     ``checkpoint``: an optional five-state checkpoint (a six-state checkpoint
     additionally carries ``H3``; a post-dose checkpoint also persists the
     ``oral_active`` flag and the synchronized no-dose ``baseline_state``, both
-    covered by ``checkpoint_hash``); its identity (model version, config hash,
-    source pin, ``at_utc`` and the light-prefix hash) is verified, and a
-    resume must start exactly at the checkpoint instant. The recorded
+    covered by ``checkpoint_hash``); its identity (model version, API version,
+    config hash, source pin, ``at_utc`` and the light-prefix hash) is verified,
+    and a resume must start exactly at the checkpoint instant. The recorded
     ``checkpoint_hash`` is recomputed from the stored fields exactly as
     ``_make_checkpoint`` builds it and compared verbatim: a checkpoint whose
     digest no longer matches its stored fields (a state, ``H3``, ``oral_active``
     or ``baseline_state`` tampered behind the old digest) is rejected as stale
-    or corrupted, and the post-dose restart state is never accepted without a
-    matching ``checkpoint_hash`` (a legacy external five-state checkpoint
-    without a recorded digest is still accepted on the field checks alone).
-    The caller may
-    re-supply the consumed light prefix (``light_prefix``) for explicit
-    re-verification — it is canonicalized over the checkpoint's **consumed
-    span** ``[window_start_utc, at_utc)`` and compared with the stored
+    or corrupted. Any checkpoint carrying ``H3`` (the oral compartment's
+    persisted sixth state) is never accepted without a matching
+    ``checkpoint_hash``, and neither is the post-dose restart state; only a
+    legacy external five-state checkpoint (no ``H3``) without a recorded digest
+    is still accepted on the field checks alone.
+    The caller may re-supply the consumed light prefix (``light_prefix``) for
+    explicit re-verification — it is canonicalized over the checkpoint's
+    **consumed span** ``[window_start_utc, at_utc)`` and compared with the stored
     ``light_prefix_hash``; when it is omitted the stored hash is
     authoritative and only state, config, version and ``at_utc`` are
     re-verified. ``identity_light`` supplies the canonical light series used
@@ -1274,6 +1275,9 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
             raise TypeError('melatonin checkpoint must be a mapping')
         if checkpoint.get('melatonin_model_version') != MELATONIN_MODEL_VERSION:
             raise ValueError('stale or incompatible melatonin checkpoint: model version')
+        api_version = checkpoint.get('melatonin_api_version')
+        if not api_version or api_version != MELATONIN_API_VERSION:
+            raise ValueError('stale or incompatible melatonin checkpoint: api version')
         if checkpoint.get('melatonin_config_hash') != config_hash:
             raise ValueError('stale or incompatible melatonin checkpoint: configuration')
         if checkpoint.get('source_sha256') != SOURCE_MANIFEST_SHA256:
@@ -1293,15 +1297,17 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
                                  'oral_active without the persisted baseline_state')
         # Strict identity verification: the recorded ``checkpoint_hash`` is
         # recomputed from the stored fields exactly as ``_make_checkpoint``
-        # builds it and compared verbatim. A present-but-wrong digest means
+        # builds it and compared verbatim. A missing or wrong digest means
         # the checkpoint was tampered with or corrupted after it was written
-        # (a mutated state, H3, flag or baseline behind the old digest); the
-        # post-dose restart state (``oral_active``/``baseline_state``) is
-        # never accepted without its attesting digest. A legacy external
-        # five-state checkpoint without a recorded digest stays accepted on
-        # the field checks above (it carries no digest to verify).
-        if 'checkpoint_hash' in checkpoint or 'oral_active' in checkpoint \
-                or 'baseline_state' in checkpoint:
+        # (a mutated state, H3, flag or baseline behind the old digest). Any
+        # checkpoint carrying ``H3`` -- the oral compartment's persisted sixth
+        # state, whatever the post-dose mode -- is never accepted without its
+        # attesting digest; neither is the post-dose restart state
+        # (``oral_active``/``baseline_state``). Only a legacy external
+        # five-state checkpoint (no ``H3``, no recorded digest) stays accepted
+        # on the field checks above.
+        if 'H3' in checkpoint or 'checkpoint_hash' in checkpoint \
+                or 'oral_active' in checkpoint or 'baseline_state' in checkpoint:
             expected_hash = _recomputed_checkpoint_hash(checkpoint, values, initial_h3)
             if expected_hash is None or checkpoint.get('checkpoint_hash') != expected_hash:
                 raise ValueError('stale or corrupted melatonin checkpoint: checkpoint_hash')

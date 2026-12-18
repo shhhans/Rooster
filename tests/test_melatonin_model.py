@@ -496,6 +496,35 @@ def test_tampered_checkpoint_hash_is_rejected_on_resume():
     assert resume_with(dict(checkpoint))['status'] == 'complete'
 
 
+def test_stale_api_version_checkpoint_is_rejected_on_resume():
+    """The checkpoint's ``melatonin_api_version`` is verified like the model
+    version: a checkpoint written by another API revision -- or without the
+    field at all -- is rejected as stale or incompatible even when its
+    recorded ``checkpoint_hash`` is intact."""
+    base = dark_run(hours=2)
+    checkpoint = base['final_checkpoint']
+    resume_start = dt_of(checkpoint['at_utc'])
+    grid = hourly_grid(resume_start, resume_start + timedelta(hours=2))
+
+    def resume_with(bad_checkpoint):
+        return api.compute_melatonin(start_utc=iso(resume_start),
+                                     end_utc=iso(resume_start + timedelta(hours=2)),
+                                     grid_utc=[iso(mark) for mark in grid],
+                                     light_lux=[0.0, 0.0],
+                                     light_provenance=['observed', 'observed'],
+                                     checkpoint=bad_checkpoint)
+
+    assert checkpoint['melatonin_api_version'] == melatonin_module.MELATONIN_API_VERSION
+    with pytest.raises(ValueError, match='api version'):
+        resume_with(dict(checkpoint, melatonin_api_version='rooster-melatonin-api-v0'))
+    with pytest.raises(ValueError, match='api version'):
+        resume_with({key: value for key, value in checkpoint.items()
+                     if key != 'melatonin_api_version'})
+    with pytest.raises(ValueError, match='api version'):
+        resume_with(dict(checkpoint, melatonin_api_version=''))
+    assert resume_with(dict(checkpoint))['status'] == 'complete'
+
+
 def test_changed_light_prefix_is_rejected_on_resume():
     base = dark_run(hours=2)
     checkpoint = base['final_checkpoint']
