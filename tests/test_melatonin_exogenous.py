@@ -776,7 +776,15 @@ def test_zero_h3_post_dose_checkpoint_stays_on_the_coupled_path():
     first = grid_run(START, START + timedelta(hours=26), doses=doses)
     checkpoint = first['final_checkpoint']
     assert checkpoint['oral_active'] is True
-    zeroed = dict(checkpoint, H3=0.0)
+    # The zero-H3 post-dose checkpoint is rebuilt hash-consistently (a real
+    # producer includes the persisted sixth state in the digest); a mutation
+    # behind the recorded digest would be rejected as corrupted.
+    dosed5 = [checkpoint[key] for key in ('x', 'xc', 'n', 'H1', 'H2')]
+    baseline5 = [checkpoint['baseline_state'][key] for key in ('x', 'xc', 'n', 'H1', 'H2')]
+    zeroed = melatonin_module._make_checkpoint(
+        dosed5, dt(checkpoint['at_utc']), dt(checkpoint['window_start_utc']),
+        checkpoint['melatonin_config_hash'], checkpoint['light_prefix_hash'], h3=0.0,
+        oral_active=True, baseline_state=baseline5)
     resume_grid = hourly_grid(START + timedelta(hours=26), START + timedelta(hours=50))
     resumed = api.compute_melatonin(start_utc=iso(START + timedelta(hours=26)),
                                     end_utc=iso(START + timedelta(hours=50)),
@@ -790,9 +798,12 @@ def test_zero_h3_post_dose_checkpoint_stays_on_the_coupled_path():
     assert all(row['H3'] == 0.0 for row in resumed['trace'])
     assert any('post-dose' in item for item in resumed['assumptions'])
     # The same zeroed five-state WITHOUT the persisted pair (the pre-fix
-    # checkpoint world) silently falls back to the endogenous path.
-    stripped = {key: value for key, value in zeroed.items()
-                if key not in ('oral_active', 'baseline_state')}
+    # checkpoint world) silently falls back to the endogenous path. This
+    # legacy checkpoint is likewise rebuilt hash-consistently (five-state
+    # digest without the post-dose pair).
+    stripped = melatonin_module._make_checkpoint(
+        dosed5, dt(checkpoint['at_utc']), dt(checkpoint['window_start_utc']),
+        checkpoint['melatonin_config_hash'], checkpoint['light_prefix_hash'], h3=0.0)
     fallback = api.compute_melatonin(start_utc=iso(START + timedelta(hours=26)),
                                      end_utc=iso(START + timedelta(hours=50)),
                                      grid_utc=[iso(mark) for mark in resume_grid],
@@ -890,6 +901,47 @@ def test_post_dose_checkpoint_fields_are_validated_on_resume():
     with pytest.raises(ValueError, match='baseline_state requires n in'):
         resume_with(dict(checkpoint,
                          baseline_state=dict(checkpoint['baseline_state'], n=7.0)))
+
+
+def test_post_dose_checkpoint_hash_is_strictly_verified_on_resume():
+    """The recorded ``checkpoint_hash`` is recomputed on resume exactly as
+    ``_make_checkpoint`` builds it and strictly compared: any post-dose field
+    tampered behind the recorded digest (dosed state, ``H3``, ``oral_active``
+    or the synchronized ``baseline_state``) is rejected as stale or corrupted,
+    and the post-dose restart state is never accepted without its attesting
+    digest. The intact checkpoint still resumes onto the coupled path."""
+    doses = [dose(START + timedelta(hours=2), 3.0)]
+    checkpoint = grid_run(START, START + timedelta(hours=6), doses=doses)['final_checkpoint']
+    seam = dt(checkpoint['at_utc'])
+    resume_grid = hourly_grid(seam, seam + timedelta(hours=2))
+
+    def resume_with(bad_checkpoint):
+        return api.compute_melatonin(start_utc=iso(seam),
+                                     end_utc=iso(seam + timedelta(hours=2)),
+                                     grid_utc=[iso(mark) for mark in resume_grid],
+                                     light_lux=[0.0] * (len(resume_grid) - 1),
+                                     light_provenance=['assumed_dark'] * (len(resume_grid) - 1),
+                                     checkpoint=bad_checkpoint)
+
+    for field, value in (('x', checkpoint['x'] + 1e-6), ('xc', checkpoint['xc'] - 1e-6),
+                         ('n', checkpoint['n'] + 1e-6),
+                         ('H3', checkpoint['H3'] + 1e-6),
+                         ('oral_active', False)):
+        with pytest.raises(ValueError, match='checkpoint_hash'):
+            resume_with(dict(checkpoint, **{field: value}))
+    tampered_baseline = dict(checkpoint['baseline_state'],
+                             H2=checkpoint['baseline_state']['H2'] + 1e-6)
+    with pytest.raises(ValueError, match='checkpoint_hash'):
+        resume_with(dict(checkpoint, baseline_state=tampered_baseline))
+    # The attesting digest itself is mandatory for the post-dose restart state.
+    stripped_hash = {key: value for key, value in checkpoint.items()
+                     if key != 'checkpoint_hash'}
+    with pytest.raises(ValueError, match='checkpoint_hash'):
+        resume_with(stripped_hash)
+    # The intact checkpoint resumes onto the coupled path unchanged.
+    resumed = resume_with(dict(checkpoint))
+    assert resumed['final_checkpoint']['oral_active'] is True
+    assert 'baseline_state' in resumed['final_checkpoint']
 
 
 def test_oral_mode_records_summary_and_boundary():

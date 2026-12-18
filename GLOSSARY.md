@@ -69,11 +69,11 @@ The CBTmin local hour and limit cycle that the same Forger99 oscillator used by 
 _Avoid_: Hard-coded 03:30 anchor, measured CBTmin
 
 **Circadian Intervention**:
-A deliberate, user-initiated input intended to shift the circadian system rather than mask sleepiness, such as timed bright or dim light or exogenous melatonin taken ahead of the target bedtime. Rooster models such interventions only through their chronobiotic phase-shifting effect on the internal clock; it never models acute sedation, never recommends or optimizes doses, and treats any dose record as user-provided fact on the **Timeline**.
+A deliberate external stimulus applied to the circadian pacemaker to change its phase or amplitude rather than to acutely mask sleepiness; common forms include timed bright or dim light exposure and exogenous melatonin administration.
 _Avoid_: Sleeping pill, sedative, acute hypnotic, sleep aid
 
 **Phase Shift**:
-The displacement of an internal circadian event (such as the core-body-temperature minimum or the evening melatonin rise) earlier or later in clock time relative to its unperturbed timing. A shift earlier is an advance (the internal clock runs ahead of local time); a shift later is a delay (the internal clock lags). Cross-timezone travel, light exposure, and **Circadian Intervention**s all express themselves through these same two directions, read against the **Entrained Baseline**.
+The displacement of an internal circadian event (such as the core-body-temperature minimum or the evening melatonin rise) earlier or later in clock time relative to its unperturbed timing. A shift earlier is an advance (the internal clock runs ahead of local time); a shift later is a delay (the internal clock lags). Cross-timezone travel, light exposure, and **Circadian Intervention**s all express themselves through these same two directions.
 _Avoid_: Jet lag (the travel condition itself), time-zone change, rescheduling
 
 **Soft Feasibility**:
