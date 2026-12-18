@@ -25,11 +25,13 @@ initialization reconstructs its states from):
 
 All outputs are model calculations, not clinical measurements.
 """
+import json
 import math
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import isfinite
 from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -198,6 +200,200 @@ def entrained_cbtmin_local_hour(profile, config=None):
 
 
 # ---------------------------------------------------------------------------
+# Breslow13 habitual steady-state alignment (exogenous-channel initial state).
+#
+# The fixed pinned numerical initial state binds an arbitrary oscillator phase
+# to the prediction start, so the same dose hits different circadian phases
+# depending on when the forecast is launched. The exogenous channel instead
+# aligns the Breslow13 oscillator to the user's habitual steady state: the
+# limit cycle the Breslow13 oscillator settles on under the SAME synthetic
+# habitual day the Forger99 prior uses (sleep-gated dark during the habit
+# sleep hours, the home light prior while awake), then reads the orbit at the
+# prediction start's home-local clock hour. The warm-up converges like
+# ``initialization.prior`` (per-day state change < 1e-6, three stable days) and
+# is cached per (bed, wake, light factor, solver settings, melatonin config).
+#
+# Conventions follow the Forger99 prior: the synthetic frame starts at the
+# fixed reference epoch (hours-of-day in a UTC frame, no DST folding), and
+# CBTmin uses the St. Hilaire 2007 angle-event convention (x minimum + 0.97 h)
+# with DLMO := CBTmin - 7 h for provenance and phase-axis labeling.
+# ---------------------------------------------------------------------------
+
+MELATONIN_ALIGNMENT_LABEL = ('Breslow13 habitual steady-state warm-up alignment '
+                             '(home timezone + habit bed/wake + home light prior; '
+                             'not a personal measurement)')
+
+
+def _melatonin_habit_lux(hour_of_day, bed, wake, factor):
+    """Light of the synthetic habitual home day for the Breslow13 warm-up.
+
+    Sleep-gated dark during the habit sleep span, flat 250 lux (the home
+    daytime prior, scaled by the physiological light factor) during the habit
+    wake span. The evening dimming of the indoor prior is deliberately not
+    folded in: under that dimming the Breslow13 oscillator's evening light
+    sensitivity would place the modeled DLMO ~2 h earlier than the population
+    anchor this alignment targets (CBTmin ~ 03:40, DLMO ~ 20:40 for 23:00-07:00
+    habits, the convention the audit protocol warmed up under).
+    """
+    asleep = (bed <= hour_of_day < wake) if bed < wake else (hour_of_day >= bed
+                                                             or hour_of_day < wake)
+    if asleep:
+        return 0.0
+    return 250.0 * factor
+
+
+def _melatonin_habit_day_grid(bed, wake, factor):
+    """Breakpoints of one synthetic habit day where the light actually changes.
+
+    The habit light is piecewise constant: the sleep gate switches at ``bed``
+    and ``wake``, the home light prior at the 07:00/19:00 wall-clock rules.
+    Integrating over exactly these breakpoints reproduces the same
+    piecewise-constant light a minute grid would sample, with at most six
+    intervals per day.
+    """
+    return sorted({0.0, 24.0, float(bed) % 24.0, float(wake) % 24.0, 7.0, 19.0})
+
+
+def _melatonin_config_json(melatonin_config):
+    import json
+    resolved = melatonin_configuration(melatonin_config)
+    return json.dumps(resolved, sort_keys=True)
+
+
+@lru_cache(maxsize=32)
+def _melatonin_habit_orbit(bed, wake, factor, melatonin_config_json):
+    """Cached converged Breslow13 orbit of the synthetic habitual day.
+
+    Returns ``(orbit, converged, days)`` where ``orbit`` is a tuple of
+    ``(hour_of_day, x, xc, n, H1, H2)`` samples at the day's light breakpoints
+    on the converged cycle (the terminal hour-24 sample is dropped as the
+    duplicate of hour 0). The warm-up runs like ``initialization.prior``:
+    day-by-day integration until the day-end state repeats within 1e-6 for
+    three stable days (29-day minimum, 120-day cap).
+    """
+    from .melatonin import DEFAULT_INITIAL_STATE, integrate, melatonin_configuration
+    config = melatonin_configuration(json.loads(melatonin_config_json))
+    marks = _melatonin_habit_day_grid(bed, wake, factor)
+    luxes = [_melatonin_habit_lux(left, bed, wake, factor) for left in marks[:-1]]
+    state = list(DEFAULT_INITIAL_STATE)
+    stable = 0
+    converged = False
+    day = 0
+    trace = None
+    for day in range(120):
+        states = integrate(marks, luxes, state, config)
+        end_state = [float(value) for value in states[-1]]
+        delta = max(abs(e - s) for e, s in zip(end_state, state))
+        stable = stable + 1 if delta < 1e-6 else 0
+        state = end_state
+        if day >= 29 and stable >= 3:
+            converged = True
+            trace = states
+            break
+    if trace is None:
+        trace = integrate(marks, luxes, state, config)
+    orbit = tuple((marks[index] % 24.0,
+                   float(trace[index][0]), float(trace[index][1]), float(trace[index][2]),
+                   float(trace[index][3]), float(trace[index][4]))
+                  for index in range(len(marks) - 1))
+    return orbit, converged, day + 1
+
+
+def _melatonin_orbit_state_at(orbit, hour, bed, wake, factor, config):
+    """Habit-orbit state at ``hour`` (hours-of-day), refined by integration.
+
+    Takes the orbit sample at or before ``hour`` (wrap-aware) and integrates
+    forward under the habit light to the exact target hour, so a start that
+    falls between breakpoints reads the converged cycle state at its own local
+    clock, not the nearest stored sample.
+    """
+    from .melatonin import integrate
+    candidates = [sample for sample in orbit if sample[0] <= hour]
+    if candidates:
+        sample = candidates[-1]
+        delta = hour - sample[0]
+    else:
+        sample = orbit[-1]
+        delta = hour + 24.0 - sample[0]
+    state = [sample[1], sample[2], sample[3], sample[4], sample[5]]
+    if delta <= 0.0:
+        return state
+    # Breakpoints of (sample_hour, hour] on the habit day (wrap-aware); the
+    # target hour itself closes the grid.
+    grid_hours = [0.0]
+    for mark in _melatonin_habit_day_grid(bed, wake, factor):
+        relative = mark % 24.0 - sample[0]
+        if sample[0] < mark % 24.0 <= hour and relative > grid_hours[-1]:
+            grid_hours.append(relative)
+    if delta > grid_hours[-1]:
+        grid_hours.append(delta)
+    luxes = [_melatonin_habit_lux((sample[0] + left) % 24.0, bed, wake, factor)
+             for left in grid_hours[:-1]]
+    states = integrate(grid_hours, luxes, state, config)
+    return [float(value) for value in states[-1]]
+
+
+def melatonin_aligned_initial_state(profile, at, config=None, melatonin_config=None):
+    """Breslow13 initial state aligned to the user's habitual steady state.
+
+    Reads the converged habitual Breslow13 orbit (cached per bed/wake/light
+    factor/melatonin configuration) at ``at``'s home-local clock hour, refined
+    to the exact instant, so the exogenous channel's oscillator phase matches
+    the user's real circadian phase at the prediction start (23:00-07:00
+    habits give CBTmin ~ 03:40-04:00 and DLMO ~ 20:40-21:00 home-local).
+    ``profile`` needs the habitual hours (``_bed``/``_wake`` or the
+    ``habit_bed_local``/``habit_wake_local`` fields) and ``home_timezone``.
+    ``config`` is the physiological configuration (only its light factor
+    participates); ``melatonin_config`` the optional melatonin parameter
+    override. Explicit ``initial_state``/``checkpoint`` callers keep their
+    override capability untouched.
+    """
+    bed, wake = _habit_profile(profile)
+    factor = physiological_configuration(config)['light_factor']
+    resolved = melatonin_configuration(melatonin_config)
+    orbit, _converged, _days = _melatonin_habit_orbit(bed, wake, factor,
+                                                      _melatonin_config_json(resolved))
+    local = at.astimezone(ZoneInfo(profile.get('home_timezone', 'UTC')))
+    hour = local.hour + local.minute / 60 + local.second / 3600 + local.microsecond / 3.6e9
+    state = _melatonin_orbit_state_at(orbit, hour, bed, wake, factor, resolved)
+    return {'x': state[0], 'xc': state[1], 'n': state[2], 'H1': state[3], 'H2': state[4]}
+
+
+def melatonin_aligned_clock_hours(profile, config=None, melatonin_config=None):
+    """Aligned Breslow13 circadian anchors of the habitual steady state.
+
+    Returns ``{'cbtmin_local_hour': ..., 'dlmo_local_hour': ...}`` for the
+    converged habitual Breslow13 orbit: CBTmin = the ``x`` minimum's hour plus
+    the St. Hilaire 2007 angle-event delay (0.97 h), DLMO = CBTmin - 7 h (the
+    published convention this channel's phase axis is labeled in). Diagnostic
+    provenance only -- modeled phase markers, never a measured DLMO.
+    """
+    from .melatonin import integrate
+    bed, wake = _habit_profile(profile)
+    factor = physiological_configuration(config)['light_factor']
+    resolved = melatonin_configuration(melatonin_config)
+    orbit, _converged, _days = _melatonin_habit_orbit(bed, wake, factor,
+                                                      _melatonin_config_json(resolved))
+    # Scan one habit day on a 15-minute grid from the orbit's hour-0 state and
+    # locate the x minimum (parabolic refinement between bracketing samples;
+    # far finer than the 0.97 h angle-event convention itself).
+    opening = min(orbit, key=lambda sample: sample[0])
+    marks = [step / 4.0 for step in range(97)]  # 15-minute grid over 24 h
+    luxes = [_melatonin_habit_lux(left, bed, wake, factor) for left in marks[:-1]]
+    trace = integrate(marks, luxes, [opening[1], opening[2], opening[3], opening[4],
+                                     opening[5]], resolved)
+    xs = [float(point[0]) for point in trace]
+    minimum_index = min(range(1, len(xs)), key=lambda i: xs[i])
+    left_i, right_i = max(minimum_index - 1, 0), min(minimum_index + 1, len(xs) - 1)
+    spacing = marks[1] - marks[0]
+    denom = xs[right_i] - 2.0 * xs[minimum_index] + xs[left_i]
+    offset = 0.0 if denom == 0 else 0.5 * (xs[left_i] - xs[right_i]) / denom * spacing
+    xmin_hour = (marks[minimum_index] + offset) % 24.0
+    cbtmin = (xmin_hour + 0.97) % 24.0
+    return {'cbtmin_local_hour': cbtmin, 'dlmo_local_hour': (cbtmin - 7.0) % 24.0}
+
+
+# ---------------------------------------------------------------------------
 # Exogenous-melatonin chronobiotic phase channel.
 #
 # The oral Breslow13 doses perturb the component's own limit-cycle oscillator
@@ -216,17 +412,18 @@ PHASE_SHIFT_DEFINITION = ('wrap12(unwrapped phase difference between the dosed a
 
 
 def melatonin_phase_offsets(doses, *, grid_utc, light_lux, light_provenance=None, config=None,
-                            initial_state=None):
+                            initial_state=None, profile=None):
     """Exogenous-melatonin phase shift ``delta_phi_mel(t)`` per grid instant.
 
     Runs the Breslow13 component twice over the same grid, light series and
     initial state -- once with the supplied oral doses and once without -- and
     returns ``(shifts, meta)``: the per-instant shift in hours (wrapped to
     ``(-12, +12]``, positive = advance) and a metadata dict whose ``summary``
-    carries the model identity, the phase-shift definition, and the exogenous
-    provenance (population defaults, dose handling summary, the no-acute-
-    hypnotic boundary). The full dosed and zero-dose results ride in
-    ``meta['dosed_result']`` / ``meta['baseline_result']`` for callers that
+    carries the model identity, the phase-shift definition, the experimental
+    coupling provenance (gains and their units), the initialization source,
+    and the exogenous provenance (population defaults, dose handling summary,
+    the no-acute-hypnotic boundary). The full dosed and zero-dose results ride
+    in ``meta['dosed_result']`` / ``meta['baseline_result']`` for callers that
     need them.
 
     ``doses`` must be a non-empty dose list; empty input is an explicit error
@@ -234,6 +431,14 @@ def melatonin_phase_offsets(doses, *, grid_utc, light_lux, light_provenance=None
     doses happens in the component (:func:`app.sleep_model.melatonin.compute_melatonin`)
     and its errors propagate unchanged. Raises ``ValueError`` when either
     oscillator trajectory has phase-unavailable amplitude (< 1e-3).
+
+    Initialization: an explicit ``initial_state`` overrides everything. With
+    ``initial_state=None`` and a ``profile``, the oscillator starts from the
+    habitual steady-state warm-up alignment
+    (:func:`melatonin_aligned_initial_state`) at the first grid instant's
+    home-local clock, so the dose hits the user's real circadian phase
+    regardless of the prediction start. With neither, the pinned numerical
+    default initial state is used (documented unaligned fallback).
     """
     if not doses:
         raise ValueError('melatonin_phase_offsets requires a non-empty dose list')
@@ -241,16 +446,25 @@ def melatonin_phase_offsets(doses, *, grid_utc, light_lux, light_provenance=None
     for previous, current in zip(instants, instants[1:]):
         if current <= previous:
             raise ValueError('melatonin phase grid must be strictly increasing')
+    resolved = melatonin_configuration(config)
+    if initial_state is None and profile is not None:
+        initial_state = melatonin_aligned_initial_state(profile, instants[0],
+                                                        melatonin_config=config)
+        initialization = MELATONIN_ALIGNMENT_LABEL
+    elif initial_state is None:
+        initialization = 'model default (pinned numerical initial state, unaligned)'
+    else:
+        initialization = 'caller supplied initial state'
     common = dict(start_utc=grid_utc[0], end_utc=grid_utc[-1], grid_utc=list(grid_utc),
                   light_lux=list(light_lux), light_provenance=light_provenance,
-                  config=config, initial_state=initial_state)
+                  config=config, initial_state=initial_state,
+                  initialization_label=initialization)
     dosed = compute_melatonin(dose_events=list(doses), **common)
     baseline = compute_melatonin(dose_events=None, **common)
     amplitude_dosed = [math.hypot(row['x'], row['xc']) for row in dosed['trace']]
     amplitude_baseline = [math.hypot(row['x'], row['xc']) for row in baseline['trace']]
     if min(amplitude_dosed) < 1e-3 or min(amplitude_baseline) < 1e-3:
         raise ValueError('circadian phase is unavailable for the melatonin phase channel')
-    resolved = melatonin_configuration(config)
     difference = [dosed_row['phase_rad'] - baseline_row['phase_rad']
                   for dosed_row, baseline_row in zip(dosed['trace'], baseline['trace'])]
     unwrapped = np.unwrap(np.array(difference, dtype=float))
@@ -261,6 +475,8 @@ def melatonin_phase_offsets(doses, *, grid_utc, light_lux, light_provenance=None
         'melatonin_api_version': dosed['api_version'],
         'melatonin_config_hash': dosed['provenance']['melatonin_config_hash'],
         'phase_shift_definition': PHASE_SHIFT_DEFINITION,
+        'initialization': initialization,
+        'coupling': exogenous['coupling'],
         'boundary': exogenous['boundary'],
         'exogenous': exogenous,
     }

@@ -6,8 +6,13 @@ material, the circadian phase anchoring, and the soft-feasibility contract.
 
 All outputs are model calculations, not clinical fatigue or fitness judgments.
 Oral melatonin doses (``melatonin_doses``) contribute only the Breslow13
-chronobiotic phase shift through the exogenous ``H3`` channel; no acute
-hypnotic effect is modeled.
+chronobiotic phase shift through the exogenous ``H3`` channel -- an
+**experimental** empirical delta-M swap-out coupling (see ADR-0003) driven by
+an oscillator aligned to the profile's habitual steady state (warm-up
+converged like the Forger99 habit prior; modeled CBTmin ≈ 03:46 and DLMO ≈
+20:46 home-local for 23:00-07:00 habits); no acute hypnotic effect is
+modeled, and rows before the first effective dose read exactly the zero-dose
+baseline.
 
 ## 1. Sources
 

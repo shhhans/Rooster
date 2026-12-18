@@ -598,7 +598,13 @@ def test_module_keeps_the_mit_notice_and_the_pinned_source_identity():
     assert any('1.0442e-3' in deviation for deviation in provenance['deviations'])
     assert any('60' in deviation for deviation in provenance['deviations'])
     assert 'saliva_pM' not in json_text(result)
-    assert 'DLMO' not in json_text(result).upper().replace('NOT A MEASURED DLMO', '')
+    json_upper = json_text(result).upper().replace('NOT A MEASURED DLMO', '')
+    # The boundary-limitation deviation names the published PRC's phase axis as
+    # a protocol reference (a code-owned constant asserted in the exogenous
+    # tests); it never claims a DLMO output.
+    json_upper = json_upper.replace('ZERO CROSSING (~DLMO + 1.1 H)',
+                                    'ZERO CROSSING (PUBLISHED PHASE AXIS)')
+    assert 'DLMO' not in json_upper
 
 
 def json_text(value):

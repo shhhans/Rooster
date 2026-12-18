@@ -63,30 +63,44 @@ conversions are the executable contract):
   is preserved and the mismatch is reported in the result provenance;
 * the paper prints second-based labels for some Process L/phase-shape entries
   that do not establish the source's mixed time conventions;
-* the oral (``H3``) path implements the melatonin receptor coupling with a
-  **plus** sign (``+eta*M``, ``+xi*M``): the pinned source and the paper print
-  minus signs, which simulate a melatonin PRC antiphase to the paper's own
-  Figures 4-5 (advance/delay sides swapped around the same crossover ~1 h
-  after modeled synthesis onset) and make an evening dose act in the same
-  direction as evening light, contradicting the paper narrative ("exogenous
-  melatonin has the opposite effect" to light). The flipped sign reproduces
-  the published PRC direction. Endogenous behavior is unaffected: plasma
-  ``H2`` stays orders of magnitude below ``Hsat`` without doses, so ``M`` is
-  negligible there and the five-state endogenous RHS keeps the pinned minus
-  signs verbatim;
+* the exogenous (``H3``) melatonin receptor coupling is **experimental** and is
+  implemented as the "delta-M swap-out" empirical form: after the first
+  effective oral dose the oscillator couples to the dose-induced excess
+  receptor drive ``Delta_M = M(H2) - M0`` (``M0`` = the receptor drive of the
+  synchronized no-dose baseline trajectory under the same light), applied
+  **outside** the ``kappa`` division with the pinned coefficients swapped
+  (``g_x = 0.54``/h on ``dx/dt``, ``g_xc = 0.04``/h on ``dxc/dt``), while the
+  pinned ``-eta*M0/kappa`` / ``-xi*M0/kappa`` terms keep the printed minus
+  signs verbatim. The pinned print's ``-eta*M`` / ``-xi*M`` coupling (and the
+  previously attempted ``+eta*M``/``+xi*M`` flip) simulate a PRC antiphase or
+  mis-scaled against the paper's own Figures 4-5; the swap-out form reproduces
+  the published PRC direction and approximate amplitude (Burgess 2008/2010
+  protocol check) but has **no** author MATLAB code, formal erratum, or
+  independent certification, so no exact reproduction of the original figures
+  is claimed. Endogenous behavior is unaffected: without doses the run stays
+  on the pinned five-state path, and before the first effective dose the
+  dosed run follows that same path bit-for-bit;
+* the exogenous channel aligns the Breslow13 oscillator to the user's
+  habitual steady state (home timezone + habitual sleep hours + home light
+  prior, warm-up converged like the Forger99 habit prior) instead of pinning
+  the fixed numerical initial state to the prediction start; the pinned
+  numerical default remains the zero-dose and integrated-component default;
 * the oral dose input applies the full absorbed amount as an instantaneous
   bolus at the dose instant (the paper's protocol uses a finite absorption
   profile), so plasma peaks are higher and earlier than the published curves
   while the peak TIME and the saturation duration match the published
-  narrative.
-
-No literal paper reproduction and no biological validation is claimed: this is
-a coupled model built from research protocols and population defaults, not a
-personal melatonin assay, clinical assessment, or dosing recommendation. The
-model produces no saliva concentration, and its phase diagnostics are modeled
-synthesis crossings — never a measured DLMO. Dose inputs are a modeling
-channel, never a recommendation: the model does not suggest, optimize, or
-evaluate doses for the user.
+  narrative;
+* known boundary limitations of the exogenous channel: under the Burgess
+  2008/2010 ultra-short protocol check the modeled zero crossing (~DLMO + 1.1 h)
+  and amplitudes (+0.985 h advance / -0.955 h delay for 3x3.0 mg; +0.774 h for
+  3x0.5 mg) are close to the published figure, but the modeled advance-peak
+  timing is still ~1.6-2.2 h early; individual CYP1A2 (40-130x) and oral
+  bioavailability (2.5%-15%) variation and MT1/MT2 receptor desensitization
+  are not modeled; only the chronobiotic phase shift is modeled (no acute
+  hypnotic effect);
+* no literal paper reproduction and no biological validation is claimed,
+  and the exogenous coupling is labeled ``experimental`` everywhere it is
+  surfaced.
 """
 import math
 from bisect import bisect_right
@@ -144,6 +158,27 @@ EXOGENOUS_BOUNDARY = ('only the Breslow13 chronobiotic phase shift is modeled fo
                       'no acute hypnotic effect (no sleep-onset threshold or arousal change) '
                       'is modeled, and doses are never recommended')
 
+# Experimental exogenous coupling: the delta-M swap-out empirical form. After
+# the first effective oral dose, the dose effect enters the oscillator ONLY
+# through the excess receptor drive Delta_M = M(H2) - M0 (M0 = the synchronized
+# no-dose baseline receptor drive), applied outside the kappa division with the
+# pinned coefficients swapped (the larger 0.54/h gain on dx/dt, the smaller
+# 0.04/h gain on dxc/dt); the pinned -eta/-xi terms keep the printed minus
+# signs and act on M0. These gains are an empirical transcription calibrated
+# against the published PRC direction and the Burgess 2008/2010 protocol
+# amplitudes -- they carry no author-code or erratum certification.
+EXOGENOUS_COUPLING_STATUS = 'experimental'
+EXOGENOUS_GAIN_X_PER_HOUR = 0.54    # g_x  (h^-1) on dx/dt, empirical
+EXOGENOUS_GAIN_XC_PER_HOUR = 0.04   # g_xc (h^-1) on dxc/dt, empirical
+EXOGENOUS_COUPLING_DEFINITION = (
+    'after the first effective oral dose: dx/dt = (xc + gamma(...) + B - eta*M0)/kappa '
+    '- g_x*Delta_M and dxc/dt = (B*xc/3 - x*tauc_term - xi*M0)/kappa - g_xc*Delta_M, '
+    'with Delta_M = M(H2) - M0 (M0 = synchronized no-dose baseline receptor drive), '
+    'g_x = 0.54/h and g_xc = 0.04/h swapped empirical per-hour gains outside the '
+    'kappa division; Mmax = 0.019513 dimensionless. Before the first effective dose '
+    'the run follows the pinned five-state endogenous rhs bit-for-bit; population PK '
+    'defaults epsilon = 0.10, V_blood = 5.0 L, Mw = 232.278 g/mol unchanged')
+
 # Pinned numerical initialization (not a measured person-specific state).
 DEFAULT_INITIAL_STATE = (-0.219, -1.22, 0.519, 0.0, 0.0)
 
@@ -177,15 +212,30 @@ DEVIATIONS = (
     'indexed paper Table 2 value 1.0442e-3; the pinned numerical version is preserved and reported',
     'the paper prints second-based labels for some Process L/phase-shape entries that do not '
     'establish the source mixed time conventions',
-    'oral (H3) path melatonin receptor coupling is +eta*M / +xi*M: the pinned source and the '
-    'paper print minus signs, which simulate a melatonin PRC antiphase to the paper Figures 4-5 '
-    '(advance/delay sides swapped around the same crossover ~1 h after modeled synthesis onset) '
-    'and make an evening dose act like evening light, contradicting the paper narrative; the '
-    'flipped sign reproduces the published direction and leaves the endogenous path '
-    '(H2 << Hsat) numerically unaffected',
+    'the exogenous (H3) melatonin receptor coupling is experimental (delta-M swap-out): '
+    'after the first effective oral dose the dose effect enters only through '
+    'Delta_M = M(H2) - M0 outside the kappa division with swapped empirical per-hour '
+    'gains g_x=0.54/h and g_xc=0.04/h, while the pinned -eta*M0/kappa and -xi*M0/kappa '
+    'terms keep the printed minus signs on the synchronized no-dose baseline drive M0; '
+    'this empirical form reproduces the published PRC direction and approximate '
+    'amplitude but has no author MATLAB code, formal erratum, or independent '
+    'certification, and no exact reproduction of the original figures is claimed',
+    'the exogenous channel aligns the Breslow13 oscillator to the habitual steady state '
+    '(home timezone + habitual sleep hours + home light prior, warm-up converged like the '
+    'Forger99 habit prior) instead of pinning the fixed numerical initial state to the '
+    'prediction start; the pinned numerical default remains the zero-dose and '
+    'integrated-component default',
     'the oral dose input applies an instantaneous bolus at the dose instant instead of the '
     'published finite absorption profile',
-    'no literal paper reproduction and no biological validation is claimed',
+    'exogenous boundary limitations: Burgess 2008/2010 ultra-short protocol check gives a '
+    'zero crossing (~DLMO + 1.1 h) and amplitudes (+0.985 h advance / -0.955 h delay for '
+    '3x3.0 mg; +0.774 h advance for 3x0.5 mg) close to the published figure, but the '
+    'modeled advance-peak timing is still ~1.6-2.2 h early; individual CYP1A2 (40-130x) '
+    'and oral bioavailability (2.5%-15%) variation and MT1/MT2 receptor desensitization '
+    'are not modeled; only the chronobiotic phase shift is modeled (no acute hypnotic '
+    'effect)',
+    'no literal paper reproduction and no biological validation is claimed; the exogenous '
+    'coupling status is experimental',
 )
 
 _POSITIVE_KEYS = ('I0', 'I1', 'alpha_0', 'G', 'kappa', 'tauc', 'delta', 'Mmax', 'Hsat', 'sigma',
@@ -336,18 +386,22 @@ def rhs(t, state, lux, config):
     ])
 
 
-def rhs_oral(t, state, lux, config):
-    """Derivative of the six states ``(x, xc, n, H1, H2, H3)`` with the oral
-    compartment (the paper's Equations 4-5, 8-9).
+def rhs_oral_delta(t, state, lux, config, m0):
+    """Derivative of the six states ``(x, xc, n, H1, H2, H3)`` after the first
+    effective oral dose (the experimental delta-M swap-out coupling).
 
-    Shares the pinned algebra of :func:`rhs` except for the two documented
-    oral-path items (see ``DEVIATIONS``): the plasma influx term
-    ``+ betaAP * H3`` and the melatonin receptor coupling implemented with a
-    **plus** sign (``+eta*M`` / ``+xi*M``). The pinned print's minus signs
-    simulate a melatonin PRC antiphase to the paper's own Figures 4-5; the
-    flipped sign reproduces the published direction. With ``H3 == 0`` and
-    endogenous-scale ``H2`` this reduces to :func:`rhs` to far below solver
-    tolerance.
+    The pinned endogenous algebra is preserved verbatim except that the two
+    receptor terms act on the synchronized no-dose baseline drive ``m0``
+    (``-eta*m0/kappa``, ``-xi*m0/kappa`` -- the printed minus signs) and the
+    dose effect enters ONLY through the excess drive
+    ``Delta_M = M(H2) - m0``, applied outside the ``kappa`` division with the
+    swapped empirical per-hour gains (``g_x = 0.54``/h on ``dx/dt``,
+    ``g_xc = 0.04``/h on ``dxc/dt``). With ``Delta_M == 0`` this reduces
+    exactly to :func:`rhs` with ``M -> m0``. Endogenous-scale ``m0`` is orders
+    of magnitude below ``Mmax`` (plasma far below ``Hsat``), so the pinned
+    terms stay numerically negligible and the entire dose effect flows through
+    the external gains. This is an empirical form with no author-code or
+    erratum certification (see ``DEVIATIONS``).
     """
     x, xc, n, H1, H2, H3 = (float(value) for value in state)
     activation = alpha(lux, config)
@@ -355,16 +409,35 @@ def rhs_oral(t, state, lux, config):
     gamma_term = config['gamma'] * (x / 3.0 + 4.0 / 3.0 * x ** 3 - 256.0 / 105.0 * x ** 7)
     tauc_term = (24.0 / (config['f'] * config['tauc'])) ** 2 + config['K'] * B
     M = melatonin_drive(H2, config)
+    delta_M = M - m0
     guard = suppression_guard(H1, B, config)
     A = synthesis_drive(phase(x, xc), config)
     return np.array([
-        (1.0 / config['kappa']) * (xc + gamma_term + B + config['eta'] * M),
-        (1.0 / config['kappa']) * (B * xc / 3.0 - x * tauc_term + config['xi'] * M),
+        (1.0 / config['kappa']) * (xc + gamma_term + B - config['eta'] * m0)
+        - EXOGENOUS_GAIN_X_PER_HOUR * delta_M,
+        (1.0 / config['kappa']) * (B * xc / 3.0 - x * tauc_term - config['xi'] * m0)
+        - EXOGENOUS_GAIN_XC_PER_HOUR * delta_M,
         60.0 * (activation * (1.0 - n) - config['beta'] * n),
         -config['betaIP'] * H1 + A * (1.0 - config['m'] * B) * guard,
         config['betaIP'] * H1 - config['betaCP'] * H2 + config['betaAP'] * H3,
         -config['betaAP'] * H3,
     ])
+
+
+def _rhs_oral_delta_augmented(t, state, lux, config):
+    """Augmented phase-2 system: dosed six states + synchronized no-dose
+    baseline five states in one vector ``(x, xc, n, H1, H2, H3,
+    x0, xc0, n0, H1_0, H2_0)``.
+
+    The baseline block follows the pinned five-state :func:`rhs` exactly (no
+    boluses ever), so the coupled rhs reads the baseline receptor drive
+    ``m0 = M(H2_0)`` exactly at every solver evaluation -- no interpolation,
+    no baseline drift.
+    """
+    m0 = melatonin_drive(float(state[10]), config)
+    dosed = rhs_oral_delta(t, state[:6], lux, config, m0)
+    baseline = rhs(t, state[6:], lux, config)
+    return np.concatenate([dosed, baseline])
 
 
 # ---------------------------------------------------------------------------
@@ -697,49 +770,131 @@ def integrate(grid_hours, light_per_interval, initial, config):
     return states
 
 
-def integrate_oral(grid_hours, light_per_interval, initial, config, dose_boluses):
-    """Six-state grid integration with instantaneous ``H3`` boluses.
+def integrate_oral_delta(grid_hours, light_per_interval, initial, config, dose_boluses):
+    """Grid integration with the experimental delta-M swap-out coupling.
 
-    ``dose_boluses`` is an ordered ``[(hour, pM), ...]`` list (hours on the
-    same origin as ``grid_hours``, pM = ``PICO_MOLAR_PER_MG * dose_mg``).
-    The solver is restarted at every dose instant (segment integration), so no
-    solver step ever spans an impulse: the state is integrated up to the dose
-    instant, the bolus is added to ``H3`` at that instant, and integration
-    continues. Light is piecewise constant per grid interval (the interval's
-    left-edge value governs any dose segment inside it), matching
-    :func:`integrate`. Returns the six-state vector at every grid point
-    (post-bolus at instants carrying a dose).
+    Two strictly separated phases (the coupling switch is the first effective
+    dose instant, never the transient ``H3 == 0`` reading -- after the bolus
+    decays the residual plasma and the accumulated phase shift persist, so the
+    coupled path is kept for the rest of the window):
+
+    * **Before the first effective dose** the run integrates the pinned
+      five-state :func:`rhs` stepping grid-point to grid-point -- exactly the
+      zero-dose solver sequence -- so every grid row strictly before the first
+      dose is bit-for-bit identical to the no-dose build.
+    * **From the first effective dose** the dosed six states and a synchronized
+      no-dose baseline (five states) integrate together as the augmented
+      eleven-state system (:func:`_rhs_oral_delta_augmented`), restarted at
+      every grid point and dose instant. The bolus enters ``H3`` at its own
+      instant (no solver step spans an impulse); the baseline starts from the
+      dosed run's pre-dose five-state (bit-identical handoff) and never
+      receives a bolus, so ``M0(t)`` is exact at every solver evaluation.
+
+    A run that already carries residual ``H3`` (a resumed dosed checkpoint)
+    starts in the coupled mode at the window start; its synchronized baseline
+    starts from the checkpoint's ``(x, xc, n, H1)`` with ``H2 = 0`` (the no-dose
+    plasma component is not recoverable from a dosed checkpoint; the baseline
+    rebuilds the endogenous plasma level within ~1 h and stays on the
+    endogenous receptor-drive scale throughout, far below solver tolerance).
+
+    ``initial`` is the six-value ``[x, xc, n, H1, H2, H3_initial]`` vector
+    (``H3_initial`` nonzero only for a resumed dosed checkpoint);
+    ``dose_boluses`` is an ordered ``[(hour, pM), ...]`` list on the same hour
+    origin as ``grid_hours``. Light is piecewise constant per grid interval
+    (the interval's left-edge value governs any dose segment inside it),
+    matching :func:`integrate`. Returns the six-state vector at every grid
+    point (post-bolus at instants carrying a dose).
     """
+    grid_set = set(grid_hours)
     bolus_at = {}
     for hour, pM in dose_boluses:
         bolus_at[hour] = bolus_at.get(hour, 0.0) + pM
-    grid_set = set(grid_hours)
+    first_dose = min(bolus_at) if bolus_at else None
+    residual_h3 = float(initial[5])
+    states = []
+
+    if residual_h3 != 0.0 or first_dose is None:
+        # Coupled from the window start: a resumed dosed checkpoint (residual
+        # H3; the no-dose plasma component is not recoverable, so the baseline
+        # starts from zero plasma and rebuilds the endogenous level within
+        # ~1 h), or a defensive no-dose call (baseline = the same five-state;
+        # Delta_M stays identically zero). An applied dose at the window start
+        # rides in as the opening bolus.
+        handoff = grid_hours[0]
+        dosed = np.array(initial, dtype=float)
+        if residual_h3 == 0.0 and first_dose is None:
+            baseline = np.array(initial[:5], dtype=float)
+        else:
+            baseline = np.array([initial[0], initial[1], initial[2], initial[3], 0.0],
+                                dtype=float)
+        dosed[5] += bolus_at.get(handoff, 0.0)
+        states.append(dosed.copy())
+    else:
+        # --- phase 1: pinned five-state, grid-point to grid-point -------------
+        # Every grid interval ending at or before the first dose integrates
+        # with the zero-dose solver sequence (bit-identical rows).
+        m = 0  # max grid index with grid_hours[m] <= first_dose
+        while m < len(grid_hours) - 1 and grid_hours[m + 1] <= first_dose:
+            m += 1
+        pinned_states = []
+        if m > 0:
+            pinned_states = integrate(grid_hours[:m + 1], light_per_interval[:m],
+                                      np.array(initial[:5], dtype=float), config)
+        for state5 in pinned_states[:-1]:
+            states.append(np.append(np.array(state5, dtype=float), 0.0))
+        current = (np.array(pinned_states[-1], dtype=float) if pinned_states
+                   else np.array(initial[:5], dtype=float))
+        if first_dose > grid_hours[m]:
+            # The dose falls inside a grid interval: reach it with a partial
+            # pinned solve (rows already recorded stay bit-identical), then
+            # hand off mid-interval. The row at grid_hours[m] (strictly before
+            # the dose) is recorded with H3 = 0.
+            states.append(np.append(current, 0.0))
+            span = first_dose - grid_hours[m]
+            lux = light_per_interval[m]
+            solution = solve_ivp(lambda t, s: rhs(t, s, lux, config), (0.0, span), current,
+                                 method='DOP853', rtol=config['rtol'], atol=config['atol'],
+                                 max_step=config['max_step_minutes'] / 60.0)
+            if not solution.success or not np.all(np.isfinite(solution.y)):
+                raise ArithmeticError('melatonin integration failed: ' + solution.message)
+            current = solution.y[:, -1]
+            handoff = first_dose
+            dosed = np.append(current, bolus_at.get(handoff, 0.0))
+            baseline = np.array(current, dtype=float)
+        else:
+            # The dose sits exactly on grid point m: record that row post-bolus.
+            handoff = first_dose
+            dosed = np.append(current, bolus_at.get(handoff, 0.0))
+            baseline = np.array(current, dtype=float)
+            states.append(dosed.copy())
+
+    # --- phase 2: augmented dosed + synchronized no-dose baseline -------------
     events = sorted(grid_set | set(bolus_at))
-    if events[0] != grid_hours[0] or events[-1] != grid_hours[-1]:
-        raise ValueError('melatonin dose events outside the integration window')
-    current = np.array(initial, dtype=float)
-    opening_bolus = bolus_at.get(events[0], 0.0)
-    if opening_bolus:
-        current[5] += opening_bolus
-    states = [current.copy()]
-    for left, right in zip(events, events[1:]):
-        span = right - left
+    events = [event for event in events if event > handoff]
+    current11 = np.concatenate([dosed, baseline])
+    previous = handoff
+    for right in events:
+        span = right - previous
         if span <= 0:
             raise ValueError('melatonin integration events must be strictly increasing')
-        index = bisect_right(grid_hours, left) - 1
+        index = bisect_right(grid_hours, previous) - 1
         index = min(max(index, 0), len(grid_hours) - 2)
         lux = light_per_interval[index]
-        solution = solve_ivp(lambda t, s: rhs_oral(t, s, lux, config), (0.0, span), current,
+        solution = solve_ivp(lambda t, s: _rhs_oral_delta_augmented(t, s, lux, config),
+                             (0.0, span), current11,
                              method='DOP853', rtol=config['rtol'], atol=config['atol'],
                              max_step=config['max_step_minutes'] / 60.0)
         if not solution.success or not np.all(np.isfinite(solution.y)):
             raise ArithmeticError('melatonin integration failed: ' + solution.message)
-        current = solution.y[:, -1].copy()
+        dosed = solution.y[:6, -1].copy()
+        baseline = solution.y[6:, -1].copy()
         bolus = bolus_at.get(right, 0.0)
         if bolus:
-            current[5] += bolus
+            dosed[5] += bolus
         if right in grid_set:
-            states.append(current.copy())
+            states.append(dosed.copy())
+        previous = right
+        current11 = np.concatenate([dosed, baseline])
     if len(states) != len(grid_hours):
         raise ValueError('melatonin oral integration lost a grid point')
     return states
@@ -890,7 +1045,8 @@ def interval_summaries(trace, requests, start, end, provenance, crossings=None):
 
 def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_provenance=None,
                        initial_state=None, checkpoint=None, config=None, dose_events=None,
-                       summaries=None, crossings=False, light_prefix=None, identity_light=None):
+                       summaries=None, crossings=False, light_prefix=None, identity_light=None,
+                       initialization_label=None):
     """Full Breslow13 computation over an explicit window, with the optional
     exogenous oral-dose (``H3``) chronobiotic phase-shift channel.
 
@@ -939,6 +1095,10 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     ``crossings`` key is always present and empty when crossings were not
     requested or none fell inside the interval.
 
+    ``initialization_label`` (optional) overrides the generic caller-supplied
+    initialization label in the provenance (used by the exogenous channel to
+    record the habitual steady-state warm-up alignment source).
+
     Returns the six state traces (``H3`` identically zero without doses),
     units, validity, assumptions, provenance, initial/final checkpoints, the
     requested interval summaries and — strictly opt-in — the modeled synthesis
@@ -973,6 +1133,7 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     config_hash = melatonin_model_config_hash(resolved)
     values = None
     initial_h3 = 0.0
+    initialization_label_override = initialization_label
     initialization_label = INITIALIZATION_LABEL
     window_start = start
     stored_light_hash = None
@@ -995,6 +1156,10 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
         stored_light_hash = checkpoint.get('light_prefix_hash')
     if values is None:
         values, initial_h3, initialization_label = _initial_state_values(initial_state)
+    if initialization_label_override is not None:
+        if not isinstance(initialization_label_override, str) or not initialization_label_override.strip():
+            raise ValueError('melatonin initialization_label must be a non-empty string')
+        initialization_label = initialization_label_override
 
     # The oral path activates only when a dose is applied inside the window or
     # the initial state carries residual H3; otherwise the run is the pinned
@@ -1026,9 +1191,9 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
     if oral_mode:
         dose_boluses = [((instant - start).total_seconds() / 3600.0,
                          PICO_MOLAR_PER_MG * mg) for instant, mg in applied_doses]
-        states = integrate_oral(grid_hours, luxes, [values[0], values[1], values[2],
-                                                    values[3], values[4], initial_h3],
-                                resolved, dose_boluses)
+        states = integrate_oral_delta(grid_hours, luxes, [values[0], values[1], values[2],
+                                                          values[3], values[4], initial_h3],
+                                      resolved, dose_boluses)
     else:
         states = integrate(grid_hours, luxes, values, resolved)
 
@@ -1122,6 +1287,14 @@ def compute_melatonin(*, start_utc, end_utc, grid_utc=None, light_lux, light_pro
             'equation_source': 'sources/circadian/manifest.json',
             'exogenous': {
                 'boundary': EXOGENOUS_BOUNDARY,
+                'coupling': {
+                    'status': EXOGENOUS_COUPLING_STATUS,
+                    'form': 'delta-M swap-out empirical gains (experimental)',
+                    'definition': EXOGENOUS_COUPLING_DEFINITION,
+                    'gain_x_per_hour': EXOGENOUS_GAIN_X_PER_HOUR,
+                    'gain_xc_per_hour': EXOGENOUS_GAIN_XC_PER_HOUR,
+                    'mmax_dimensionless': MELATONIN_DEFAULTS['Mmax'],
+                },
                 'population_defaults': {'oral_bioavailability': ORAL_BIOAVAILABILITY,
                                         'blood_volume_liters': BLOOD_VOLUME_LITERS,
                                         'molar_mass_g_per_mol': MELATONIN_MOLAR_MASS_G_PER_MOL},

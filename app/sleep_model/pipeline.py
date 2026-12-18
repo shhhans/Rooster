@@ -111,7 +111,8 @@ def _annotate_pr07(trace):
         row.update(pr)
 
 
-def _exogenous_melatonin_channel(full_trace, snapshot, melatonin_doses, melatonin_config):
+def _exogenous_melatonin_channel(full_trace, snapshot, melatonin_doses, melatonin_config,
+                                 config=None):
     """Exogenous-melatonin chronobiotic phase channel over the trajectory grid.
 
     Runs the Breslow13 component twice on the trajectory's own instants (the
@@ -121,8 +122,17 @@ def _exogenous_melatonin_channel(full_trace, snapshot, melatonin_doses, melatoni
     phase shift. The rows are annotated in place with
     ``melatonin_phase_shift_hours``. Doses apply within this window only;
     out-of-window doses are filtered and counted in the surfaced provenance.
+
+    The oscillator starts from the habitual steady-state warm-up alignment
+    (:func:`app.sleep_model.entrainment.melatonin_aligned_initial_state`) at
+    the trajectory start's home-local clock -- built from the normalized
+    profile's home timezone, habit bed/wake hours and the home light prior at
+    the pipeline's own light factor -- so the dose hits the user's real
+    circadian phase regardless of the prediction start. The alignment source
+    is surfaced in the channel summary's ``initialization``.
     """
-    from .entrainment import melatonin_phase_offsets
+    from .entrainment import (MELATONIN_ALIGNMENT_LABEL, melatonin_aligned_initial_state,
+                              melatonin_phase_offsets)
     instants = [dt(row['time_utc']) for row in full_trace]
     for previous, current in zip(instants, instants[1:]):
         if current <= previous:
@@ -139,12 +149,19 @@ def _exogenous_melatonin_channel(full_trace, snapshot, melatonin_doses, melatoni
             chosen = full_trace[0]
         luxes.append(float(chosen['light_lux']))
         labels.append(chosen['light_source'])
+    profile = snapshot.get('profile') or {}
+    aligned = melatonin_aligned_initial_state(profile, instants[0], config=config,
+                                              melatonin_config=melatonin_config)
     shifts, meta = melatonin_phase_offsets(
         melatonin_doses, grid_utc=[stamp(instant) for instant in instants],
-        light_lux=luxes, light_provenance=labels, config=melatonin_config)
+        light_lux=luxes, light_provenance=labels, config=melatonin_config,
+        initial_state=aligned)
     for row, shift in zip(full_trace, shifts):
         row['melatonin_phase_shift_hours'] = shift
     summary = dict(meta['summary'])
+    # The pipeline built the aligned state itself: record the alignment source
+    # explicitly instead of the component's generic caller-supplied label.
+    summary['initialization'] = MELATONIN_ALIGNMENT_LABEL
     summary['window_start_utc'] = stamp(instants[0])
     summary['window_end_utc'] = stamp(instants[-1])
     return {'summary': summary, 'phase_shift_hours': list(shifts)}
@@ -215,7 +232,7 @@ def run(snapshot, blocks, *, start_utc=None, end_utc=None, mode='forecast', conf
     full_trace=trace
     exogenous=None
     if melatonin_doses:
-        exogenous=_exogenous_melatonin_channel(full_trace, snap, melatonin_doses, melatonin_config)
+        exogenous=_exogenous_melatonin_channel(full_trace, snap, melatonin_doses, melatonin_config, config)
     if kernel=='ump_vl2021':
         _annotate_ump(full_trace, actual, snap['profile'], config,
                       melatonin_shifts=exogenous['phase_shift_hours'] if exogenous else None)

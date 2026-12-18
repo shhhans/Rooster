@@ -1,26 +1,36 @@
 """Exogenous-melatonin (Breslow13 oral ``H3``) channel: contract tests.
 
-Covers the approved Layer 1 capping spec for the oral dose channel:
+Covers the approved Layer 1 capping spec for the oral dose channel, reworked
+per the "plan A" decision (experimental delta-M swap-out coupling + habitual
+steady-state warm-up alignment):
 
 1. Pharmacokinetics: the pinned bolus conversion (``eps=0.10``, ``V=5.0 L``,
    ``Mw=232.278 g/mol`` -> ~86103.72 pM per mg), the analytic plasma ``H2``
    peak time ``t_peak = ln(betaCP/betaAP)/(betaCP - betaAP) ~ 1.17 h`` (paper
    narrative ~1.2 h / 100 min gelatin capsule), bolus linearity, and the
    two-compartment closed form under the ``a=0`` analytic-clearance channel.
-2. PRC direction and dose response: evening / pre-DLMO doses advance the
-   modeled clock, morning / biological-night doses delay it, and 3.0 mg shifts
-   more than 0.5 mg (Breslow et al. 2013 Figures 4-5; the executable oral
-   path carries the documented receptor-coupling sign deviation that makes the
-   simulated PRC match the published direction -- see ``DEVIATIONS``).
+2. PRC direction and dose response under the Burgess 2008/2010-style ultra-
+   short protocol (experimental delta-M swap-out coupling): evening /
+   pre-DLMO dose batches advance the modeled clock, biological-night batches
+   delay it, and 3x3.0 mg shifts more than 3x0.5 mg (Breslow et al. 2013
+   Figures 4-5; the coupling itself is an empirical transcription with no
+   author-code certification -- see ``DEVIATIONS``).
 3. Zero-dose compatibility: ``dose_events=None``/``[]`` reproduce the
    endogenous-only implementation bit-for-bit (``H3 == 0``), including
-   checkpoint hashes (golden values captured against the pre-dose build).
-4. End-to-end wiring: ``pipeline``/``api.compute``/``sleep_forecast``/
+   checkpoint hashes (golden values captured against the pre-dose build), and
+   every trace row before the first effective dose is bit-identical to the
+   zero-dose baseline.
+4. Habitual steady-state warm-up alignment: the aligned Breslow13 clock
+   reproduces the population anchors (CBTmin ~ 03:46, DLMO ~ 20:46 for
+   23:00-07:00 habits), the same dose from different prediction starts reads
+   the same next-night phase shift, and the real-clock direction matches the
+   published PRC (evening advance, night/morning delay).
+5. End-to-end wiring: ``pipeline``/``api.compute``/``sleep_forecast``/
    ``reactive_review`` pass ``melatonin_doses`` through; the melatonin-induced
    ``delta_phi`` shifts the UMP SOL, spontaneous duration and cliff outputs,
-   and the exogenous provenance (population defaults, dose summary, the
-   no-acute-hypnotic boundary) is surfaced.
-5. Input validation: per-dose structure/value/time errors, deterministic
+   and the exogenous provenance (experimental coupling status, gains, population
+   defaults, dose summary, the no-acute-hypnotic boundary) is surfaced.
+6. Input validation: per-dose structure/value/time errors, deterministic
    same-instant merging and out-of-window filtering recorded in provenance.
 """
 from copy import deepcopy
@@ -32,10 +42,13 @@ import pytest
 from app.sleep_model import api
 from app.sleep_model import melatonin as melatonin_module
 from app.sleep_model.contracts import digest
-from app.sleep_model.entrainment import melatonin_phase_offsets
-from app.sleep_model.melatonin import (BLOOD_VOLUME_LITERS, MELATONIN_MOLAR_MASS_G_PER_MOL,
-                                       ORAL_BIOAVAILABILITY, ORAL_DOSE_MAX_MG,
-                                       PICO_MOLAR_PER_MG, melatonin_configuration)
+from app.sleep_model.entrainment import (MELATONIN_ALIGNMENT_LABEL, melatonin_aligned_clock_hours,
+                                         melatonin_aligned_initial_state, melatonin_phase_offsets)
+from app.sleep_model.melatonin import (BLOOD_VOLUME_LITERS, EXOGENOUS_COUPLING_STATUS,
+                                       EXOGENOUS_GAIN_XC_PER_HOUR, EXOGENOUS_GAIN_X_PER_HOUR,
+                                       MELATONIN_MOLAR_MASS_G_PER_MOL, ORAL_BIOAVAILABILITY,
+                                       ORAL_DOSE_MAX_MG, PICO_MOLAR_PER_MG,
+                                       melatonin_configuration)
 from app.sleep_model.normalize import dt, stamp
 from app.sleep_model.sleep_forecast import sleep_expectation
 from app.planning import reactive_review
@@ -216,11 +229,15 @@ def test_saturation_duration_ordering_matches_paper_narrative():
 
 
 # ---------------------------------------------------------------------------
-# 2. PRC direction and dose response (Breslow 2013 Figures 4-5).
+# 2. PRC direction and dose response (Breslow 2013 Figures 4-5), and the
+#    experimental delta-M swap-out coupling form.
 # ---------------------------------------------------------------------------
 
-def _prc_shift(dose_instant, mg):
-    """Tail phase shift (hours) of a single dark dose against the zero-dose run.
+def _free_run_plateau_shift(dose_instant, mg):
+    """Signed phase-shift plateau (hours) of a single dark dose against the
+    zero-dose run: the mean shift over 2-14 h after the dose (the plasma
+    saturation plateau, before the pulse's own phase sweep cancels the
+    persistent component in the free run).
 
     The window starts at the pinned numerical initial state; the model's own
     synthesis onset (DLMO marker) sits ~28.2 h into the free run, so the dose
@@ -232,23 +249,73 @@ def _prc_shift(dose_instant, mg):
     dosed = grid_run(start, end, step_hours=0.25, lux=0.0, doses=doses)
     baseline = grid_run(start, end, step_hours=0.25, lux=0.0)
     shifts = melatonin_phase_shift_hours(dosed, baseline, melatonin_configuration()['tauc'])
-    tail = shifts[-48:]  # last 12 h of quarter-hour samples: post-transient shift
-    return sum(tail) / len(tail)
+    rows = dosed['trace']
+    plateau = [value for value, row in zip(shifts, rows)
+               if dose_instant + 2.0 <= row['elapsed_hours'] <= dose_instant + 14.0]
+    return sum(plateau) / len(plateau)
 
 
 def test_evening_dose_advances_and_night_dose_delays():
-    advance = _prc_shift(24.0, 3.0)
-    delay = _prc_shift(32.5, 3.0)
     # Positive = phase advance (internal clock ahead), the UMP delta_phi sign.
-    assert advance > 0.03
-    assert delay < -0.02
-    # Dose-response: 3.0 mg shifts more than 0.5 mg at the same circadian phase.
-    small = _prc_shift(24.0, 0.5)
-    assert small > 0.0
-    assert advance > small
+    assert _free_run_plateau_shift(24.0, 3.0) > 0.02
+    assert _free_run_plateau_shift(32.5, 3.0) < -0.05
+    # The direction holds at the lower dose too (magnitude dose response is
+    # asserted under the Burgess protocol below, where the batch protocol
+    # separates the doses cleanly).
+    assert _free_run_plateau_shift(24.0, 0.5) > 0.0
+    assert _free_run_plateau_shift(32.5, 0.5) < 0.0
 
 
-def test_entrained_helper_reports_direction_and_boundary():
+def test_oral_rhs_delta_coupling_is_the_documented_swap_out_form():
+    """The experimental coupling: the pinned endogenous terms keep the printed
+    minus signs and act on the synchronized no-dose baseline drive ``m0``;
+    the dose effect enters only through ``Delta_M = M(H2) - m0`` outside the
+    kappa division with the swapped empirical per-hour gains (g_x = 0.54 on
+    dx/dt, g_xc = 0.04 on dxc/dt). With ``Delta_M == 0`` the RHS reduces to
+    the pinned five-state rhs with ``M -> m0``."""
+    config = melatonin_configuration()
+    baseline_plasma = 2.6
+    m0 = melatonin_module.melatonin_drive(baseline_plasma, config)
+    state = (-0.219, -1.22, 0.519, 1.3, baseline_plasma, 0.0)
+    base = melatonin_module.rhs(0.0, state[:5], 0.0, config)
+    coupled = melatonin_module.rhs_oral_delta(0.0, state, 0.0, config, m0)
+    # Delta_M == 0 (dosed plasma equals the baseline plasma): exact reduction.
+    for index in range(5):
+        assert coupled[index] == pytest.approx(base[index], abs=1e-12)
+    assert coupled[5] == pytest.approx(0.0, abs=1e-12)  # H3 derivative, no bolus yet
+    # Saturated dose plasma on top of an endogenous-scale baseline: the only
+    # difference is the pinned receptor terms acting on m0 instead of the dosed
+    # plasma plus the external gains acting on Delta_M.
+    state = (-0.219, -1.22, 0.519, 1.3, 60000.0, 0.0)
+    base = melatonin_module.rhs(0.0, state[:5], 0.0, config)
+    coupled = melatonin_module.rhs_oral_delta(0.0, state, 0.0, config, m0)
+    delta_M = melatonin_module.melatonin_drive(60000.0, config) - m0
+    assert coupled[0] - base[0] == pytest.approx(
+        delta_M * (config['eta'] / config['kappa'] - EXOGENOUS_GAIN_X_PER_HOUR), rel=1e-9)
+    assert coupled[1] - base[1] == pytest.approx(
+        delta_M * (config['xi'] / config['kappa'] - EXOGENOUS_GAIN_XC_PER_HOUR), rel=1e-9)
+    assert EXOGENOUS_COUPLING_STATUS == 'experimental'
+    assert any('coupling' in deviation and 'experimental' in deviation
+               for deviation in melatonin_module.DEVIATIONS)
+    assert any('CYP1A2' in deviation for deviation in melatonin_module.DEVIATIONS)
+
+
+def test_exogenous_provenance_records_experimental_coupling_and_defaults():
+    result = grid_run(START, END, doses=[dose(START + timedelta(hours=1), 3.0)])
+    coupling = result['provenance']['exogenous']['coupling']
+    assert coupling['status'] == 'experimental'
+    assert coupling['gain_x_per_hour'] == 0.54
+    assert coupling['gain_xc_per_hour'] == 0.04
+    assert coupling['mmax_dimensionless'] == pytest.approx(0.019513)
+    assert 'Delta_M' in coupling['definition'] and '0.54/h' in coupling['definition']
+    assert result['provenance']['exogenous']['population_defaults'] == {
+        'oral_bioavailability': 0.10, 'blood_volume_liters': 5.0,
+        'molar_mass_g_per_mol': 232.278}
+    assert any('experimental' in deviation for deviation in result['provenance']['deviations'])
+
+
+def test_entrained_helper_reports_contract_and_alignment():
+    profile = {'home_timezone': 'UTC', '_bed': 23.0, '_wake': 7.0}
     start = datetime(2027, 2, 1, 0, tzinfo=UTC)
     end = start + timedelta(hours=56)
     marks = []
@@ -259,44 +326,207 @@ def test_entrained_helper_reports_direction_and_boundary():
     marks.append(end)
     grid = [iso(mark) for mark in marks]
     lux = [0.0] * (len(grid) - 1)
-    doses = [dose(start + timedelta(hours=24.0), 3.0)]
+    # The aligned clock places the modeled DLMO at its own local hour; dose at
+    # DLMO - 4 h into the run (the run starts at local midnight) -> advance.
+    dlmo = melatonin_aligned_clock_hours(profile)['dlmo_local_hour']
+    doses = [dose(start + timedelta(hours=dlmo - 4.0), 3.0)]
     shifts, meta = melatonin_phase_offsets(doses, grid_utc=grid, light_lux=lux,
-                                           light_provenance=['assumed'] * len(lux))
+                                           light_provenance=['assumed'] * len(lux),
+                                           profile=profile)
     assert len(shifts) == len(grid)
     assert all(-12.0 <= value <= 12.0 for value in shifts)
-    assert shifts[-1] > 0.03  # evening dose -> advance at the tail
+    rows = meta['dosed_result']['trace']
+    plateau = [value for value, row in zip(shifts, rows)
+               if dlmo - 2.0 <= row['elapsed_hours'] % 24.0 + 24.0 <= dlmo + 10.0]
+    assert plateau and max(plateau, key=abs) > 0.02
     summary = meta['summary']
     assert summary['melatonin_model_version'] == melatonin_module.MELATONIN_MODEL_VERSION
     assert 'phase' in summary['phase_shift_definition']
+    assert summary['initialization'] == MELATONIN_ALIGNMENT_LABEL
+    assert summary['coupling']['status'] == 'experimental'
     assert 'no acute hypnotic' in summary['boundary']
     assert summary['exogenous']['population_defaults'] == {
         'oral_bioavailability': 0.10, 'blood_volume_liters': 5.0,
         'molar_mass_g_per_mol': 232.278}
     assert summary['exogenous']['doses']['applied_count'] == 1
+    # An explicit initial_state keeps its override capability (and is labeled
+    # as caller-supplied, not aligned).
+    shifts, meta = melatonin_phase_offsets(doses, grid_utc=grid, light_lux=lux,
+                                           light_provenance=['assumed'] * len(lux),
+                                           initial_state=[-0.219, -1.22, 0.519, 0.0, 0.0])
+    assert meta['summary']['initialization'] == 'caller supplied initial state'
     with pytest.raises(ValueError, match='dose'):
         melatonin_phase_offsets([], grid_utc=grid, light_lux=lux)
 
 
-def test_oral_rhs_deviation_is_symmetric_with_tiny_endogenous_drive():
-    """The documented receptor-coupling sign deviation: the oral-path RHS
-    implements +eta*M / +xi*M (the pinned print has minus signs and simulates
-    a PRC antiphase to the paper's Figures 4-5). At endogenous plasma scales
-    (H2 ~ pM << Hsat) the two signs agree to far below solver tolerance."""
-    config = melatonin_configuration()
-    state = (-0.219, -1.22, 0.519, 1.3, 2.6, 0.0)
-    base = melatonin_module.rhs(0.0, state[:5], 0.0, config)
-    oral = melatonin_module.rhs_oral(0.0, state, 0.0, config)
-    for index in range(5):
-        assert oral[index] == pytest.approx(base[index], abs=1e-8)
-    saturated = (-0.219, -1.22, 0.519, 1.3, 60000.0, 0.0)
-    base = melatonin_module.rhs(0.0, saturated[:5], 0.0, config)
-    oral = melatonin_module.rhs_oral(0.0, saturated, 0.0, config)
-    drive = melatonin_module.melatonin_drive(60000.0, config)
-    assert oral[0] - base[0] == pytest.approx(2.0 * config['eta'] * drive / config['kappa'],
-                                              rel=1e-9)
-    assert oral[1] - base[1] == pytest.approx(2.0 * config['xi'] * drive / config['kappa'],
-                                              rel=1e-9)
-    assert any('coupling' in deviation for deviation in melatonin_module.DEVIATIONS)
+# ---------------------------------------------------------------------------
+# 2b. Habitual steady-state warm-up alignment: the aligned Breslow13 clock,
+#     cross-prediction-start stability, real-clock PRC direction, the Burgess
+#     protocol regression and the strict pre-first-dose zero error.
+# ---------------------------------------------------------------------------
+
+ALIGNMENT_DAY = datetime(2027, 1, 10, 0, tzinfo=UTC)
+ALIGNMENT_PROFILE = {'home_timezone': 'UTC', '_bed': 23.0, '_wake': 7.0}
+
+
+def test_aligned_clock_reproduces_the_habit_population_anchors():
+    clock = melatonin_aligned_clock_hours(ALIGNMENT_PROFILE)
+    # 23:00-07:00 habits: CBTmin ~ 03:40-04:00, DLMO = CBTmin - 7 h ~ 20:40-21:00
+    assert 3.6 <= clock['cbtmin_local_hour'] <= 4.0
+    assert clock['dlmo_local_hour'] == pytest.approx((clock['cbtmin_local_hour'] - 7.0) % 24.0)
+    # Later habitual sleep shifts the whole aligned clock later.
+    late = melatonin_aligned_clock_hours({'home_timezone': 'UTC', '_bed': 1.0, '_wake': 9.0})
+    assert late['cbtmin_local_hour'] > clock['cbtmin_local_hour']
+
+
+def test_aligned_initial_state_is_cached_local_clock_aware_and_overridable():
+    noon = datetime(2027, 3, 1, 12, 0, tzinfo=UTC)
+    first = melatonin_aligned_initial_state(ALIGNMENT_PROFILE, noon)
+    second = melatonin_aligned_initial_state(ALIGNMENT_PROFILE, noon)
+    assert first == second
+    evening = melatonin_aligned_initial_state(ALIGNMENT_PROFILE, noon + timedelta(hours=6))
+    assert evening != first
+    # The same local clock hour in another timezone reads the same orbit point
+    # (12:00 Shanghai local = 04:00 UTC).
+    shanghai = melatonin_aligned_initial_state({'home_timezone': 'Asia/Shanghai',
+                                               '_bed': 23.0, '_wake': 7.0},
+                                              datetime(2027, 3, 1, 4, 0, tzinfo=UTC))
+    assert shanghai == first
+    # The alignment honors the physiological light factor through the cache key.
+    from app.sleep_model.contracts import physiological_configuration
+    dim = melatonin_aligned_initial_state(ALIGNMENT_PROFILE, noon,
+                                          config=physiological_configuration({'light_factor': 0.5}))
+    assert dim != first
+
+
+def _cross_start_run(start_hour, doses):
+    """Habit-user forecast with the habit-night sleep blocks (23:00-07:00)."""
+    now = ALIGNMENT_DAY + timedelta(hours=start_hour)
+    snapshot = habit_snapshot(now=now)
+    blocks = [opportunity(ALIGNMENT_DAY + timedelta(hours=23), ALIGNMENT_DAY + timedelta(hours=31),
+                          identifier='n1'),
+              opportunity(ALIGNMENT_DAY + timedelta(hours=47), ALIGNMENT_DAY + timedelta(hours=55),
+                          identifier='n2')]
+    return api.compute(snapshot, blocks, end_utc=iso(ALIGNMENT_DAY + timedelta(days=2)),
+                       melatonin_doses=doses)
+
+
+def _row_at(result, target):
+    return min(result['trace'], key=lambda row: abs((dt(row['time_utc']) - target).total_seconds()))
+
+
+def test_cross_prediction_start_stability_next_night_offset():
+    """Same 3.0 mg dose at 18:00, forecast started at 08:00/12:00/16:00: the
+    next-night 23:00 offset must be positive (advance) and stable across the
+    prediction starts (the fixed-initial-state drift bug is gone)."""
+    dose = {'time_utc': iso(ALIGNMENT_DAY + timedelta(hours=18)), 'dose_mg': 3.0}
+    target = ALIGNMENT_DAY + timedelta(days=1, hours=23)
+    offsets = []
+    for start_hour in (8, 12, 16):
+        row = _row_at(_cross_start_run(start_hour, [dose]), target)
+        assert row['ump_phase_offset_hours'] > 0.0
+        assert row['melatonin_phase_shift_hours'] > 0.0
+        offsets.append(row['ump_phase_offset_hours'])
+    assert max(offsets) - min(offsets) < 0.01
+
+
+def test_real_clock_direction_evening_advance_night_and_morning_delay():
+    """On the warm-up aligned 23:00-07:00 real clock (DLMO ~ 20:46): an 18:00
+    dose (DLMO - 2.8 h) advances the next-night offset, while 23:30 (DLMO +
+    2.9 h) and 05:00 (DLMO + 8.3 h) doses delay it."""
+    target = ALIGNMENT_DAY + timedelta(days=1, hours=23)
+    for label, dose_at, sign in (('18:00', ALIGNMENT_DAY + timedelta(hours=18), 1.0),
+                                 ('23:30', ALIGNMENT_DAY + timedelta(hours=23.5), -1.0),
+                                 ('05:00', ALIGNMENT_DAY + timedelta(days=1, hours=5), -1.0)):
+        row = _row_at(_cross_start_run(12, [{'time_utc': iso(dose_at), 'dose_mg': 3.0}]), target)
+        assert sign * row['ump_phase_offset_hours'] > 0.05, (label, row['ump_phase_offset_hours'])
+
+
+def _burgess_protocol_shift(u, mg, dlmo):
+    """Tail shift (hours) of the Burgess-style ultra-short protocol batch.
+
+    The run starts from the aligned habit-orbit state so the first dose (1.5 h
+    into the run) lands at DLMO + ``u``; the light is the published 4 h
+    ultradian cycle (1.5 h dark, 2.5 h at 200 lux) for 5.5 days, one dose per
+    day at the same circadian phase (t = 1.5/25.5/49.5 h), and the shift is
+    the mean wrapped phase difference over t = 100-116 h (long after the last
+    dose, the published protocol's day-5 measurement window).
+    """
+    start_hour = (dlmo + u - 1.5) % 24.0
+    start = datetime(2000, 1, 1, tzinfo=UTC) + timedelta(hours=start_hour)
+    end = start + timedelta(hours=116)
+    marks = []
+    cursor = start
+    while cursor < end:
+        marks.append(cursor)
+        cursor += timedelta(hours=0.5)
+    marks.append(end)
+    lux = []
+    for mark in marks[:-1]:
+        cycle = (mark - start).total_seconds() / 3600.0 % 4.0
+        lux.append(0.0 if cycle < 1.5 else 200.0)
+    doses = [dose(start + timedelta(hours=1.5 + k * 24), mg) for k in range(3)]
+    shifts, meta = melatonin_phase_offsets(
+        doses, grid_utc=[iso(mark) for mark in marks], light_lux=lux,
+        light_provenance=['protocol'] * len(lux),
+        initial_state=melatonin_aligned_initial_state(ALIGNMENT_PROFILE, start))
+    rows = meta['dosed_result']['trace']
+    tail = [value for value, row in zip(shifts, rows) if 100.0 <= row['elapsed_hours'] <= 116.0]
+    return sum(tail) / len(tail)
+
+
+_BURGESS_SCAN = {}
+
+
+def _burgess_scan():
+    if 'scan' not in _BURGESS_SCAN:
+        dlmo = melatonin_aligned_clock_hours(ALIGNMENT_PROFILE)['dlmo_local_hour']
+        u_grid = list(range(-8, 11))
+        _BURGESS_SCAN['scan'] = (u_grid,
+                                 [_burgess_protocol_shift(u, 3.0, dlmo) for u in u_grid],
+                                 [_burgess_protocol_shift(u, 0.5, dlmo) for u in u_grid])
+    return _BURGESS_SCAN['scan']
+
+
+def test_burgess_protocol_prc_regression_three_vs_half_mg():
+    """Burgess 2008/2010-style PRC regression (DLMO = CBTmin - 7 h axis): the
+    3x3.0 mg advance and delay magnitudes land in the ~0.7-1.1 h published
+    range, the advance-to-delay zero crossing sits within DLMO + 0.0..2.0 h,
+    and the 3x3.0 mg evening advance significantly exceeds 3x0.5 mg."""
+    u_grid, by3, by05 = _burgess_scan()
+    advance_peak = max(by3)
+    delay_peak = min(by3)
+    assert 0.7 <= advance_peak <= 1.1, advance_peak
+    assert -1.1 <= delay_peak <= -0.7, delay_peak
+    crossings = []
+    for left, right, y_left, y_right in zip(u_grid, u_grid[1:], by3, by3[1:]):
+        if (y_left > 0 >= y_right) or (y_left < 0 <= y_right):
+            crossings.append(left + (right - left) * y_left / (y_left - y_right))
+    advance_to_delay = [value for value in crossings if value > 0]
+    assert advance_to_delay and 0.0 <= advance_to_delay[0] <= 2.0, crossings
+    assert advance_peak > max(by05) + 0.1, (advance_peak, max(by05))
+
+
+def test_rows_before_first_dose_match_the_zero_dose_baseline_exactly():
+    """Strict pre-dose zero error: every trace row before the first effective
+    dose is bit-identical to the zero-dose baseline (shift exactly 0.0, the
+    combined UMP offset and SOL exactly the baseline values) -- and the run
+    stays on the coupled path after the dose even once H3 has decayed."""
+    dose_at = ALIGNMENT_DAY + timedelta(hours=18)
+    dosed = _cross_start_run(12, [{'time_utc': iso(dose_at), 'dose_mg': 3.0}])
+    base = _cross_start_run(12, None)
+    pre_dose = 0
+    for base_row, dose_row in zip(base['trace'], dosed['trace']):
+        if dt(base_row['time_utc']) >= dose_at:
+            break
+        assert dose_row['melatonin_phase_shift_hours'] == 0.0
+        assert dose_row['ump_phase_offset_hours'] == base_row['ump_phase_offset_hours']
+        assert dose_row['ump_sol_min'] == base_row['ump_sol_min']
+        assert dose_row['ump_alertness_ms'] == base_row['ump_alertness_ms']
+        pre_dose += 1
+    assert pre_dose > 0
+    post = [row for row in dosed['trace'] if dt(row['time_utc']) > dose_at]
+    assert any(row['melatonin_phase_shift_hours'] != 0.0 for row in post)
 
 
 # ---------------------------------------------------------------------------

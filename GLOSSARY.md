@@ -57,7 +57,7 @@ A detected conflict or physiological risk on the active **Sleep Plan** or **Base
 _Avoid_: Bug, warning, alert
 
 **UMP Kernel**:
-The Route 1 default Layer 1 physiology kernel (Ramakrishnan 2016b Unified Model of Performance with the Vital-Lopez 2021 sleep-latency and sleep-duration equations and the plan-B' anti-drift asymptote), exposed through `app/sleep_model/literature.py` and wired as the pipeline's default `physiology_kernel = 'ump_vl2021'` (per-row `ump_*` fields; `dbb84`/`ba99`/`pr07` remain selectable research comparisons). Produces continuous alertness (PVT mean RT), sleep-onset latency, and spontaneous sleep duration.
+The Route 1 default Layer 1 physiology kernel (Ramakrishnan 2016b Unified Model of Performance with the Vital-Lopez 2021 sleep-latency and sleep-duration equations and the plan-B' anti-drift asymptote), wired as the pipeline's default physiology kernel (with the older published feasibility models remaining selectable research comparisons). Produces continuous alertness (PVT mean RT), sleep-onset latency, and spontaneous sleep duration.
 _Avoid_: New model, replacement model
 
 **Sleep Debt**:
@@ -65,7 +65,7 @@ The UMP kernel's slow dimensionless state `d` (lower asymptote `L = U*d`); it ri
 _Avoid_: Sleep pressure, fatigue score
 
 **Entrained Baseline**:
-The CBTmin local hour and limit cycle that the same Forger99 oscillator used by the habit initialization settles on under a profile's habitual sleep hours and home light prior (`app/sleep_model/entrainment.py`). It anchors the kernel's `delta_phi`: zero on the baseline orbit for any habitual schedule without travel or phase shift, classic jet-lag lead/lag (eastward negative, westward positive) after a real relocation or light shift.
+The CBTmin local hour and limit cycle that the same Forger99 oscillator used by the habit initialization settles on under a profile's habitual sleep hours and home light prior. It anchors the kernel's delta_phi: zero on the baseline orbit for any habitual schedule without travel or phase shift, classic jet-lag lead/lag (eastward negative, westward positive) after a real relocation or light shift.
 _Avoid_: Hard-coded 03:30 anchor, measured CBTmin
 
 **Circadian Intervention**:
