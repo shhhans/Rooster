@@ -121,7 +121,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "1dec7ca628ec53788f53ba387cf7430546ad7d1af0e9357027db3a78a3f14da9",
           "snapshot_hash": "55e78768e2466feed0d2bda559d4514299be26141d7f1cb322c5147492e825c6",
-          "trace_hash": "36ee5c41a32b05bd796e0e88146e9e68021435221ebf451caaf736a8aae0fe93"
+          "trace_hash": "21515ff738e69c0f23d4fe25c305c991bffb6b385c7785761180424c613f29aa"
         },
         "publishability": "valid",
         "rolling_sleep_hours_24": 7.0,
@@ -244,7 +244,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "snapshot_hash": "55e78768e2466feed0d2bda559d4514299be26141d7f1cb322c5147492e825c6",
-          "trace_hash": "8ea0c420700fac71452ad5f0e018eeddeb5b9d5cbef1c62dc8cb662c66825c78"
+          "trace_hash": "78e2422bb8c9700ff8b22b34c081dc0d52be7225112948e45324457744c9d8e3"
         },
         "publishability": "valid",
         "rolling_sleep_hours_24": 0,
@@ -1155,7 +1155,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "e53111e93f18a82b25526cc0376db10ef00639f25f69cf9a7eae832c503081ae",
           "snapshot_hash": "6ff3c272cc89021831966305ab1103a3dd17791655281847751e95c51d89e21e",
-          "trace_hash": "d67b3ca11656086034e82838c93df3b0eb015d26a8f1b0a0c6d3f52d1d3254d2"
+          "trace_hash": "5d2dfd6e5b4a3f6a8ec8a43da076798de280f8240fa2937824af7d3f521e9fa1"
         },
         "publishability": "valid",
         "resolved_preferences": [],
@@ -1163,7 +1163,7 @@
         "scorer_version": "rooster-sleep-core-v2.1.0",
         "status": "complete",
         "trace": {
-          "digest": "d67b3ca11656086034e82838c93df3b0eb015d26a8f1b0a0c6d3f52d1d3254d2",
+          "digest": "5d2dfd6e5b4a3f6a8ec8a43da076798de280f8240fa2937824af7d3f521e9fa1",
           "point_count": 1801,
           "samples": [
             {
@@ -1179,6 +1179,11 @@
               "phase_rad": -2.3197714733887804,
               "sleep_source": "predicted",
               "time_utc": "2027-04-03T06:00:00Z",
+              "ump_S_ms": 191.36314496641927,
+              "ump_alertness_ms": 250.86576900441096,
+              "ump_debt": 0.32073829852393776,
+              "ump_phase_offset_hours": 0.5908214389308064,
+              "ump_sol_min": 13.42182812549664,
               "x": -0.7553970867263553,
               "xc": 0.8125310262847426
             },
@@ -1195,6 +1200,11 @@
               "phase_rad": -1.6180660112306893,
               "sleep_source": "predicted",
               "time_utc": "2027-04-03T08:44:00Z",
+              "ump_S_ms": 172.27384907100813,
+              "ump_alertness_ms": 203.82589292966134,
+              "ump_debt": 0.29692367183664903,
+              "ump_phase_offset_hours": 0.3054042884660859,
+              "ump_sol_min": 23.602694025028043,
               "x": -0.0499845680294497,
               "xc": 1.0566462244918715
             },
@@ -1211,6 +1221,11 @@
               "phase_rad": -0.8626736656337074,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T11:27:00Z",
+              "ump_S_ms": 185.0905504425926,
+              "ump_alertness_ms": 182.32924794216586,
+              "ump_debt": 0.29215414710572607,
+              "ump_phase_offset_hours": 0.27486733523175744,
+              "ump_sol_min": 30.548653182584893,
               "x": 0.6710111784066947,
               "xc": 0.7836447308903999
             },
@@ -1227,6 +1242,11 @@
               "phase_rad": -0.14341023983003398,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T14:11:00Z",
+              "ump_S_ms": 220.04020806051318,
+              "ump_alertness_ms": 181.76856636053103,
+              "ump_debt": 0.30357750666590344,
+              "ump_phase_offset_hours": 0.2910203278440129,
+              "ump_sol_min": 30.754882986325132,
               "x": 1.0770430010686265,
               "xc": 0.1555266727881439
             },
@@ -1243,6 +1263,11 @@
               "phase_rad": 0.6055152949508189,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T16:55:00Z",
+              "ump_S_ms": 251.07373370698082,
+              "ump_alertness_ms": 185.40325802918233,
+              "ump_debt": 0.3148165137387311,
+              "ump_phase_offset_hours": 0.2930053930847656,
+              "ump_sol_min": 29.44230182884069,
               "x": 0.9562529375679345,
               "xc": -0.6619797211404946
             },
@@ -1259,6 +1284,11 @@
               "phase_rad": 1.263170246891997,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T19:38:00Z",
+              "ump_S_ms": 278.4716360019006,
+              "ump_alertness_ms": 203.68547911190728,
+              "ump_debt": 0.3258072625593581,
+              "ump_phase_offset_hours": 0.2618451913402069,
+              "ump_sol_min": 23.642497281702287,
               "x": 0.3600632460018223,
               "xc": -1.1333008092069108
             },
@@ -1275,6 +1305,11 @@
               "phase_rad": 1.9716052101919819,
               "sleep_source": "predicted",
               "time_utc": "2027-04-03T22:22:00Z",
+              "ump_S_ms": 226.12984069129382,
+              "ump_alertness_ms": 205.40531210971935,
+              "ump_debt": 0.30654320304435045,
+              "ump_phase_offset_hours": 0.5184386535172401,
+              "ump_sol_min": 23.159564046144187,
               "x": -0.4214064538224436,
               "xc": -0.9944765017077956
             },
@@ -1291,6 +1326,11 @@
               "phase_rad": 2.665238172304566,
               "sleep_source": "predicted",
               "time_utc": "2027-04-04T01:05:00Z",
+              "ump_S_ms": 186.55820767869105,
+              "ump_alertness_ms": 247.11139931423878,
+              "ump_debt": 0.2831003142987303,
+              "ump_phase_offset_hours": 0.5584593536885212,
+              "ump_sol_min": 14.040342354225796,
               "x": -0.9693589576920802,
               "xc": -0.5001756675203004
             },
@@ -1307,6 +1347,11 @@
               "phase_rad": -2.9254903952859923,
               "sleep_source": "predicted",
               "time_utc": "2027-04-04T03:49:00Z",
+              "ump_S_ms": 160.67026133232716,
+              "ump_alertness_ms": 234.061846542693,
+              "ump_debt": 0.2598930970144453,
+              "ump_phase_offset_hours": 0.5559345024177205,
+              "ump_sol_min": 16.420481305804348,
               "x": -1.0743533477616398,
               "xc": 0.23585312792546304
             },
@@ -1323,6 +1368,11 @@
               "phase_rad": -2.1272155278125724,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T06:33:00Z",
+              "ump_S_ms": 194.68751966979931,
+              "ump_alertness_ms": 247.67341626807575,
+              "ump_debt": 0.26952217014887847,
+              "ump_phase_offset_hours": 0.7261611017575902,
+              "ump_sol_min": 13.945970019753016,
               "x": -0.5679352297280611,
               "xc": 0.9131196667299353
             },
@@ -1339,6 +1389,11 @@
               "phase_rad": -1.3595640501632327,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T09:16:00Z",
+              "ump_S_ms": 228.3672397073202,
+              "ump_alertness_ms": 247.81714312903847,
+              "ump_debt": 0.281239467059722,
+              "ump_phase_offset_hours": 0.6867708986268326,
+              "ump_sol_min": 13.92193782421426,
               "x": 0.21246803472565295,
               "xc": 0.9908455075705408
             },
@@ -1355,6 +1410,11 @@
               "phase_rad": -0.6063970910779648,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T12:00:00Z",
+              "ump_S_ms": 258.467716017058,
+              "ump_alertness_ms": 243.70718436500914,
+              "ump_debt": 0.29283896993435143,
+              "ump_phase_offset_hours": 0.6840441911718997,
+              "ump_sol_min": 14.62577468888539,
               "x": 0.849092386076397,
               "xc": 0.5889045176438636
             }
@@ -1673,7 +1733,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "9a6927be092a75345d7806f48fd2dbb7b9723574abd88c3c458a5446fca6c4c4",
           "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
-          "trace_hash": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca"
+          "trace_hash": "881599b8362f2e3e8eca71ebe9f39e7e13c8f67b6bed08b04ff305f91da2deea"
         },
         "publishability": "valid",
         "resolved_preferences": [
@@ -1901,7 +1961,7 @@
         ],
         "status": "complete",
         "trace": {
-          "digest": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca",
+          "digest": "881599b8362f2e3e8eca71ebe9f39e7e13c8f67b6bed08b04ff305f91da2deea",
           "point_count": 1801,
           "samples": [
             {
@@ -1917,6 +1977,11 @@
               "phase_rad": -2.2948516439935065,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T06:00:00Z",
+              "ump_S_ms": 212.48718915333205,
+              "ump_alertness_ms": 271.1732694899407,
+              "ump_debt": 0.33352716044552266,
+              "ump_phase_offset_hours": 0.6841186315212315,
+              "ump_sol_min": 10.519096718851566,
               "x": -0.7260568256557821,
               "xc": 0.8210819424924442
             },
@@ -1933,6 +1998,11 @@
               "phase_rad": -1.541922278750041,
               "sleep_source": "predicted",
               "time_utc": "2027-04-03T08:44:00Z",
+              "ump_S_ms": 224.76323811385942,
+              "ump_alertness_ms": 252.69088655265253,
+              "ump_debt": 0.3348968954020848,
+              "ump_phase_offset_hours": 0.578252250933474,
+              "ump_sol_min": 13.131066820765017,
               "x": 0.02990394150672463,
               "xc": 1.0353806500161684
             },
@@ -1949,6 +2019,11 @@
               "phase_rad": -0.7854386316201931,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T11:27:00Z",
+              "ump_S_ms": 237.26877964597895,
+              "ump_alertness_ms": 231.00416871531036,
+              "ump_debt": 0.3358671698408825,
+              "ump_phase_offset_hours": 0.5588481384789041,
+              "ump_sol_min": 17.034173798324343,
               "x": 0.7257773661474246,
               "xc": 0.7258361103649635
             },
@@ -1965,6 +2040,11 @@
               "phase_rad": -0.07588026129508971,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T14:11:00Z",
+              "ump_S_ms": 266.3718325895129,
+              "ump_alertness_ms": 224.90646382086234,
+              "ump_debt": 0.3465850797976968,
+              "ump_phase_offset_hours": 0.5423669071701518,
+              "ump_sol_min": 18.327341363517164,
               "x": 1.0747578438245367,
               "xc": 0.08170978950678896
             },
@@ -1981,6 +2061,11 @@
               "phase_rad": 0.6716919169228123,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T16:55:00Z",
+              "ump_S_ms": 292.21386943540665,
+              "ump_alertness_ms": 224.9470942247158,
+              "ump_debt": 0.35713002195556276,
+              "ump_phase_offset_hours": 0.5346326677110582,
+              "ump_sol_min": 18.318407774172275,
               "x": 0.9039226545211675,
               "xc": -0.7186291318767278
             },
@@ -1997,6 +2082,11 @@
               "phase_rad": 1.3185941386546747,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-03T19:38:00Z",
+              "ump_S_ms": 315.0284735081508,
+              "ump_alertness_ms": 241.12457754492905,
+              "ump_debt": 0.3674420370503253,
+              "ump_phase_offset_hours": 0.5041601387456325,
+              "ump_sol_min": 15.086143050727973,
               "x": 0.29223784356575827,
               "xc": -1.134071796274597
             },
@@ -2013,6 +2103,11 @@
               "phase_rad": 2.030339444402629,
               "sleep_source": "predicted",
               "time_utc": "2027-04-03T22:22:00Z",
+              "ump_S_ms": 255.1906471664958,
+              "ump_alertness_ms": 242.493921396803,
+              "ump_debt": 0.3475060671225174,
+              "ump_phase_offset_hours": 0.7605151905058634,
+              "ump_sol_min": 14.840271274332792,
               "x": -0.4757368109278773,
               "xc": -0.9613177758566575
             },
@@ -2029,6 +2124,11 @@
               "phase_rad": 2.7181930433771724,
               "sleep_source": "predicted",
               "time_utc": "2027-04-04T01:05:00Z",
+              "ump_S_ms": 211.23939239521528,
+              "ump_alertness_ms": 275.3834715114642,
+              "ump_debt": 0.32340610978274187,
+              "ump_phase_offset_hours": 0.775103491654999,
+              "ump_sol_min": 10.000848267413255,
               "x": -0.9928519438832702,
               "xc": -0.4474350294889372
             },
@@ -2045,6 +2145,11 @@
               "phase_rad": -2.866250382408842,
               "sleep_source": "predicted",
               "time_utc": "2027-04-04T03:49:00Z",
+              "ump_S_ms": 182.96048762829702,
+              "ump_alertness_ms": 255.45003375121723,
+              "ump_debt": 0.2995484294177031,
+              "ump_phase_offset_hours": 0.773763155985435,
+              "ump_sol_min": 12.703418992746201,
               "x": -1.0553255639465287,
               "xc": 0.29814864684140374
             },
@@ -2061,6 +2166,11 @@
               "phase_rad": -2.0722458634145413,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T06:33:00Z",
+              "ump_S_ms": 214.53456207203504,
+              "ump_alertness_ms": 265.57924474536344,
+              "ump_debt": 0.3085375367761578,
+              "ump_phase_offset_hours": 0.9089641135753759,
+              "ump_sol_min": 11.249465735342945,
               "x": -0.5162423436281324,
               "xc": 0.941728213966044
             },
@@ -2077,6 +2187,11 @@
               "phase_rad": -1.3044870716202082,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T09:16:00Z",
+              "ump_S_ms": 246.00318308066412,
+              "ump_alertness_ms": 262.95047180720076,
+              "ump_debt": 0.319629004105083,
+              "ump_phase_offset_hours": 0.8793649851020575,
+              "ump_sol_min": 11.609989746971435,
               "x": 0.26625219971930797,
               "xc": 0.9760381051244283
             },
@@ -2093,6 +2208,11 @@
               "phase_rad": -0.5559733261885408,
               "sleep_source": "predicted_awake",
               "time_utc": "2027-04-04T12:00:00Z",
+              "ump_S_ms": 274.12754041246785,
+              "ump_alertness_ms": 256.86869795208304,
+              "ump_debt": 0.3306089688652697,
+              "ump_phase_offset_hours": 0.8780499724170596,
+              "ump_sol_min": 12.488986786262984,
               "x": 0.882033355218669,
               "xc": 0.5480551378146841
             }
@@ -3073,7 +3193,7 @@
             "model_version": "rooster-sleep-core-v2.1.0",
             "opportunity_hash": "e53111e93f18a82b25526cc0376db10ef00639f25f69cf9a7eae832c503081ae",
             "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
-            "trace_hash": "e46b83e92782b126e8003028d72a73ecbb7fb429d263f958c8fd3ea636af6133"
+            "trace_hash": "cac354c1223c6f477bc3ac20b32a724dfec4ad9faf93e0dbdd1ecbfdc6b9a2d2"
           },
           "publishability": "valid",
           "resolved_preferences": [],
@@ -3081,7 +3201,7 @@
           "scorer_version": "rooster-sleep-core-v2.1.0",
           "status": "complete",
           "trace": {
-            "digest": "e46b83e92782b126e8003028d72a73ecbb7fb429d263f958c8fd3ea636af6133",
+            "digest": "cac354c1223c6f477bc3ac20b32a724dfec4ad9faf93e0dbdd1ecbfdc6b9a2d2",
             "point_count": 1801,
             "samples": [
               {
@@ -3097,6 +3217,11 @@
                 "phase_rad": -2.2948516439935065,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T06:00:00Z",
+                "ump_S_ms": 212.48718915333205,
+                "ump_alertness_ms": 271.1732694899407,
+                "ump_debt": 0.33352716044552266,
+                "ump_phase_offset_hours": 0.6841186315212315,
+                "ump_sol_min": 10.519096718851566,
                 "x": -0.7260568256557821,
                 "xc": 0.8210819424924442
               },
@@ -3113,6 +3238,11 @@
                 "phase_rad": -1.524958575807789,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T08:44:00Z",
+                "ump_S_ms": 244.36703550333186,
+                "ump_alertness_ms": 271.5046963516808,
+                "ump_debt": 0.3442828339473073,
+                "ump_phase_offset_hours": 0.637676723926262,
+                "ump_sol_min": 10.477344067022527,
                 "x": 0.04744297251400183,
                 "xc": 1.034294645146316
               },
@@ -3129,6 +3259,11 @@
                 "phase_rad": -0.7635539173204384,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T11:27:00Z",
+                "ump_S_ms": 272.51211078174316,
+                "ump_alertness_ms": 265.23100625341493,
+                "ump_debt": 0.3548009255446146,
+                "ump_phase_offset_hours": 0.6407730049073415,
+                "ump_sol_min": 11.296574060175834,
                 "x": 0.7429599990376664,
                 "xc": 0.7111901323532858
               },
@@ -3145,6 +3280,11 @@
                 "phase_rad": -0.055355694346056666,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T14:11:00Z",
+                "ump_S_ms": 297.6661254442697,
+                "ump_alertness_ms": 255.24309769965592,
+                "ump_debt": 0.36521327872188014,
+                "ump_phase_offset_hours": 0.6191844683045424,
+                "ump_sol_min": 12.735003737061668,
                 "x": 1.0772984381347588,
                 "xc": 0.059695589648348084
               },
@@ -3161,6 +3301,11 @@
                 "phase_rad": 0.6918976700997348,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T16:55:00Z",
+                "ump_S_ms": 320.00161632876103,
+                "ump_alertness_ms": 252.251372209145,
+                "ump_debt": 0.37545759523731415,
+                "ump_phase_offset_hours": 0.6113413053554382,
+                "ump_sol_min": 13.200505281558023,
                 "x": 0.8909935504157349,
                 "xc": -0.7382161676714426
               },
@@ -3177,6 +3322,11 @@
                 "phase_rad": 1.3355017969926957,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T19:38:00Z",
+                "ump_S_ms": 339.72047147701664,
+                "ump_alertness_ms": 266.17843343745767,
+                "ump_debt": 0.3854756252047785,
+                "ump_phase_offset_hours": 0.5767044906783454,
+                "ump_sol_min": 11.168869205824718,
                 "x": 0.2724245531378287,
                 "xc": -1.1363563733202144
               },
@@ -3193,6 +3343,11 @@
                 "phase_rad": 2.0481450931355654,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-03T22:22:00Z",
+                "ump_S_ms": 272.60242284142777,
+                "ump_alertness_ms": 262.1847619476698,
+                "ump_debt": 0.36524862558341953,
+                "ump_phase_offset_hours": 0.828045485662134,
+                "ump_sol_min": 11.717159964122045,
                 "x": -0.4925815552084551,
                 "xc": -0.9523164428156222
               },
@@ -3209,6 +3364,11 @@
                 "phase_rad": 2.7344526354569916,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T01:05:00Z",
+                "ump_S_ms": 224.37592677555196,
+                "ump_alertness_ms": 289.51551671187127,
+                "ump_debt": 0.3408640671004626,
+                "ump_phase_offset_hours": 0.8419354823309018,
+                "ump_sol_min": 8.440869914483455,
                 "x": -1.0007565698251022,
                 "xc": -0.4315614315605463
               },
@@ -3225,6 +3385,11 @@
                 "phase_rad": -2.847953341543155,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T03:49:00Z",
+                "ump_S_ms": 193.85037815737178,
+                "ump_alertness_ms": 266.03764695788504,
+                "ump_debt": 0.316724646688757,
+                "ump_phase_offset_hours": 0.8407479652460648,
+                "ump_sol_min": 11.187754263212929,
                 "x": -1.0501560141303854,
                 "xc": 0.31754670753967257
               },
@@ -3241,6 +3406,11 @@
                 "phase_rad": -2.055609784520972,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T06:33:00Z",
+                "ump_S_ms": 224.1870684550487,
+                "ump_alertness_ms": 274.62362065436736,
+                "ump_debt": 0.32543656077841054,
+                "ump_phase_offset_hours": 0.9646824147929944,
+                "ump_sol_min": 10.092455115502421,
                 "x": -0.5008259169477581,
                 "xc": 0.9507950645673446
               },
@@ -3257,6 +3427,11 @@
                 "phase_rad": -1.287871356430048,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T09:16:00Z",
+                "ump_S_ms": 254.58033289128198,
+                "ump_alertness_ms": 270.77854406537307,
+                "ump_debt": 0.33625695775633135,
+                "ump_phase_offset_hours": 0.9373938209817965,
+                "ump_sol_min": 10.56904076961216,
                 "x": 0.2825366068016765,
                 "xc": 0.9718384879231275
               },
@@ -3273,6 +3448,11 @@
                 "phase_rad": -0.540784989923826,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T12:00:00Z",
+                "ump_S_ms": 281.74361498267797,
+                "ump_alertness_ms": 263.7223096728084,
+                "ump_debt": 0.34696857723691876,
+                "ump_phase_offset_hours": 0.936855307762201,
+                "ump_sol_min": 11.502953841863972,
                 "x": 0.8921110310086091,
                 "xc": 0.535710153887321
               }
@@ -3497,7 +3677,7 @@
             "model_version": "rooster-sleep-core-v2.1.0",
             "opportunity_hash": "9a6927be092a75345d7806f48fd2dbb7b9723574abd88c3c458a5446fca6c4c4",
             "snapshot_hash": "27683893953b9f986d83551a49df3429f1a65329fbcb0163d85b8643dca57bbd",
-            "trace_hash": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca"
+            "trace_hash": "881599b8362f2e3e8eca71ebe9f39e7e13c8f67b6bed08b04ff305f91da2deea"
           },
           "publishability": "valid",
           "resolved_preferences": [],
@@ -3505,7 +3685,7 @@
           "scorer_version": "rooster-sleep-core-v2.1.0",
           "status": "complete",
           "trace": {
-            "digest": "5def4a33107a201289027f2791f3c29e8df31e0a3686869e460823ba740a1cca",
+            "digest": "881599b8362f2e3e8eca71ebe9f39e7e13c8f67b6bed08b04ff305f91da2deea",
             "point_count": 1801,
             "samples": [
               {
@@ -3521,6 +3701,11 @@
                 "phase_rad": -2.2948516439935065,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T06:00:00Z",
+                "ump_S_ms": 212.48718915333205,
+                "ump_alertness_ms": 271.1732694899407,
+                "ump_debt": 0.33352716044552266,
+                "ump_phase_offset_hours": 0.6841186315212315,
+                "ump_sol_min": 10.519096718851566,
                 "x": -0.7260568256557821,
                 "xc": 0.8210819424924442
               },
@@ -3537,6 +3722,11 @@
                 "phase_rad": -1.541922278750041,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-03T08:44:00Z",
+                "ump_S_ms": 224.76323811385942,
+                "ump_alertness_ms": 252.69088655265253,
+                "ump_debt": 0.3348968954020848,
+                "ump_phase_offset_hours": 0.578252250933474,
+                "ump_sol_min": 13.131066820765017,
                 "x": 0.02990394150672463,
                 "xc": 1.0353806500161684
               },
@@ -3553,6 +3743,11 @@
                 "phase_rad": -0.7854386316201931,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T11:27:00Z",
+                "ump_S_ms": 237.26877964597895,
+                "ump_alertness_ms": 231.00416871531036,
+                "ump_debt": 0.3358671698408825,
+                "ump_phase_offset_hours": 0.5588481384789041,
+                "ump_sol_min": 17.034173798324343,
                 "x": 0.7257773661474246,
                 "xc": 0.7258361103649635
               },
@@ -3569,6 +3764,11 @@
                 "phase_rad": -0.07588026129508971,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T14:11:00Z",
+                "ump_S_ms": 266.3718325895129,
+                "ump_alertness_ms": 224.90646382086234,
+                "ump_debt": 0.3465850797976968,
+                "ump_phase_offset_hours": 0.5423669071701518,
+                "ump_sol_min": 18.327341363517164,
                 "x": 1.0747578438245367,
                 "xc": 0.08170978950678896
               },
@@ -3585,6 +3785,11 @@
                 "phase_rad": 0.6716919169228123,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T16:55:00Z",
+                "ump_S_ms": 292.21386943540665,
+                "ump_alertness_ms": 224.9470942247158,
+                "ump_debt": 0.35713002195556276,
+                "ump_phase_offset_hours": 0.5346326677110582,
+                "ump_sol_min": 18.318407774172275,
                 "x": 0.9039226545211675,
                 "xc": -0.7186291318767278
               },
@@ -3601,6 +3806,11 @@
                 "phase_rad": 1.3185941386546747,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-03T19:38:00Z",
+                "ump_S_ms": 315.0284735081508,
+                "ump_alertness_ms": 241.12457754492905,
+                "ump_debt": 0.3674420370503253,
+                "ump_phase_offset_hours": 0.5041601387456325,
+                "ump_sol_min": 15.086143050727973,
                 "x": 0.29223784356575827,
                 "xc": -1.134071796274597
               },
@@ -3617,6 +3827,11 @@
                 "phase_rad": 2.030339444402629,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-03T22:22:00Z",
+                "ump_S_ms": 255.1906471664958,
+                "ump_alertness_ms": 242.493921396803,
+                "ump_debt": 0.3475060671225174,
+                "ump_phase_offset_hours": 0.7605151905058634,
+                "ump_sol_min": 14.840271274332792,
                 "x": -0.4757368109278773,
                 "xc": -0.9613177758566575
               },
@@ -3633,6 +3848,11 @@
                 "phase_rad": 2.7181930433771724,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T01:05:00Z",
+                "ump_S_ms": 211.23939239521528,
+                "ump_alertness_ms": 275.3834715114642,
+                "ump_debt": 0.32340610978274187,
+                "ump_phase_offset_hours": 0.775103491654999,
+                "ump_sol_min": 10.000848267413255,
                 "x": -0.9928519438832702,
                 "xc": -0.4474350294889372
               },
@@ -3649,6 +3869,11 @@
                 "phase_rad": -2.866250382408842,
                 "sleep_source": "predicted",
                 "time_utc": "2027-04-04T03:49:00Z",
+                "ump_S_ms": 182.96048762829702,
+                "ump_alertness_ms": 255.45003375121723,
+                "ump_debt": 0.2995484294177031,
+                "ump_phase_offset_hours": 0.773763155985435,
+                "ump_sol_min": 12.703418992746201,
                 "x": -1.0553255639465287,
                 "xc": 0.29814864684140374
               },
@@ -3665,6 +3890,11 @@
                 "phase_rad": -2.0722458634145413,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T06:33:00Z",
+                "ump_S_ms": 214.53456207203504,
+                "ump_alertness_ms": 265.57924474536344,
+                "ump_debt": 0.3085375367761578,
+                "ump_phase_offset_hours": 0.9089641135753759,
+                "ump_sol_min": 11.249465735342945,
                 "x": -0.5162423436281324,
                 "xc": 0.941728213966044
               },
@@ -3681,6 +3911,11 @@
                 "phase_rad": -1.3044870716202082,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T09:16:00Z",
+                "ump_S_ms": 246.00318308066412,
+                "ump_alertness_ms": 262.95047180720076,
+                "ump_debt": 0.319629004105083,
+                "ump_phase_offset_hours": 0.8793649851020575,
+                "ump_sol_min": 11.609989746971435,
                 "x": 0.26625219971930797,
                 "xc": 0.9760381051244283
               },
@@ -3697,6 +3932,11 @@
                 "phase_rad": -0.5559733261885408,
                 "sleep_source": "predicted_awake",
                 "time_utc": "2027-04-04T12:00:00Z",
+                "ump_S_ms": 274.12754041246785,
+                "ump_alertness_ms": 256.86869795208304,
+                "ump_debt": 0.3306089688652697,
+                "ump_phase_offset_hours": 0.8780499724170596,
+                "ump_sol_min": 12.488986786262984,
                 "x": 0.882033355218669,
                 "xc": 0.5480551378146841
               }
@@ -3977,7 +4217,7 @@
           "model_version": "rooster-sleep-core-v2.1.0",
           "opportunity_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "snapshot_hash": "3bedca4e393de44c26144526eaf679f71dc8c6f900515a8f57d14559c4f61b85",
-          "trace_hash": "b8d23d24254a2468ad8e866ab3d8372b6fd10f6eb132934093098b8684bb2a40"
+          "trace_hash": "a6921078b0d6c852f26005859952a742f716b3e312b958e6a12b90355ef106aa"
         },
         "publishability": "valid",
         "resolved_preferences": [],
@@ -3985,7 +4225,7 @@
         "scorer_version": "rooster-sleep-core-v2.1.0",
         "status": "complete",
         "trace": {
-          "digest": "b8d23d24254a2468ad8e866ab3d8372b6fd10f6eb132934093098b8684bb2a40",
+          "digest": "a6921078b0d6c852f26005859952a742f716b3e312b958e6a12b90355ef106aa",
           "point_count": 1081,
           "samples": [
             {
@@ -4001,6 +4241,11 @@
               "phase_rad": -0.6926610249232982,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T12:00:00Z",
+              "ump_S_ms": 299.5567740172602,
+              "ump_alertness_ms": 288.9569154596096,
+              "ump_debt": 0.4149109904704421,
+              "ump_phase_offset_hours": 0.3562502040214639,
+              "ump_sol_min": 8.497640942164628,
               "x": 0.7917478572930717,
               "xc": 0.6570079090682787
             },
@@ -4017,6 +4262,11 @@
               "phase_rad": -0.2709523045640029,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T13:38:00Z",
+              "ump_S_ms": 313.09182449353204,
+              "ump_alertness_ms": 281.2652002819239,
+              "ump_debt": 0.42057179345961604,
+              "ump_phase_offset_hours": 0.34865165683633137,
+              "ump_sol_min": 9.319315398400233,
               "x": 1.022993526752133,
               "xc": 0.28417087871641133
             },
@@ -4033,6 +4283,11 @@
               "phase_rad": 0.16310281858206807,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T15:16:00Z",
+              "ump_S_ms": 325.69902550582043,
+              "ump_alertness_ms": 273.9831329011961,
+              "ump_debt": 0.4261778275333594,
+              "ump_phase_offset_hours": 0.33669389630923874,
+              "ump_sol_min": 10.170323099935763,
               "x": 1.0750023048275086,
               "xc": -0.1769074234225201
             },
@@ -4049,6 +4304,11 @@
               "phase_rad": 0.6187812190227604,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T16:55:00Z",
+              "ump_S_ms": 337.5575624960403,
+              "ump_alertness_ms": 271.6236158487898,
+              "ump_debt": 0.43178599582035215,
+              "ump_phase_offset_hours": 0.33172957202449993,
+              "ump_sol_min": 10.462403204267478,
               "x": 0.9267611037184706,
               "xc": -0.6599193843093589
             },
@@ -4065,6 +4325,11 @@
               "phase_rad": 1.0243625762640998,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T18:33:00Z",
+              "ump_S_ms": 348.48759784637764,
+              "ump_alertness_ms": 274.2185186184904,
+              "ump_debt": 0.4372835312055017,
+              "ump_phase_offset_hours": 0.3334315030325712,
+              "ump_sol_min": 10.141636248283994,
               "x": 0.6165836444886802,
               "xc": -1.013769182618238
             },
@@ -4081,6 +4346,11 @@
               "phase_rad": 1.402893254612503,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-02T20:11:00Z",
+              "ump_S_ms": 358.6683617064523,
+              "ump_alertness_ms": 287.09807649356935,
+              "ump_debt": 0.44272787730793584,
+              "ump_phase_offset_hours": 0.32047364766567554,
+              "ump_sol_min": 8.689319748010101,
               "x": 0.1921069546231285,
               "xc": -1.133381854344911
             },
@@ -4097,6 +4367,11 @@
               "phase_rad": 1.8118201722240368,
               "sleep_source": "observed",
               "time_utc": "2027-04-02T21:49:00Z",
+              "ump_S_ms": 336.88051287412117,
+              "ump_alertness_ms": 296.2463458529446,
+              "ump_debt": 0.4376696163465956,
+              "ump_phase_offset_hours": 0.41196500747416565,
+              "ump_sol_min": 7.785907929940159,
               "x": -0.2586484290687924,
               "xc": -1.0522627450856878
             },
@@ -4113,6 +4388,11 @@
               "phase_rad": 2.24546524863962,
               "sleep_source": "observed",
               "time_utc": "2027-04-02T23:27:00Z",
+              "ump_S_ms": 295.49352292121824,
+              "ump_alertness_ms": 310.8636548870117,
+              "ump_debt": 0.4222610372585478,
+              "ump_phase_offset_hours": 0.5026133027997197,
+              "ump_sol_min": 6.533270862309326,
               "x": -0.6657021838419621,
               "xc": -0.8322505976802907
             },
@@ -4129,6 +4409,11 @@
               "phase_rad": 2.6532853288392504,
               "sleep_source": "observed",
               "time_utc": "2027-04-03T01:05:00Z",
+              "ump_S_ms": 265.42719317175204,
+              "ump_alertness_ms": 325.06488664995805,
+              "ump_debt": 0.4070015379329628,
+              "ump_phase_offset_hours": 0.5080594276075665,
+              "ump_sol_min": 5.5096050094821605,
               "x": -0.9555970520382439,
               "xc": -0.5076283093592733
             },
@@ -4145,6 +4430,11 @@
               "phase_rad": 3.05984895700241,
               "sleep_source": "observed",
               "time_utc": "2027-04-03T02:44:00Z",
+              "ump_S_ms": 242.71073237002304,
+              "ump_alertness_ms": 317.7866114794965,
+              "ump_debt": 0.3917362293266622,
+              "ump_phase_offset_hours": 0.5060476729289789,
+              "ump_sol_min": 6.0124495017627995,
               "x": -1.0874147582316036,
               "xc": -0.08908781973056615
             },
@@ -4161,6 +4451,11 @@
               "phase_rad": -2.7885962963988997,
               "sleep_source": "observed",
               "time_utc": "2027-04-03T04:22:00Z",
+              "ump_S_ms": 225.27985252972007,
+              "ump_alertness_ms": 296.42100931464705,
+              "ump_debt": 0.37677206100400307,
+              "ump_phase_offset_hours": 0.5068305311662868,
+              "ump_sol_min": 7.769606056379608,
               "x": -1.026144458368961,
               "xc": 0.37806017837895084
             },
@@ -4177,6 +4472,11 @@
               "phase_rad": -2.317509670687697,
               "sleep_source": "inferred_or_observed_awake",
               "time_utc": "2027-04-03T06:00:00Z",
+              "ump_S_ms": 231.30325066835405,
+              "ump_alertness_ms": 290.74064858556847,
+              "ump_debt": 0.3747415346404843,
+              "ump_phase_offset_hours": 0.5983663316705972,
+              "ump_sol_min": 8.317683505520927,
               "x": -0.7415626877112401,
               "xc": 0.8012769514167638
             }
@@ -4333,7 +4633,7 @@
                 "model_version": "rooster-sleep-core-v2.1.0",
                 "opportunity_hash": "2437342b8e904d0a8e71806138574eab64bcecf8407a41c9157de3cdf7ab179b",
                 "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-                "trace_hash": "e7f227c54298472f6a986e68f36f1771900bf3b65e546d67930d7c466f706028"
+                "trace_hash": "de69b02d9191154d89e3fcf5d50481cb7f447b95816d6be86bce86dc9fe27eda"
               },
               "publishability": "valid",
               "rolling_sleep_hours_24": 8.0,
@@ -4428,7 +4728,7 @@
                 "model_version": "rooster-sleep-core-v2.1.0",
                 "opportunity_hash": "c98c521c45a3fad52bc1264ca9008b838c880c01044e9538fe8bcb0e83bff1aa",
                 "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-                "trace_hash": "f79296cf272279fc8682b9865306a24a75adb24ea0b9b9315ebb1332d2639c3f"
+                "trace_hash": "9f2cde17c1b26e2ee07d6db5b2df93b4cf214af6f00db236075b3b1bc72b8bdf"
               },
               "publishability": "valid",
               "rolling_sleep_hours_24": 8.0,
@@ -4523,7 +4823,7 @@
                 "model_version": "rooster-sleep-core-v2.1.0",
                 "opportunity_hash": "af56e9c2f4eefedca9bb34cb8f82e67badaace8bbc5e2d4a18f2343b3a8417a7",
                 "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-                "trace_hash": "375063e70f94d761e24792374e8a6061aaca3c964bfdd75430b5048353e3afb1"
+                "trace_hash": "202e222a8f407b5805a892839494e9990300f9699297bb7c7f73886004a84b14"
               },
               "publishability": "valid",
               "rolling_sleep_hours_24": 8.0,
@@ -4648,7 +4948,7 @@
               "model_version": "rooster-sleep-core-v2.1.0",
               "opportunity_hash": "2437342b8e904d0a8e71806138574eab64bcecf8407a41c9157de3cdf7ab179b",
               "snapshot_hash": "e164043407f0ac28c082c831448f888f52c70082f75f1075cd0e52c9ae914996",
-              "trace_hash": "e7f227c54298472f6a986e68f36f1771900bf3b65e546d67930d7c466f706028"
+              "trace_hash": "de69b02d9191154d89e3fcf5d50481cb7f447b95816d6be86bce86dc9fe27eda"
             },
             "publishability": "valid",
             "rolling_sleep_hours_24": 8.0,
@@ -4744,13 +5044,13 @@
     }
   },
   "origin": {
-    "base_ref": "shhhans/debt-cleanup-2-3",
+    "base_ref": "shhhans/route1-ump-vl2021",
     "conda_env": "205agent",
     "digest_scheme": {
       "algorithm": "sha256",
       "serialization": "json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)"
     },
-    "generation_utc": "2026-12-09T07:28:51+00:00",
+    "generation_utc": "2026-12-10T05:04:26+00:00",
     "generator_command": "python -m tests.test_decoupling_baseline --rebuild-fixture",
     "model_version": "rooster-sleep-core-v2.1.0",
     "numpy_version": "1.26.4",
@@ -4758,7 +5058,7 @@
     "python_version": "3.11.15",
     "scipy_version": "1.16.2",
     "search_version": "sleep-beam-v2",
-    "source_commit": "ff5fe81708e2cec453c931592128476cacf34ad8",
+    "source_commit": "411600b64e4f484e584b2fa441e68fd208019158",
     "zoneinfo_probes": {
       "Asia/Tokyo": true,
       "UTC": true

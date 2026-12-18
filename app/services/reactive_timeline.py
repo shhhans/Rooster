@@ -100,9 +100,11 @@ def _refresh_issues(store, user_id, start, end):
             kind = json.loads(row['issue_json'])['type']
             # An unavailable physiological model is not evidence that its
             # previously reported issues have been resolved.
-            evaluable = (kind not in ('sleep_onset_pressure_low', 'sleep_maintenance_pressure_low', 'sleep_deficit')
+            evaluable = (kind not in ('sleep_onset_pressure_low', 'sleep_maintenance_pressure_low', 'sleep_deficit',
+                                      'soft_onset_latency', 'soft_truncation_deficit', 'soft_spontaneous_duration')
                          or (kind == 'sleep_deficit' and 'assumptions' in report)
-                         or (kind != 'sleep_deficit' and 'sleep_pressure' in report))
+                         or (kind in ('sleep_onset_pressure_low', 'sleep_maintenance_pressure_low') and 'sleep_pressure' in report)
+                         or (kind in ('soft_onset_latency', 'soft_truncation_deficit', 'soft_spontaneous_duration') and 'soft_feasibility' in report))
             if evaluable:
                 conn.execute("UPDATE reactive_issues SET status='resolved', updated_at=? WHERE user_id=? AND issue_key=?", (now, user_id, row['issue_key']))
         for issue in report['issues']:

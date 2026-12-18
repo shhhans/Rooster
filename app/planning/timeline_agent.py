@@ -18,11 +18,17 @@ REPAIR_PADDING = timedelta(hours=48)
 
 
 def _issue_summary(issue):
-    result = {key: issue[key] for key in ('type', 'rule', 'event_ids', 'start_utc', 'end_utc', 'event_bounds', 'samples', 'max_deficit_hours') if key in issue}
-    if issue['type'] == 'sleep_onset_pressure_low':
-        result['suggestions'] = ['加大睡眠间隔', '减小前段睡眠时长']
-    elif issue['type'] == 'sleep_maintenance_pressure_low':
+    result = {key: issue[key] for key in (
+        'type', 'rule', 'event_ids', 'start_utc', 'end_utc', 'event_bounds',
+        'samples', 'max_deficit_hours', 'sol_minutes', 'spontaneous_duration_hours',
+        'truncation_deficit_hours', 'cliff_margin_hours', 'soft_grade',
+    ) if key in issue}
+    if issue['type'] in ('sleep_onset_pressure_low', 'soft_onset_latency'):
+        result['suggestions'] = ['加大睡眠间隔', '避开傍晚禁睡区或顺延入睡时刻']
+    elif issue['type'] in ('sleep_maintenance_pressure_low', 'soft_spontaneous_duration'):
         result['suggestions'] = ['减小本段睡眠时长', '加大睡眠间隔']
+    elif issue['type'] == 'soft_truncation_deficit':
+        result['suggestions'] = ['提前入睡或延长睡眠窗口以减少自然睡眠截断']
     return result
 
 def _schema(name, description, properties, required):

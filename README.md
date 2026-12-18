@@ -28,6 +28,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 同一个 PowerShell 会话中切回实际数据库时，先停止后端，再执行 `Remove-Item Env:ROOSTER_TIMELINE_DB`，并从 `D:\Coding\Projects\Rooster-main` 启动后端。数据库文件为本地数据，不随 Git 提交。
 
+## Layer 1 生理模型
+
+默认主力内核为 UMP（Ramakrishnan 2016b）+ Vital-Lopez (2021)（SLEEP 44(5):zsaa263），含方案 B' 抗漂移睡眠债渐近线：`pipeline` 默认在轨迹逐行真实产出 UMP 字段（`ump_S_ms`、`ump_debt`、`ump_alertness_ms`、`ump_sol_min`、`ump_phase_offset_hours`），同时保留旧 `S`/`C`/`inertia` 兼容字段；`kernel='dbb84'/'ba99'/'pr07'` 为显式研究对照切换入口。相位注入以用户习惯作息的 Forger99 驯化平衡轨为基线（`entrained_baseline`）：无跨时区/无相移时 `delta_phi(t) ≡ 0`，产品路径严格 100% 退化为原版 Vital-Lopez (2021)；真实跨时区旅行按经典 jet-lag 符号（东飞 < 0、西飞 > 0）输出非零偏移。软可行性层以共享行构建器产出连续指标，并生成结构化软告警（`soft_issues`）与综合状态（`soft_status`），复盘结果以顶层 `soft_advisories` 真实消费；硬阈值报告语义不变。公式、相位锚定与数值锚点见 `docs/ump-vl2021-kernel.md`，对照基准见 `benchmarks/ump_vl2021_comparison.py`。
+
 运行测试：
 
 ```powershell
