@@ -62,7 +62,8 @@ COMPONENT_DEPENDENCIES = {
     'pressure': (),
     'circadian': (),
     'inertia': (),
-    # Opt-in endogenous-only Breslow13 component (independent oscillator).
+    # Opt-in Breslow13 component (independent oscillator; the exogenous
+    # oral-dose chronobiotic phase channel rides on melatonin_doses).
     'melatonin': (),
 }
 
@@ -189,9 +190,29 @@ def _validate_state(state):
                 raise ValueError('invalid state anchor: ' + key) from None
 
 
+def _input_identity(snapshot, blocks, core, kernel, melatonin_doses, melatonin_config):
+    """The output-affecting input identity behind ``provenance['input_hash']``.
+
+    The legacy default-call payload (snapshot, opportunities, mode, window) is
+    preserved verbatim, so recorded default hashes stay valid; a non-empty
+    ``melatonin_doses`` list, a non-default physiology ``kernel`` and a
+    non-empty ``melatonin_config`` join the payload only when the caller
+    supplies one, because each changes the computation's output.
+    """
+    identity = {'snapshot': snapshot, 'opportunities': blocks, 'mode': core['mode'],
+                'start_utc': stamp(core['start']), 'end_utc': stamp(core['end'])}
+    if melatonin_doses:
+        identity['melatonin_doses'] = melatonin_doses
+    if kernel != DEFAULT_LAYER1_KERNEL:
+        identity['kernel'] = kernel
+    if melatonin_config:
+        identity['melatonin_config'] = melatonin_config
+    return identity
+
+
 def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='forecast',
             config=None, components=None, melatonin_config=None, melatonin_summaries=None,
-            melatonin_crossings=False, kernel=None):
+            melatonin_crossings=False, kernel=None, melatonin_doses=None):
     """Full pure physiological computation over an evaluation window.
 
     Returns normalized inputs, actual/effective/predicted sleeps, the UTC
@@ -219,10 +240,20 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     ``components`` selects the physiological components; an omitted/None
     selection keeps the default components and carries no ``melatonin``
     key. The opt-in ``'melatonin'`` component adds ``result['melatonin']``:
-    the independent endogenous-only Breslow13 states, units, validity,
-    assumptions, provenance and checkpoints. ``melatonin_config``,
-    ``melatonin_summaries`` and ``melatonin_crossings`` are read only when
-    that component is selected.
+    the independent Breslow13 states (six-state when doses are supplied),
+    units, validity, assumptions, provenance and checkpoints.
+    ``melatonin_config``, ``melatonin_summaries`` and ``melatonin_crossings``
+    are read only when that component is selected.
+
+    ``melatonin_doses`` (optional list of ``{'time_utc', 'dose_mg'}``) enables
+    the exogenous-melatonin chronobiotic phase channel for the default UMP
+    kernel: the dose-induced phase shift drives ``delta_phi`` (SOL, natural
+    duration, truncation gap, cliff margins), every trajectory row carries
+    ``melatonin_phase_shift_hours``, ``result['exogenous_melatonin']``
+    surfaces the dose/boundary provenance, and the melatonin component block
+    (when selected) is computed with the same doses. Only the chronobiotic
+    phase shift is modeled -- never an acute hypnotic effect, and doses are
+    never recommended or optimized by the model.
     """
     physio = physiological_configuration(config)
     compat = compatibility_configuration(physio)
@@ -233,7 +264,8 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
         raise ValueError('snapshot missing required field: horizon_end_utc (or pass end_utc)')
     core = pipeline.run(deepcopy(snapshot), deepcopy(sleep_blocks or []),
                         start_utc=start_utc, end_utc=end_utc, mode=mode, config=compat,
-                        kernel=selection)
+                        kernel=selection, melatonin_doses=melatonin_doses,
+                        melatonin_config=melatonin_config)
     snap = core['snapshot']
     blocks = core['blocks']
     initialization = core['initialization']
@@ -272,8 +304,8 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
             'compatibility_configuration': compat, 'compatibility_configuration_hash': digest(compat),
             'snapshot_hash': digest(snapshot),
             'opportunity_hash': digest(blocks),
-            'input_hash': digest({'snapshot': snapshot, 'opportunities': blocks, 'mode': core['mode'],
-                                  'start_utc': stamp(core['start']), 'end_utc': stamp(core['end'])}),
+            'input_hash': digest(_input_identity(snapshot, blocks, core, selection,
+                                                 melatonin_doses, melatonin_config)),
             'trace_hash': digest(core['trace']),
             'initialization': initialization,
             'equation_source': 'sources/circadian/manifest.json',
@@ -281,12 +313,19 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     }
     if 'melatonin' in resolved:
         result['melatonin'] = _melatonin_block(core, snapshot, physio, melatonin_config,
-                                                melatonin_summaries, melatonin_crossings)
+                                                melatonin_summaries, melatonin_crossings,
+                                                melatonin_doses)
+    if melatonin_doses:
+        result['exogenous_melatonin'] = core['exogenous_melatonin']
+        result['assumptions'] = list(result['assumptions']) + [
+            'exogenous melatonin doses drive only the modeled chronobiotic phase shift; '
+            'no acute hypnotic effect is modeled and doses are never recommended']
     return result
 
 
-def _melatonin_block(core, snapshot, physio, melatonin_config, summaries, crossings):
-    """Integrated endogenous-only melatonin run over the evaluation window.
+def _melatonin_block(core, snapshot, physio, melatonin_config, summaries, crossings,
+                     melatonin_doses=None):
+    """Integrated Breslow13 melatonin run over the evaluation window.
 
     The sampling grid is the legacy trajectory's instants (strictly
     increasing, with the window endpoints included); the per-interval light
@@ -327,6 +366,7 @@ def _melatonin_block(core, snapshot, physio, melatonin_config, summaries, crossi
                               grid_utc=[stamp(instant) for instant in grid],
                               light_lux=luxes, light_provenance=labels,
                               config=melatonin_config, summaries=summaries, crossings=crossings,
+                              dose_events=melatonin_doses,
                               checkpoint=checkpoint, light_prefix=consumed, identity_light=identity)
 
 

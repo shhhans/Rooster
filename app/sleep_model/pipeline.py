@@ -9,6 +9,7 @@ from .literature import (advance_ump, alertness_impairment, compare_models,
                          dbb84_feasibility, entrained_baseline, local_clock_hours,
                          resolve_layer1_kernel, sample_row_phase_offset,
                          sleep_latency_minutes, state_from_sleep_history)
+from .ump import wrap_pm12
 
 #: Legacy trace-row fields preserved verbatim on every kernel selection. The
 #: default ``ump_vl2021`` kernel adds the UMP fields on top of these; the
@@ -34,7 +35,7 @@ KERNEL_ROW_FIELDS = {
 PR07_COMPARE_INITIAL = (-8.0, 1.0, 12.0)
 
 
-def _annotate_ump(trace, observed_sleep, profile, config):
+def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None):
     """Replay the default UMP kernel along the trace and attach row fields.
 
     The UMP state ``(S ms, d)`` starts from the observed-sleep replay at the
@@ -47,7 +48,16 @@ def _annotate_ump(trace, observed_sleep, profile, config):
     entrained baseline orbit -- ``(x, xc)`` and the clock instant are always
     the same row, so no state is ever evaluated against another instant's
     clock.
+
+    ``melatonin_shifts`` (optional, aligned with ``trace``) carries the
+    exogenous-melatonin chronobiotic phase shift per row: the combined
+    ``delta_phi`` is the wrapped sum of the Forger99 offset and the shift, and
+    every circadian evaluation (alertness, SOL) consumes the combined phase.
+    Rows additionally carry the separate ``melatonin_phase_shift_hours`` so
+    consumers can decompose the two contributions.
     """
+    if melatonin_shifts is not None and len(melatonin_shifts) != len(trace):
+        raise ValueError('melatonin phase shifts must align with the trajectory rows')
     if not trace:
         return
     home_timezone = profile.get('home_timezone', 'UTC')
@@ -55,7 +65,7 @@ def _annotate_ump(trace, observed_sleep, profile, config):
     state = state_from_sleep_history([interval(record) for record in observed_sleep],
                                      anchor_utc=dt(trace[0]['time_utc']))
     previous = None
-    for row in trace:
+    for index, row in enumerate(trace):
         instant = dt(row['time_utc'])
         if previous is not None:
             state = advance_ump(state, (instant - dt(previous['time_utc'])).total_seconds() / 3600.0,
@@ -63,10 +73,19 @@ def _annotate_ump(trace, observed_sleep, profile, config):
         offset = sample_row_phase_offset(
             row, instant, home_timezone=home_timezone, baseline=baseline, default=None)
         clock = local_clock_hours(instant, home_timezone=home_timezone)
-        phase = offset if offset is not None else 0.0
+        melatonin_shift = melatonin_shifts[index] if melatonin_shifts is not None else None
+        if melatonin_shift is None:
+            phase = offset if offset is not None else 0.0
+            row['ump_phase_offset_hours'] = offset
+        else:
+            # Exogenous-melatonin mode: combined delta_phi = Forger99 offset +
+            # melatonin chronobiotic shift (wrapped); phase-unavailable Forger99
+            # rows contribute 0 exactly like the no-dose path.
+            phase = wrap_pm12((offset if offset is not None else 0.0) + melatonin_shift)
+            row['ump_phase_offset_hours'] = (None if offset is None else phase)
+            row['melatonin_phase_shift_hours'] = melatonin_shift
         row['ump_S_ms'] = state[0]
         row['ump_debt'] = state[1]
-        row['ump_phase_offset_hours'] = offset
         row['ump_alertness_ms'] = alertness_impairment(state[0], state[1], clock,
                                                        phase_offset_hours=phase)
         row['ump_sol_min'] = sleep_latency_minutes(state, clock_hours=clock,
@@ -92,8 +111,64 @@ def _annotate_pr07(trace):
         row.update(pr)
 
 
+def _exogenous_melatonin_channel(full_trace, snapshot, melatonin_doses, melatonin_config,
+                                 config=None):
+    """Exogenous-melatonin chronobiotic phase channel over the trajectory grid.
+
+    Runs the Breslow13 component twice on the trajectory's own instants (the
+    per-interval light comes from each interval's left-edge trajectory row,
+    the same convention the melatonin component block uses), once with the
+    supplied doses and once without, and returns the per-row chronobiotic
+    phase shift. The rows are annotated in place with
+    ``melatonin_phase_shift_hours``. Doses apply within this window only;
+    out-of-window doses are filtered and counted in the surfaced provenance.
+
+    The oscillator starts from the habitual steady-state warm-up alignment
+    (:func:`app.sleep_model.entrainment.melatonin_aligned_initial_state`) at
+    the trajectory start's home-local clock -- built from the normalized
+    profile's home timezone, habit bed/wake hours and the home light prior at
+    the pipeline's own light factor -- so the dose hits the user's real
+    circadian phase regardless of the prediction start. The alignment source
+    is surfaced in the channel summary's ``initialization``.
+    """
+    from .entrainment import (MELATONIN_ALIGNMENT_LABEL, melatonin_aligned_initial_state,
+                              melatonin_phase_offsets)
+    instants = [dt(row['time_utc']) for row in full_trace]
+    for previous, current in zip(instants, instants[1:]):
+        if current <= previous:
+            raise ValueError('legacy trajectory grid is not strictly increasing')
+    luxes = []
+    labels = []
+    chosen = None
+    position = 0
+    for left in instants[:-1]:
+        while position < len(full_trace) and instants[position] <= left:
+            chosen = full_trace[position]
+            position += 1
+        if chosen is None:
+            chosen = full_trace[0]
+        luxes.append(float(chosen['light_lux']))
+        labels.append(chosen['light_source'])
+    profile = snapshot.get('profile') or {}
+    aligned = melatonin_aligned_initial_state(profile, instants[0], config=config,
+                                              melatonin_config=melatonin_config)
+    shifts, meta = melatonin_phase_offsets(
+        melatonin_doses, grid_utc=[stamp(instant) for instant in instants],
+        light_lux=luxes, light_provenance=labels, config=melatonin_config,
+        initial_state=aligned)
+    for row, shift in zip(full_trace, shifts):
+        row['melatonin_phase_shift_hours'] = shift
+    summary = dict(meta['summary'])
+    # The pipeline built the aligned state itself: record the alignment source
+    # explicitly instead of the component's generic caller-supplied label.
+    summary['initialization'] = MELATONIN_ALIGNMENT_LABEL
+    summary['window_start_utc'] = stamp(instants[0])
+    summary['window_end_utc'] = stamp(instants[-1])
+    return {'summary': summary, 'phase_shift_hours': list(shifts)}
+
+
 def run(snapshot, blocks, *, start_utc=None, end_utc=None, mode='forecast', config=None,
-        kernel=None):
+        kernel=None, melatonin_doses=None, melatonin_config=None):
     """Run the deterministic physiological pipeline over an evaluation window.
 
     ``snapshot`` and ``blocks`` must be private copies owned by the caller;
@@ -111,6 +186,16 @@ def run(snapshot, blocks, *, start_utc=None, end_utc=None, mode='forecast', conf
     documented per-row fields instead. The unclipped trajectory from the
     knowledge cutoff (forecast) or window start (retrospective) is returned as
     ``full_trace``; ``trace`` remains clipped to the evaluation window.
+
+    ``melatonin_doses`` (optional list of ``{'time_utc', 'dose_mg'}``) enables
+    the exogenous-melatonin chronobiotic phase channel: the Breslow13 oral
+    doses shift the component oscillator's phase, the per-row shift is added
+    to the kernel's ``delta_phi`` (driving SOL, natural duration, truncation
+    gap and cliff margins), rows carry ``melatonin_phase_shift_hours``, and
+    the result carries ``exogenous_melatonin`` (summary + per-row shifts).
+    Only the chronobiotic phase shift is modeled -- never an acute hypnotic
+    effect, and doses are never recommended. ``melatonin_config`` is the
+    optional melatonin parameter override consumed by that channel.
     """
     now=dt(snapshot['now_utc']);start=dt(start_utc or now);end=dt(end_utc or snapshot['horizon_end_utc'])
     if end<=start or mode not in ('forecast','retrospective'):
@@ -145,8 +230,12 @@ def run(snapshot, blocks, *, start_utc=None, end_utc=None, mode='forecast', conf
     # phase consumers can match oscillator states at instants before a clipped
     # evaluation window.
     full_trace=trace
+    exogenous=None
+    if melatonin_doses:
+        exogenous=_exogenous_melatonin_channel(full_trace, snap, melatonin_doses, melatonin_config, config)
     if kernel=='ump_vl2021':
-        _annotate_ump(full_trace, actual, snap['profile'], config)
+        _annotate_ump(full_trace, actual, snap['profile'], config,
+                      melatonin_shifts=exogenous['phase_shift_hours'] if exogenous else None)
     elif kernel in ('dbb84','ba99'):
         _annotate_thresholds(full_trace, 'dbb84_original' if kernel=='dbb84' else 'ba99_revised')
     elif kernel=='pr07':
@@ -159,7 +248,10 @@ def run(snapshot, blocks, *, start_utc=None, end_utc=None, mode='forecast', conf
         for p,q in zip(trace,trace[1:]):
             if p['asleep']:pieces.append({'id':'effective-'+p['time_utc'],'start_utc':p['time_utc'],'end_utc':q['time_utc']})
         measured_sleeps=[{'id':f'effective-{i}','start_utc':stamp(a),'end_utc':stamp(b)} for i,(a,b) in enumerate(merge(interval(e) for e in pieces))]
-    return {'now':now,'start':start,'end':end,'mode':mode,'snapshot':snap,'blocks':blocks,
-            'assumptions':assumptions,'actual':actual,'predicted':predicted,'sleeps':sleeps,
-            'measured_sleeps':measured_sleeps,'state':state,'initialization':initialization,
-            'trace':trace,'full_trace':full_trace,'physiology_kernel':kernel,'final':final}
+    result = {'now':now,'start':start,'end':end,'mode':mode,'snapshot':snap,'blocks':blocks,
+              'assumptions':assumptions,'actual':actual,'predicted':predicted,'sleeps':sleeps,
+              'measured_sleeps':measured_sleeps,'state':state,'initialization':initialization,
+              'trace':trace,'full_trace':full_trace,'physiology_kernel':kernel,'final':final}
+    if exogenous is not None:
+        result['exogenous_melatonin'] = exogenous
+    return result

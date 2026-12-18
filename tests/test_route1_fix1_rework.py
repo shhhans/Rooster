@@ -106,6 +106,23 @@ def test_entrained_baseline_orbit_reports_zero_delta_phi_for_habit_schedules(bed
         assert abs(offset) < 1e-6, (bed, hour, offset)
 
 
+def test_entrained_baseline_orbit_is_read_only_and_shared():
+    """The cached baseline orbit is frozen: a caller cannot silently mutate
+    the shared NumPy array and corrupt every future computation for the
+    profiles sharing the same cache key."""
+    profile = {'home_timezone': 'UTC', 'habit_bed_local': '23:00', 'habit_wake_local': '07:00'}
+    config = physiological_configuration()
+    baseline = entrained_baseline(profile, config)
+    assert baseline.orbit.flags.writeable is False
+    with pytest.raises(ValueError):
+        baseline.orbit[0, 0] = 999.0
+    # The cache hands every caller the same frozen object.
+    again = entrained_baseline(profile, config)
+    assert again.orbit is baseline.orbit
+    with pytest.raises(ValueError):
+        again.orbit[1, 2] = -999.0
+
+
 def test_entrained_baseline_depends_on_the_habit_schedule():
     config = physiological_configuration()
     hours = {bed: entrained_cbtmin_local_hour({'habit_bed_local': bed, 'habit_wake_local': wake},

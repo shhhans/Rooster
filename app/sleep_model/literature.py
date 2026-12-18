@@ -3,8 +3,9 @@
 The two-process model has separately named original and revised five-harmonic
 threshold variants. C is a dimensionless phase proxy, one at modeled
 core-body-temperature minimum and zero half a cycle later.
-The optional endogenous Breslow oscillator supplies its own phase; no oral
-melatonin dose or direct melatonin-to-sleep effect is modeled here.
+The optional endogenous Breslow oscillator supplies its own phase; an oral
+melatonin dose list contributes only the Breslow13 chronobiotic phase shift
+(no acute hypnotic or direct melatonin-to-sleep effect is modeled here).
 
 This module is the unified literature contract for Layer 1: the historical
 DBB84/PR07 equations below stay importable for research comparison, and the

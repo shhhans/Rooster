@@ -300,8 +300,14 @@ def test_caller_side_invalid_initial_state_raises():
 
 def test_solver_exposed_negative_state_is_reported_not_clamped():
     base = dark_run(hours=2)
-    checkpoint = dict(base['final_checkpoint'])
-    checkpoint['H1'] = -0.001  # a solver-produced failure carried into a resume
+    source = base['final_checkpoint']
+    # A solver-produced failure carried into a resume: the checkpoint is
+    # rebuilt hash-consistently (as a real producer would persist it) with the
+    # failed H1 value, never mutated behind the recorded digest.
+    checkpoint = melatonin_module._make_checkpoint(
+        [source['x'], source['xc'], source['n'], -0.001, source['H2']],
+        dt_of(source['at_utc']), dt_of(source['window_start_utc']),
+        source['melatonin_config_hash'], source['light_prefix_hash'])
     resume_start = dt_of(checkpoint['at_utc'])
     grid = hourly_grid(resume_start, resume_start + timedelta(hours=2))
     resumed = api.compute_melatonin(start_utc=iso(resume_start),
@@ -387,7 +393,7 @@ def test_invalid_inputs_are_explicit_errors():
     with pytest.raises(ValueError, match='non-empty strings'):
         api.compute_melatonin(start_utc=iso(START), end_utc=iso(END), grid_utc=grid,
                               light_lux=[0.0] * 5, light_provenance=[''] * 5)
-    with pytest.raises(ValueError, match='oral dose events'):
+    with pytest.raises(ValueError, match='exactly'):
         api.compute_melatonin(start_utc=iso(START), end_utc=iso(END), grid_utc=grid,
                               light_lux=[0.0] * 5, light_provenance=['observed'] * 5,
                               dose_events=[{'id': 'dose-1', 'amount_mg': 3}])
@@ -463,6 +469,62 @@ def test_checkpoint_identity_mismatches_are_rejected():
                               checkpoint=checkpoint)
 
 
+def test_tampered_checkpoint_hash_is_rejected_on_resume():
+    """The recorded ``checkpoint_hash`` is recomputed from the stored fields
+    exactly as ``_make_checkpoint`` builds it and strictly compared on resume:
+    any state field mutated behind the recorded digest is rejected as stale or
+    corrupted, while the intact checkpoint still resumes."""
+    base = dark_run(hours=2)
+    checkpoint = base['final_checkpoint']
+    resume_start = dt_of(checkpoint['at_utc'])
+    grid = hourly_grid(resume_start, resume_start + timedelta(hours=2))
+
+    def resume_with(bad_checkpoint):
+        return api.compute_melatonin(start_utc=iso(resume_start),
+                                     end_utc=iso(resume_start + timedelta(hours=2)),
+                                     grid_utc=[iso(mark) for mark in grid],
+                                     light_lux=[0.0, 0.0],
+                                     light_provenance=['observed', 'observed'],
+                                     checkpoint=bad_checkpoint)
+
+    for field, value in (('x', checkpoint['x'] + 1e-6), ('xc', checkpoint['xc'] - 1e-6),
+                         ('n', checkpoint['n'] + 1e-6), ('H1', checkpoint['H1'] + 1e-6),
+                         ('H2', checkpoint['H2'] + 1e-6),
+                         ('window_start_utc', iso(resume_start))):
+        with pytest.raises(ValueError, match='checkpoint_hash'):
+            resume_with(dict(checkpoint, **{field: value}))
+    assert resume_with(dict(checkpoint))['status'] == 'complete'
+
+
+def test_stale_api_version_checkpoint_is_rejected_on_resume():
+    """The checkpoint's ``melatonin_api_version`` is verified like the model
+    version: a checkpoint written by another API revision -- or without the
+    field at all -- is rejected as stale or incompatible even when its
+    recorded ``checkpoint_hash`` is intact."""
+    base = dark_run(hours=2)
+    checkpoint = base['final_checkpoint']
+    resume_start = dt_of(checkpoint['at_utc'])
+    grid = hourly_grid(resume_start, resume_start + timedelta(hours=2))
+
+    def resume_with(bad_checkpoint):
+        return api.compute_melatonin(start_utc=iso(resume_start),
+                                     end_utc=iso(resume_start + timedelta(hours=2)),
+                                     grid_utc=[iso(mark) for mark in grid],
+                                     light_lux=[0.0, 0.0],
+                                     light_provenance=['observed', 'observed'],
+                                     checkpoint=bad_checkpoint)
+
+    assert checkpoint['melatonin_api_version'] == melatonin_module.MELATONIN_API_VERSION
+    with pytest.raises(ValueError, match='api version'):
+        resume_with(dict(checkpoint, melatonin_api_version='rooster-melatonin-api-v0'))
+    with pytest.raises(ValueError, match='api version'):
+        resume_with({key: value for key, value in checkpoint.items()
+                     if key != 'melatonin_api_version'})
+    with pytest.raises(ValueError, match='api version'):
+        resume_with(dict(checkpoint, melatonin_api_version=''))
+    assert resume_with(dict(checkpoint))['status'] == 'complete'
+
+
 def test_changed_light_prefix_is_rejected_on_resume():
     base = dark_run(hours=2)
     checkpoint = base['final_checkpoint']
@@ -487,7 +549,14 @@ def test_changed_light_prefix_is_rejected_on_resume():
 
 def test_zero_h3_checkpoint_is_dropped_and_recorded_on_every_resume():
     base = dark_run(hours=2)
-    six_state = dict(base['final_checkpoint'], H3=0.0)
+    source = base['final_checkpoint']
+    # An external checkpoint carrying H3=0 is rebuilt hash-consistently (a
+    # real producer includes the sixth state it persists in the digest); a
+    # mutation behind the recorded digest would be rejected as corrupted.
+    six_state = melatonin_module._make_checkpoint(
+        [source[key] for key in ('x', 'xc', 'n', 'H1', 'H2')],
+        dt_of(source['at_utc']), dt_of(source['window_start_utc']),
+        source['melatonin_config_hash'], source['light_prefix_hash'], h3=0.0)
     resume_start = dt_of(base['final_checkpoint']['at_utc'])
     grid = hourly_grid(resume_start, resume_start + timedelta(hours=2))
     resumed = api.compute_melatonin(start_utc=iso(resume_start),
@@ -504,12 +573,28 @@ def test_zero_h3_checkpoint_is_dropped_and_recorded_on_every_resume():
     for key in ('x', 'xc', 'n', 'H1', 'H2'):
         assert resumed['trace'][-1][key] == reference['trace'][-1][key]
     assert resumed['final_checkpoint']['checkpoint_hash'] == reference['final_checkpoint']['checkpoint_hash']
-    with pytest.raises(ValueError, match='H3'):
-        api.compute_melatonin(start_utc=iso(resume_start),
-                              end_utc=iso(resume_start + timedelta(hours=2)),
-                              grid_utc=[iso(mark) for mark in grid], light_lux=[0.0, 0.0],
-                              light_provenance=['observed', 'observed'],
-                              checkpoint=dict(base['final_checkpoint'], H3=1.0))
+    # A checkpoint carrying residual H3 now resumes the oral compartment
+    # (previously the endogenous-only mode rejected any nonzero H3): the
+    # residual decays into plasma exactly as the dose-mode closed form says.
+    dosed_checkpoint = melatonin_module._make_checkpoint(
+        [source[key] for key in ('x', 'xc', 'n', 'H1', 'H2')],
+        dt_of(source['at_utc']), dt_of(source['window_start_utc']),
+        source['melatonin_config_hash'], source['light_prefix_hash'], h3=1.0)
+    resumed_oral = api.compute_melatonin(start_utc=iso(resume_start),
+                                         end_utc=iso(resume_start + timedelta(hours=2)),
+                                         grid_utc=[iso(mark) for mark in grid], light_lux=[0.0, 0.0],
+                                         light_provenance=['observed', 'observed'],
+                                         checkpoint=dosed_checkpoint)
+    from app.sleep_model.melatonin import PICO_MOLAR_PER_MG
+    import math as _math
+    rates = melatonin_module.melatonin_configuration()
+    hours = [(dt_of(row['time_utc']) - resume_start).total_seconds() / 3600.0
+             for row in resumed_oral['trace']]
+    for row, hour in zip(resumed_oral['trace'], hours):
+        assert row['H3'] == pytest.approx(1.0 * _math.exp(-rates['betaAP'] * hour),
+                                          rel=1e-6, abs=1e-9)
+        assert row['H2'] > 0.0
+    assert resumed_oral['final_checkpoint']['H3'] > 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -585,7 +670,13 @@ def test_module_keeps_the_mit_notice_and_the_pinned_source_identity():
     assert any('1.0442e-3' in deviation for deviation in provenance['deviations'])
     assert any('60' in deviation for deviation in provenance['deviations'])
     assert 'saliva_pM' not in json_text(result)
-    assert 'DLMO' not in json_text(result).upper().replace('NOT A MEASURED DLMO', '')
+    json_upper = json_text(result).upper().replace('NOT A MEASURED DLMO', '')
+    # The boundary-limitation deviation names the published PRC's phase axis as
+    # a protocol reference (a code-owned constant asserted in the exogenous
+    # tests); it never claims a DLMO output.
+    json_upper = json_upper.replace('ZERO CROSSING (~DLMO + 1.1 H)',
+                                    'ZERO CROSSING (PUBLISHED PHASE AXIS)')
+    assert 'DLMO' not in json_upper
 
 
 def json_text(value):

@@ -57,7 +57,7 @@ A detected conflict or physiological risk on the active **Sleep Plan** or **Base
 _Avoid_: Bug, warning, alert
 
 **UMP Kernel**:
-The Route 1 default Layer 1 physiology kernel (Ramakrishnan 2016b Unified Model of Performance with the Vital-Lopez 2021 sleep-latency and sleep-duration equations and the plan-B' anti-drift asymptote), exposed through `app/sleep_model/literature.py` and wired as the pipeline's default `physiology_kernel = 'ump_vl2021'` (per-row `ump_*` fields; `dbb84`/`ba99`/`pr07` remain selectable research comparisons). Produces continuous alertness (PVT mean RT), sleep-onset latency, and spontaneous sleep duration.
+The Route 1 default Layer 1 physiology kernel (Ramakrishnan 2016b Unified Model of Performance with the Vital-Lopez 2021 sleep-latency and sleep-duration equations and the plan-B' anti-drift asymptote), wired as the pipeline's default physiology kernel (with the older published feasibility models remaining selectable research comparisons). Produces continuous alertness (PVT mean RT), sleep-onset latency, and spontaneous sleep duration.
 _Avoid_: New model, replacement model
 
 **Sleep Debt**:
@@ -65,8 +65,16 @@ The UMP kernel's slow dimensionless state `d` (lower asymptote `L = U*d`); it ri
 _Avoid_: Sleep pressure, fatigue score
 
 **Entrained Baseline**:
-The CBTmin local hour and limit cycle that the same Forger99 oscillator used by the habit initialization settles on under a profile's habitual sleep hours and home light prior (`app/sleep_model/entrainment.py`). It anchors the kernel's `delta_phi`: zero on the baseline orbit for any habitual schedule without travel or phase shift, classic jet-lag lead/lag (eastward negative, westward positive) after a real relocation or light shift.
+The CBTmin local hour and limit cycle that the same Forger99 oscillator used by the habit initialization settles on under a profile's habitual sleep hours and home light prior. It anchors the kernel's delta_phi: zero on the baseline orbit for any habitual schedule without travel or phase shift, classic jet-lag lead/lag (eastward negative, westward positive) after a real relocation or light shift.
 _Avoid_: Hard-coded 03:30 anchor, measured CBTmin
+
+**Circadian Intervention**:
+A deliberate external stimulus applied to the circadian pacemaker to change its phase or amplitude rather than to acutely mask sleepiness; common forms include timed bright or dim light exposure and exogenous melatonin administration.
+_Avoid_: Sleeping pill, sedative, acute hypnotic, sleep aid
+
+**Phase Shift**:
+The displacement of an internal circadian event (such as the core-body-temperature minimum or the evening melatonin rise) earlier or later in clock time relative to its unperturbed timing. A shift earlier is an advance (the internal clock runs ahead of local time); a shift later is a delay (the internal clock lags). Cross-timezone travel, light exposure, and **Circadian Intervention**s all express themselves through these same two directions.
+_Avoid_: Jet lag (the travel condition itself), time-zone change, rescheduling
 
 **Soft Feasibility**:
 The continuous, published-equation view of **Sleep Feasibility**: predicted onset latency in minutes, spontaneous sleep duration, the unfilled-plan gap (`unfilled_plan_hours`: plan beyond natural sleep) versus the truncation deficit (`truncation_deficit_hours`: natural sleep lost to duty truncation), and the bifurcation (cliff) margin around each planned onset -- graded into structured soft advisories (`soft_issues`) with a composite status, reported alongside the legacy hard-threshold issues without replacing them.
