@@ -457,6 +457,7 @@ def test_anchor_7_fig5d_boundary_lies_near_s350():
         else:
             low = mid
     boundary = 0.5 * (low + high)
+    assert boundary == pytest.approx(352.7, abs=0.1)
     assert boundary == pytest.approx(350.0, abs=10.0)
 
 
@@ -472,12 +473,13 @@ def test_anchor_8_fig5g_boundary_lies_near_debt_037():
         else:
             low = mid
     boundary = 0.5 * (low + high)
+    assert boundary == pytest.approx(0.361, abs=0.001)
     assert boundary == pytest.approx(0.37, abs=0.02)
 
 
 def test_anchor_9_habitual_night_sol_duration_and_efficiency():
     # Recurring 23:00-07:00 at the 16w/8s fixed point: SOL ~ 11.7 min
-    # (<= 15 min neutral band), spontaneous duration ~ 7.990 h (within 36 s
+    # (<= 15 min neutral band), spontaneous duration ~ 7.990 h (within 41 s
     # of the published 8.00 h: A_sd = 211.6 ms is rounded to 1 decimal), and
     # a night in the 8 h window sleeps (8 h - SOL)/8 h ~ 97.6% efficiently.
     state23 = advance_ump(_habitual_16w8s_wake_state(), 16.0, asleep=False)
