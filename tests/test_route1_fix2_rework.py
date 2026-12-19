@@ -167,18 +167,20 @@ def test_legacy_maintenance_pressure_failure_is_softened_when_ump_is_acceptable(
 
 def test_ump_infeasible_wmz_high_sol_drives_review_infeasible():
     # Well-rested person attempting to sleep in the evening wake-maintenance
-    # zone (19:00-21:00 UTC) right after a daytime recovery sleep ending at 18:00:
+    # zone right after a daytime recovery sleep ending at 22:00: under the
+    # Issue #13 clock calibration the C(t) trough (WMZ) sits at ~22:30 local,
+    # so the 22:30 UTC attempt lands on it with a just-woken (low-S) state:
     # UMP SOL exceeds SOFT_LATENCY_INFEASIBLE_MINUTES (> 30 min) and drives
     # feasible = False with continuous metrics on the issue.
-    now = datetime(2027, 1, 5, 18, 30, tzinfo=UTC)
+    now = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
     events = [
         {'id': 'sleep-prev', 'kind': 'sleep_actual',
          'start_utc': iso(datetime(2027, 1, 4, 23, 0, tzinfo=UTC)),
          'end_utc': iso(datetime(2027, 1, 5, 7, 0, tzinfo=UTC)),
          'source': 'synthetic_observation', 'episode_id': 'ep-1'},
         {'id': 'sleep-day', 'kind': 'sleep_actual',
-         'start_utc': iso(datetime(2027, 1, 5, 12, 0, tzinfo=UTC)),
-         'end_utc': iso(datetime(2027, 1, 5, 18, 0, tzinfo=UTC)),
+         'start_utc': iso(datetime(2027, 1, 5, 15, 0, tzinfo=UTC)),
+         'end_utc': iso(datetime(2027, 1, 5, 22, 0, tzinfo=UTC)),
          'source': 'synthetic_observation', 'episode_id': 'ep-2'},
         {'id': 'home', 'kind': 'environment', 'location': 'home',
          'availability': 'available', 'confirmed': True, 'timezone': 'UTC',
@@ -192,7 +194,7 @@ def test_ump_infeasible_wmz_high_sol_drives_review_infeasible():
                     'habit_wake_local': '07:00', 'sleep_need_hours': 8},
         'initial_state': {}, 'events': events,
     }
-    onset = datetime(2027, 1, 5, 19, 0, tzinfo=UTC)
+    onset = datetime(2027, 1, 5, 22, 30, tzinfo=UTC)
     block = opportunity(onset, onset + timedelta(hours=2), identifier='wmz-block')
     result = reactive_review.review(snapshot, [block], (iso(now), iso(now + timedelta(days=1))))
 

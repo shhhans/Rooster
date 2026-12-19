@@ -22,7 +22,7 @@ SOFT_LATENCY_RESISTED_MINUTES = 15.0    # 'resisted' latency-band advisory bound
 SOFT_LATENCY_INFEASIBLE_MINUTES = 30.0  # severe onset-latency infeasibility boundary
 SOFT_TRUNCATION_HOURS = 1.0             # natural-sleep truncation advisory threshold
 SOFT_SEVERE_TRUNCATION_HOURS = 3.0      # severe natural-sleep truncation infeasibility threshold
-SOFT_CLIFF_MARGIN_HOURS = 1.0           # proximity to the 15:00-17:00 bifurcation
+SOFT_CLIFF_MARGIN_HOURS = 1.0           # proximity to the short-nap/long-sleep bifurcation
 SOFT_MIN_SPONTANEOUS_HOURS = 0.25       # minimum viable spontaneous sleep for >=1 h plans
 
 
