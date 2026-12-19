@@ -5050,7 +5050,7 @@
       "algorithm": "sha256",
       "serialization": "json.dumps(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)"
     },
-    "generation_utc": "2026-12-19T13:09:37+00:00",
+    "generation_utc": "2026-12-19T13:14:06+00:00",
     "generator_command": "python -m tests.test_decoupling_baseline --rebuild-fixture",
     "model_version": "rooster-sleep-core-v2.1.0",
     "numpy_version": "1.26.4",
@@ -5058,7 +5058,7 @@
     "python_version": "3.11.15",
     "scipy_version": "1.16.2",
     "search_version": "sleep-beam-v2",
-    "source_commit": "54a54b5a40fc284168ca9323e3078a6b16d39432",
+    "source_commit": "7ff5d11c119216bc1066f8eb9f1106e599b36799",
     "zoneinfo_probes": {
       "Asia/Tokyo": true,
       "UTC": true
