@@ -90,11 +90,14 @@ def test_assess_soft_feasibility_covers_ordered_proposals():
     # the plan cannot be filled, and no natural sleep is truncated.
     assert nap_row['unfilled_plan_hours'] > 0
     assert nap_row['truncation_deficit_hours'] == pytest.approx(0.0, abs=1e-9)
-    # After a full afternoon nap the night block cannot fill 8 h: the report
-    # quantifies the over-allocation instead of a binary pass/fail.
-    assert main_row['unfilled_plan_hours'] > 0
-    assert main_row['truncation_deficit_hours'] == pytest.approx(0.0, abs=1e-9)
-    # The nap onset sits on the short-nap side of the 15:00-17:00 bifurcation.
+    # After a full afternoon nap the night block starts from the planned-nap
+    # state: under the Issue #13 calibrated kernel the sleep-deprived 23:00
+    # onset spontaneously extends to ~8.17 h, slightly past the 8 h window --
+    # the report quantifies that truncation instead of a binary pass/fail.
+    assert main_row['unfilled_plan_hours'] == pytest.approx(0.0, abs=1e-9)
+    assert main_row['truncation_deficit_hours'] == pytest.approx(0.17, abs=0.02)
+    # The nap onset sits on the short-nap side of the bifurcation (critical
+    # onset ~18:30 local for this state under the calibrated origin).
     assert nap_row['cliff_side'] == 'short_nap'
     assert report['soft_status'] in ('ok', 'risk')
     assert report['soft_issues'] == [dict(item) for item in report['soft_issues']]

@@ -1,24 +1,24 @@
-"""Plan B' anti-drift verification and Vital-Lopez (2021) behavior benchmarks.
+"""Plan B' verification and Vital-Lopez (2021) behavior benchmarks.
 
 Run from the repository root with the 205agent interpreter:
     python -m benchmarks.ump_vl2021_comparison
 
 This benchmark contrasts the Route 1 default UMP kernel mode (plan B': the
-sleep-debt asymptote 3*d0 - 2 with the protective floor) against the paper-
-verbatim Eq (S5) asymptote of -2 over long horizons, and produces the
-Vital-Lopez (2021) SOL / spontaneous-duration / bifurcation curves for the
-calibration persona (habitual 23:00-06:00 sleep, 7 h/night). All quantities
-are model calculations, not clinical measurements.
+07:00-wake fixed-point sleep-debt asymptote, Issue #13 closed form, with the
+protective floor) against the paper-verbatim Eq (S5) asymptote of -2 over
+long horizons, and produces the Vital-Lopez (2021) SOL / spontaneous-duration
+/ bifurcation curves for the calibration persona (habitual 23:00-06:00 sleep,
+7 h/night). All quantities are model calculations, not clinical measurements.
 """
 from time import perf_counter
 import json
 import math
 
 from app.sleep_model.ump import (BIFURCATION_LONG_HOURS, CIRCADIAN_ORIGIN_HOURS,
-                                 D0, D_SLEEP_ASYMPTOTE_BPRIME, D_SLEEP_ASYMPTOTE_PAPER,
-                                 MODE_BPRIME, MODE_PAPER, SLEEP_DEBT_FLOOR,
-                                 UMP_PARAMETERS, advance_ump, cliff_analysis,
-                                 initial_ump_state, sleep_latency_minutes,
+                                 D0, D_MEAN_HABITUAL_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME,
+                                 D_SLEEP_ASYMPTOTE_PAPER, MODE_BPRIME, MODE_PAPER,
+                                 SLEEP_DEBT_FLOOR, UMP_PARAMETERS, advance_ump,
+                                 cliff_analysis, initial_ump_state, sleep_latency_minutes,
                                  spontaneous_sleep_duration_hours)
 
 WAKE_HOURS, SLEEP_HOURS = 16.0, 8.0
@@ -71,7 +71,7 @@ def drift_block():
         output[mode] = {
             'asymptote': D_SLEEP_ASYMPTOTE_BPRIME if mode == MODE_BPRIME else D_SLEEP_ASYMPTOTE_PAPER,
             'cycle_mean_d': _cycle_mean(state, WAKE_HOURS, SLEEP_HOURS, mode),
-            'expected_cycle_mean_d': D0 if mode == MODE_BPRIME else 0.0,
+            'expected_cycle_mean_d': (D_MEAN_HABITUAL_BPRIME if mode == MODE_BPRIME else 0.0),
             'sleep_end_d_day10': day10[1], 'sleep_end_d_day30': day30[1],
             'day10_to_day30_drift_d': abs(day30[1] - day10[1]),
             'sleep_end_S_ms_day10': day10[0], 'sleep_end_S_ms_day30': day30[0],
@@ -82,7 +82,8 @@ def drift_block():
             'converged_start_30d_returns_to_start': cursor == converged,
         }
     output['interpretation'] = (
-        "plan B' pins the 16w/8s cycle mean exactly on d0 = L0/U = 140/497: "
+        "plan B' pins the 16w/8s fixed point's 07:00 wake state exactly on "
+        "d0 = L0/U = 140/497 (the chosen post-sleep reference): "
         "from the converged fixed point, 30 days of 16w/8s cycles return the "
         "state bitwise (zero drift from day 10 to day 30), and runs from the "
         "well-rested prior converge onto it; the paper Eq (S5) asymptote of -2 "
@@ -162,14 +163,15 @@ def behavior_block():
             'phase_shift_delta_phi_plus6': phase,
             'circadian_anchor': {
                 'origin_hours': CIRCADIAN_ORIGIN_HOURS,
-                'circadian_maximum_local_hour': 3.49,
-                'circadian_minimum_local_hour': 19.51,
-                'termination_threshold_zenith_local_hour': 17.51}}
+                'circadian_maximum_local_hour': 6.49,
+                'circadian_minimum_local_hour': 22.51,
+                'termination_threshold_zenith_local_hour': 20.51}}
 
 
 def run():
     return {'parameters': UMP_PARAMETERS, 'd0': D0,
             'plan_b_prime_asymptote': D_SLEEP_ASYMPTOTE_BPRIME,
+            'plan_b_prime_24h_cycle_mean': D_MEAN_HABITUAL_BPRIME,
             'paper_asymptote': D_SLEEP_ASYMPTOTE_PAPER,
             'sleep_debt_floor': SLEEP_DEBT_FLOOR,
             'drift': drift_block(), 'floor': floor_block(), 'behavior': behavior_block()}

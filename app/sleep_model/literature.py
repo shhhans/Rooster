@@ -299,6 +299,7 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     BIFURCATION_LONG_HOURS,
     CIRCADIAN_ORIGIN_HOURS,
     D0,
+    D_MEAN_HABITUAL_BPRIME,
     D_SLEEP_ASYMPTOTE_BPRIME,
     D_SLEEP_ASYMPTOTE_PAPER,
     HARMONIC_AMPLITUDES,

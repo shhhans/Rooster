@@ -449,10 +449,11 @@ def test_assess_soft_feasibility_generates_structured_soft_advisories():
     assert issue['value'] > issue['threshold']  # the issue fired because the band is resisted
     assert report['soft_status'] == 'risk'
 
-    # Bifurcation cliff proximity: an onset just before the ~16:33-16:55
-    # critical boundary of the 15:00-17:00 window.
-    onset = datetime(2027, 1, 5, 16, 20, tzinfo=UTC)
-    state = advance_ump(wake_state, 16.0 + 20.0 / 60.0 - 6.0, asleep=False)
+    # Bifurcation cliff proximity: an onset just before the calibrated
+    # critical boundary (~18:25 local for this state under the Issue #13
+    # clock calibration).
+    onset = datetime(2027, 1, 5, 17, 30, tzinfo=UTC)
+    state = advance_ump(wake_state, 17.0 + 30.0 / 60.0 - 6.0, asleep=False)
     report = _assess_at(onset, state, 2.0, identifier='cliff')
     row = report['proposals'][0]
     assert row['critical_onset_clock_hours'] is not None
@@ -472,9 +473,13 @@ def test_assess_soft_feasibility_generates_structured_soft_advisories():
 
 
 def test_assess_soft_feasibility_clear_report_has_no_advisories():
-    wake_state = converged_cycle_state(wake_hours=17.0, sleep_hours=7.0)
+    # The paper-baseline 8 h/night persona (16w/8s plan-B' fixed point): the
+    # 23:00 night onset is neutral-band (SOL ~ 11.7 min), the natural sleep
+    # (~7.99 h) fits the 8.5 h window without truncation, and the onset is
+    # far from the calibrated bifurcation boundary -- no advisories.
+    wake_state = converged_cycle_state()
     night = datetime(2027, 1, 5, 23, 0, tzinfo=UTC)
-    state = advance_ump(wake_state, 17.0, asleep=False)
+    state = advance_ump(wake_state, 16.0, asleep=False)
     report = _assess_at(night, state, 8.5)
     assert report['soft_status'] == 'ok'
     assert report['soft_issues'] == []

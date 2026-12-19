@@ -14,6 +14,7 @@ from app.sleep_model.literature import (
     BIFURCATION_LONG_HOURS,
     CIRCADIAN_ORIGIN_HOURS,
     D0,
+    D_MEAN_HABITUAL_BPRIME,
     D_SLEEP_ASYMPTOTE_BPRIME,
     D_SLEEP_ASYMPTOTE_PAPER,
     HARMONIC_AMPLITUDES,
@@ -102,8 +103,17 @@ def test_table_s2_parameters_are_published_values():
     assert VL2021_DURATION_PARAMETERS == {'A_sd_ms': 211.6, 'kappa_sd_ms': 41.2,
                                           'phi_sd_hours': 2.0}
     assert D0 == pytest.approx(140.0 / 497.0)
-    assert D_SLEEP_ASYMPTOTE_BPRIME == pytest.approx(3 * 140.0 / 497.0 - 2.0, abs=1e-15)
-    assert D_SLEEP_ASYMPTOTE_BPRIME == pytest.approx(-1.15492958, abs=1e-7)
+    # Plan B' (Issue #13): the exact closed form that pins the 16w/8s fixed
+    # point's 07:00 wake state on d0 (Ramakrishnan 2016b Table 3: S0 = 176 ms,
+    # L0 = 140 ms). This fixed-point interpretation is a calibration choice.
+    d0 = 140.0 / 497.0
+    tau_la = UMP_PARAMETERS['tau_la']
+    d_bed = 1.0 - (1.0 - d0) * math.exp(-16.0 / tau_la)
+    expected = (d0 - d_bed * math.exp(-8.0 / tau_la)) / (1.0 - math.exp(-8.0 / tau_la))
+    assert D_SLEEP_ASYMPTOTE_BPRIME == pytest.approx(expected, rel=0, abs=1e-15)
+    assert D_SLEEP_ASYMPTOTE_BPRIME == pytest.approx(-1.05627216, abs=1e-8)
+    assert D_MEAN_HABITUAL_BPRIME == pytest.approx((16.0 + 8.0 * expected) / 24.0, abs=1e-15)
+    assert D_MEAN_HABITUAL_BPRIME == pytest.approx(0.31457595, abs=1e-8)
     assert D_SLEEP_ASYMPTOTE_PAPER == -2.0
 
 
@@ -143,13 +153,14 @@ def test_wake_branch_matches_ode_integration():
     assert kernel[1] == pytest.approx(numeric[1], abs=1e-12)
 
 
-def test_alertness_impairment_is_sum_of_processes_and_peaks_in_the_early_morning():
-    # Eq (S1)/Eq (1): P = S + kappa * C.  For a person awake since 06:00 the
-    # impairment must peak in the early-morning hours (03:00-07:00 local).
+def test_alertness_impairment_is_sum_of_processes_and_peaks_at_0630_local():
+    # Eq (S1)/Eq (1): P = S + kappa * C.  For a fixed state the impairment
+    # peaks exactly where C(t) peaks: 06:30 local under the Issue #13 origin
+    # calibration (CIRCADIAN_ORIGIN_HOURS = 5.0).
     S, d = advance_ump(initial_ump_state(), 22.0, asleep=False)
-    pains = [(alertness_impairment(S, d, hour), hour) for hour in [i * 0.25 for i in range(96)]]
+    pains = [(alertness_impairment(S, d, hour), hour) for hour in [i * 0.01 for i in range(2400)]]
     worst_value, worst_hour = max(pains)
-    assert 3.0 <= worst_hour < 7.0
+    assert worst_hour == pytest.approx(6.49, abs=0.05)
     assert worst_value == pytest.approx(S + 75.0 * circadian_process(worst_hour - CIRCADIAN_ORIGIN_HOURS))
 
 
@@ -161,8 +172,11 @@ def test_alertness_impairment_is_sum_of_processes_and_peaks_in_the_early_morning
 @pytest.mark.parametrize('hours', [0.5, 2.0, 8.0, 12.0])
 @pytest.mark.parametrize('mode', [MODE_BPRIME, MODE_PAPER])
 def test_sleep_branch_exact_solution_matches_ode_integration(hours, mode):
+    # Sleep-start debt 0.41 is the zsaa263 Fig 5A anchor value; it stays above
+    # the protective floor for over 21 h of sleep, so the pure Eq (S3) branch
+    # (no floor seam) is what both sides integrate over the tested durations.
     asymptote = D_SLEEP_ASYMPTOTE_BPRIME if mode == MODE_BPRIME else D_SLEEP_ASYMPTOTE_PAPER
-    S_bed, d_bed = 329.3, 0.3156
+    S_bed, d_bed = 329.3, 0.41
     exact = advance_ump((S_bed, d_bed), hours, asleep=True, mode=mode)
     numeric = rk4_two_process(S_bed, d_bed, hours, asleep=True, asymptote=asymptote)
     assert exact[0] == pytest.approx(numeric[0], abs=1e-7)
@@ -202,25 +216,34 @@ def test_advance_rejects_invalid_input():
 
 
 # ---------------------------------------------------------------------------
-# Plan B' anti-drift asymptote: d_sleep = 3*d0 - 2 puts the 16w/8s cycle mean
-# exactly on d0 (the paper's Eq (S5) asymptote of -2 puts it on 0). The paper
-# mode stays available for verbatim comparison.
+# Plan B' 07:00-wake fixed-point asymptote (Issue #13): the sleep-branch
+# asymptote is the exact closed form that pins the 16w/8s fixed point's 07:00
+# wake state on d0 (Issue #13 calibration). The 24 h cycle mean is therefore
+# above d0 (D_MEAN_HABITUAL_BPRIME); the paper Eq (S5) value (-2) stays
+# available for verbatim comparison.
 # ---------------------------------------------------------------------------
 
-def test_bprime_identity_cycle_mean_equals_d0():
-    # At any daily-cycle fixed point the net debt change vanishes, so the cycle
-    # mean is exactly (wake_hours * 1 + sleep_hours * D) / 24.
-    identity = (16.0 + 8.0 * D_SLEEP_ASYMPTOTE_BPRIME) / 24.0
-    assert identity == pytest.approx(D0, abs=1e-12)
+def test_bprime_identity_wake_fixed_point_equals_d0():
+    # Exact fixed point of the 16w/8s cycle: the 07:00 wake state's debt is
+    # d0 to machine precision (the closed form is defined to make it so),
+    # while the exact 24 h cycle mean is D_MEAN_HABITUAL_BPRIME.
+    d_bed = 1.0 - (1.0 - D0) * math.exp(-16.0 / UMP_PARAMETERS['tau_la'])
+    fixed = (D0 - d_bed * math.exp(-8.0 / UMP_PARAMETERS['tau_la'])) \
+        / (1.0 - math.exp(-8.0 / UMP_PARAMETERS['tau_la']))
+    assert D_SLEEP_ASYMPTOTE_BPRIME == pytest.approx(fixed, abs=1e-15)
+    state = converged_cycle_state()
+    assert state[1] == pytest.approx(D0, rel=0, abs=1e-12)
+    assert analytic_cycle_mean(state) == pytest.approx(D_MEAN_HABITUAL_BPRIME, abs=1e-12)
     paper_identity = (16.0 + 8.0 * D_SLEEP_ASYMPTOTE_PAPER) / 24.0
     assert paper_identity == pytest.approx(0.0, abs=1e-12)
 
 
 def test_thirty_day_eight_hour_schedule_has_zero_drift_from_the_fixed_point():
     state = converged_cycle_state()
-    assert analytic_cycle_mean(state) == pytest.approx(D0, abs=1e-12)
-    assert UMP_PARAMETERS['U'] * analytic_cycle_mean(state) == pytest.approx(
-        UMP_PARAMETERS['L0'], abs=1e-10)
+    assert state[1] == pytest.approx(D0, rel=0, abs=1e-12)
+    assert analytic_cycle_mean(state) == pytest.approx(D_MEAN_HABITUAL_BPRIME, abs=1e-12)
+    # The 07:00 wake state's L lands on the published L0 = 140 ms (S0 = 176 ms).
+    assert UMP_PARAMETERS['U'] * state[1] == pytest.approx(UMP_PARAMETERS['L0'], rel=0, abs=1e-10)
     # Days 10 -> 30: bitwise-identical cycles from the exact fixed point.
     cursor = state
     for _ in range(9):
@@ -231,15 +254,16 @@ def test_thirty_day_eight_hour_schedule_has_zero_drift_from_the_fixed_point():
         cursor = advance_ump(cursor, 16.0, asleep=False)
         cursor = advance_ump(cursor, 8.0, asleep=True)
     assert cursor == day10
-    assert analytic_cycle_mean(day10) == pytest.approx(D0, abs=1e-12)
+    assert analytic_cycle_mean(day10) == pytest.approx(D_MEAN_HABITUAL_BPRIME, abs=1e-12)
 
 
-def test_well_rested_prior_converges_to_d0_cycle_mean():
+def test_well_rested_prior_converges_to_the_0700_wake_fixed_point():
     state = initial_ump_state()
     for _ in range(30):
         state = advance_ump(state, 16.0, asleep=False)
         state = advance_ump(state, 8.0, asleep=True)
-    assert analytic_cycle_mean(state) == pytest.approx(D0, abs=1e-3)
+    assert state[1] == pytest.approx(D0, abs=1e-3)
+    assert analytic_cycle_mean(state) == pytest.approx(D_MEAN_HABITUAL_BPRIME, abs=1e-3)
     assert state[1] > SLEEP_DEBT_FLOOR
 
 
@@ -267,7 +291,7 @@ def test_debt_floor_protects_extended_recovery_without_touching_normal_sleep():
     nightly_wake = advance_ump(normal, 16.0, asleep=False)
     nightly_sleep = advance_ump(nightly_wake, 8.0, asleep=True)
     assert nightly_sleep[1] > SLEEP_DEBT_FLOOR
-    assert analytic_cycle_mean(normal) == pytest.approx(D0, abs=1e-12)
+    assert analytic_cycle_mean(normal) == pytest.approx(D_MEAN_HABITUAL_BPRIME, abs=1e-12)
     # Extended daytime sleep from an already-rested state is what the floor caps.
     assert advance_ump(normal, 8.0, asleep=True)[1] == pytest.approx(SLEEP_DEBT_FLOOR, abs=1e-12)
 
@@ -276,17 +300,23 @@ def test_debt_floor_protects_extended_recovery_without_touching_normal_sleep():
 # Circadian process Eq (S2), clock anchoring and phase offset injection.
 # ---------------------------------------------------------------------------
 
-def test_circadian_process_extrema_follow_the_documented_phase_direction():
+def test_circadian_process_extrema_follow_the_published_phase_anchor():
     grid = [i * 0.005 for i in range(4800)]
     values = [(circadian_process(h), h) for h in grid]
     c_max, t_max = max(values)
     c_min, t_min = min(values)
     assert c_max == pytest.approx(1.0037, abs=1e-3)
     assert c_min == pytest.approx(-1.0037, abs=1e-3)
-    # With the nominal anchor the alertness maximum lands ~03:30 local and the
-    # wake-maintenance-zone minimum ~19:30 local.
-    assert (t_max + CIRCADIAN_ORIGIN_HOURS) % 24.0 == pytest.approx(3.49, abs=0.05)
-    assert (t_min + CIRCADIAN_ORIGIN_HOURS) % 24.0 == pytest.approx(19.51, abs=0.05)
+    # Issue #13 calibration (origin 5.0): the alertness maximum lands at
+    # ~06:30 local and the wake-maintenance-zone minimum at ~22:30 local,
+    # the primary-source anchor (Ramakrishnan 2016b Fig 5B/6B/7B, Vital-Lopez
+    # 2021a Fig 2A, Vital-Lopez 2021b p. 3/p. 7).
+    assert (t_max + CIRCADIAN_ORIGIN_HOURS) % 24.0 == pytest.approx(6.49, abs=0.05)
+    assert (t_min + CIRCADIAN_ORIGIN_HOURS) % 24.0 == pytest.approx(22.51, abs=0.05)
+    # The nominal CBTmin anchor is the *biological* core-body-temperature
+    # minimum (~03:30-03:46 for entrained 23:00-07:00 habits), deliberately
+    # distinct from the UMP C(t) alertness peak at 06:30: P = S + kappa*C
+    # worst alertness lags CBTmin by ~2-3 h.
     assert NOMINAL_CBTMIN_LOCAL_HOUR == pytest.approx(3.5, abs=1e-9)
 
 
@@ -330,7 +360,9 @@ def test_phase_offset_shifts_latency_and_duration_curves_exactly(offset):
 
 def test_oscillator_phase_offset_maps_measured_cbtmin_to_delta_phi():
     # An oscillator sitting at its x minimum at 07:30 local lags the nominal
-    # 03:30 CBTmin anchor by four hours: delta-phi = -4.0.
+    # 03:30 *biological* CBTmin anchor by four hours: delta-phi = -4.0. (This
+    # mapping is about the biological CBTmin and is unaffected by the UMP
+    # C(t) origin calibration: the two anchors are distinct quantities.)
     at = datetime(2027, 1, 5, 7, 30, tzinfo=UTC)
     assert circadian_phase_offset_hours(-1.0, 0.0, at) == pytest.approx(-4.0, abs=1e-9)
     # An oscillator exactly on the nominal anchor yields zero offset: at
@@ -343,9 +375,130 @@ def test_oscillator_phase_offset_maps_measured_cbtmin_to_delta_phi():
 
 
 # ---------------------------------------------------------------------------
+# Issue #13 primary-source hard anchors (Ramakrishnan 2016a p. 3; Vital-Lopez
+# 2021b zsab144 p. 3/p. 7; Vital-Lopez 2021a zsaa263 Fig 2A/2C/5). Every value
+# is the measured kernel output under the calibrated clock origin (5.0) and
+# the 07:00-wake fixed-point B' asymptote, compared against the published
+# 1-decimal figures.
+# ---------------------------------------------------------------------------
+
+def _habitual_16w8s_wake_state():
+    """16w/8s (23:00-07:00) plan-B' fixed point's 07:00 wake state."""
+    return converged_cycle_state(wake_hours=16.0, sleep_hours=8.0)
+
+
+def test_anchor_1_fixed_point_wake_state_is_the_published_well_rested_level():
+    # Ramakrishnan 2016b Table 3: S0 = 176 ms, L0 = 140 ms.
+    # The recurring 07:00 fixed point is the chosen calibration.
+    S, d = _habitual_16w8s_wake_state()
+    assert d == pytest.approx(D0, rel=0, abs=1e-12)
+    assert UMP_PARAMETERS['U'] * d == pytest.approx(UMP_PARAMETERS['L0'], rel=0, abs=1e-10)
+    assert S == pytest.approx(176.19, abs=0.01)  # paper S0 = 176 ms
+
+
+def test_anchor_2_habitual_waking_peak_impairment_matches_zsab144_p7():
+    # zsab144 p. 7: recurring 23:00-07:00 8 h sleep, peak waking impairment
+    # 274 ms (paper rounding); measured kernel maximum 272.26 ms.
+    wake_state = _habitual_16w8s_wake_state()
+    worst = max(alertness_impairment(*advance_ump(wake_state, t, asleep=False), 7.0 + t)
+                for t in [i * 0.01 for i in range(1601)])
+    assert worst == pytest.approx(272.26, abs=0.05)
+    assert worst == pytest.approx(274.0, abs=2.0)
+
+
+def test_anchor_3_nineteen_hour_wake_impairment_matches_zsab144_p3():
+    # zsab144 p. 3: 19 h continuous wake (02:00 local) -> 340 ms (0.06% BAC
+    # context); measured 339.6 ms.
+    state = advance_ump(_habitual_16w8s_wake_state(), 19.0, asleep=False)
+    assert alertness_impairment(*state, 2.0) == pytest.approx(339.6, abs=0.1)
+    assert alertness_impairment(*state, 2.0) == pytest.approx(340.0, abs=0.5)
+
+
+def test_anchor_4_twentyfour_hour_wake_impairment_matches_zsab144_p3():
+    # zsab144 p. 3: 24 h continuous wake (07:00 local) -> 460 ms (0.08% BAC
+    # context); measured 458.6 ms.
+    state = advance_ump(_habitual_16w8s_wake_state(), 24.0, asleep=False)
+    assert alertness_impairment(*state, 7.0) == pytest.approx(458.6, abs=0.1)
+    assert alertness_impairment(*state, 7.0) == pytest.approx(460.0, abs=1.5)
+
+
+def test_anchor_5_study_v12_spontaneous_durations_match_zsaa263_fig2c():
+    # zsaa263 Fig 2C (Study V12): 32 h awake -> 15:00 onset = 5.1 h;
+    # 34 h awake -> 17:00 onset = 13.3 h.
+    state32 = advance_ump(_habitual_16w8s_wake_state(), 32.0, asleep=False)
+    state34 = advance_ump(_habitual_16w8s_wake_state(), 34.0, asleep=False)
+    d15 = spontaneous_sleep_duration_hours(state32, onset_clock_hours=15.0)
+    d17 = spontaneous_sleep_duration_hours(state34, onset_clock_hours=17.0)
+    assert d15 == pytest.approx(5.09, abs=0.05)
+    assert d15 == pytest.approx(5.1, abs=0.1)
+    assert d17 == pytest.approx(13.27, abs=0.05)
+    assert d17 == pytest.approx(13.3, abs=0.1)
+
+
+def test_anchor_6_fig5a_pivot_durations_match_zsaa263():
+    # zsaa263 Fig 5A (S = 420 ms, d = 0.41): the 17:00 onset sits on the long
+    # side of the jump (13.09 h) and the 00:00 onset at 10.05 h.
+    d17 = spontaneous_sleep_duration_hours((420.0, 0.41), onset_clock_hours=17.0)
+    d00 = spontaneous_sleep_duration_hours((420.0, 0.41), onset_clock_hours=0.0)
+    assert d17 == pytest.approx(13.09, abs=0.05)
+    assert d00 == pytest.approx(10.05, abs=0.05)
+
+
+def test_anchor_7_fig5d_boundary_lies_near_s350():
+    # zsaa263 Fig 5D (onset 18:00, d = 0.41): the short/long sleep boundary
+    # sits near S = 350 ms. Scan for the S whose duration crosses the 6 h
+    # bifurcation threshold.
+    low, high = 100.0, 500.0
+    for _ in range(60):
+        mid = 0.5 * (low + high)
+        duration = spontaneous_sleep_duration_hours((mid, 0.41), onset_clock_hours=18.0)
+        if duration is not None and duration > BIFURCATION_LONG_HOURS:
+            high = mid
+        else:
+            low = mid
+    boundary = 0.5 * (low + high)
+    assert boundary == pytest.approx(352.7, abs=0.1)
+    assert boundary == pytest.approx(350.0, abs=10.0)
+
+
+def test_anchor_8_fig5g_boundary_lies_near_debt_037():
+    # zsaa263 Fig 5G (onset 18:00, S = 420 ms): the short/long sleep boundary
+    # sits near debt d = 0.37.
+    low, high = 0.0, 0.6
+    for _ in range(60):
+        mid = 0.5 * (low + high)
+        duration = spontaneous_sleep_duration_hours((420.0, mid), onset_clock_hours=18.0)
+        if duration is not None and duration > BIFURCATION_LONG_HOURS:
+            high = mid
+        else:
+            low = mid
+    boundary = 0.5 * (low + high)
+    assert boundary == pytest.approx(0.361, abs=0.001)
+    assert boundary == pytest.approx(0.37, abs=0.02)
+
+
+def test_anchor_9_habitual_night_sol_duration_and_efficiency():
+    # Recurring 23:00-07:00 at the 16w/8s fixed point: SOL ~ 11.7 min
+    # (<= 15 min neutral band), spontaneous duration ~ 7.990 h (within 41 s
+    # of the published 8.00 h: A_sd = 211.6 ms is rounded to 1 decimal), and
+    # a night in the 8 h window sleeps (8 h - SOL)/8 h ~ 97.6% efficiently.
+    state23 = advance_ump(_habitual_16w8s_wake_state(), 16.0, asleep=False)
+    sol = sleep_latency_minutes(state23, clock_hours=23.0)
+    duration = spontaneous_sleep_duration_hours(state23, onset_clock_hours=23.0)
+    assert sol == pytest.approx(11.7, abs=0.1)
+    assert sol <= 15.0
+    assert duration == pytest.approx(7.990, abs=0.01)
+    # Within ~41 s of the published 8.00 h (A_sd = 211.6 ms is rounded to
+    # 1 decimal in the paper, so the exact-threshold value sits just short).
+    assert duration == pytest.approx(8.0, abs=0.015)
+    efficiency = (8.0 - sol / 60.0) / 8.0 * 100.0
+    assert efficiency == pytest.approx(97.6, abs=0.1)
+
+
+# ---------------------------------------------------------------------------
 # Eq (3) spontaneous sleep duration: 23:00 -> 7-8.5 h for the Vital-Lopez
-# calibration persona (7 h/night habitual sleep), afternoon short naps, and the
-# 15:00 -> 17:00 short-to-long bifurcation.
+# calibration persona (7 h/night habitual sleep), afternoon short naps, and
+# the short-to-long bifurcation.
 # ---------------------------------------------------------------------------
 
 def persona_state(clock):
@@ -362,19 +515,43 @@ def persona_state(clock):
 
 
 def test_duration_anchors_for_the_calibration_persona():
+    # 7 h/night persona (23:00-06:00) at its plan-B' cycle fixed point, under
+    # the Issue #13 clock calibration: the 23:00 onset sits on the descending
+    # side of the Eq (3) threshold zenith (now ~20:30 local), so the
+    # higher-debt persona spontaneously extends past its habitual 7 h window
+    # (recovery-length sleep), while the afternoon onsets stay on the short
+    # side of the bifurcation (~18:25 for this state).
     d23 = spontaneous_sleep_duration_hours(persona_state(23.0), onset_clock_hours=23.0)
-    assert 7.0 <= d23 <= 8.6
+    assert d23 == pytest.approx(10.89, abs=0.1)
+    assert d23 > 8.0
     d15 = spontaneous_sleep_duration_hours(persona_state(15.0), onset_clock_hours=15.0)
-    assert d15 < 3.0
+    assert d15 == pytest.approx(3.13, abs=0.1)
+    assert d15 < BIFURCATION_LONG_HOURS
     d17 = spontaneous_sleep_duration_hours(persona_state(17.0), onset_clock_hours=17.0)
-    assert d17 > 8.0
+    assert d17 == pytest.approx(3.34, abs=0.1)
+    assert d17 < BIFURCATION_LONG_HOURS
 
 
-def test_short_to_long_bifurcation_lies_between_15_and_17():
-    critical = cliff_analysis(persona_state(6.0), state_clock_hours=6.0,
+def test_v12_state_bifurcation_lies_between_15_and_17():
+    # The published bifurcation anchor (zsaa263 Fig 2C, Study V12): for the
+    # 32 h-awake state the 15:00 onset yields a short sleep (5.1 h) and the
+    # 17:00 onset a long sleep (13.3 h), so the critical onset must lie
+    # between 15:00 and 17:00 local.
+    state32 = advance_ump(_habitual_16w8s_wake_state(), 32.0, asleep=False)
+    critical = cliff_analysis(state32, state_clock_hours=15.0,
                               planned_onset_clock_hours=15.0)['critical_onset_clock_hours']
     assert critical is not None
     assert 15.0 < critical < 17.0
+
+
+def test_persona_bifurcation_follows_the_calibrated_threshold_zenith():
+    # For the rested 7 h persona the bifurcation follows the Eq (3) threshold
+    # zenith (~20:30 local under the calibrated origin): measured critical
+    # onset ~18:25.
+    critical = cliff_analysis(persona_state(6.0), state_clock_hours=6.0,
+                              planned_onset_clock_hours=15.0)['critical_onset_clock_hours']
+    assert critical is not None
+    assert critical == pytest.approx(18.25, abs=0.1)
 
 
 def test_cliff_margin_and_side_report_the_bifurcation_distance():
@@ -415,14 +592,17 @@ def _awake_persona_sol(clock):
     return sleep_latency_minutes(state, clock_hours=clock)
 
 
-def test_sol_curve_has_deep_night_minimum_and_evening_high():
+def test_sol_curve_has_deep_night_minimum_and_evening_wmz_plateau():
     minimum = min((_awake_persona_sol(i * 0.25), i * 0.25) for i in range(96))
-    assert minimum[1] < 7.0                       # shortest SOL in the early morning
+    assert minimum[1] < 7.0                       # shortest SOL in the early morning (C peak 06:30)
     assert minimum[0] < 2.0
-    evening = max(_awake_persona_sol(h) for h in (16.0, 17.0, 17.5, 18.0))
-    assert evening > 2.5 * _awake_persona_sol(23.0)   # evening WMZ plateau vs late night
-    assert evening > _awake_persona_sol(10.0)
-    assert _awake_persona_sol(23.0) < _awake_persona_sol(15.0)
+    # The wake-maintenance-zone plateau follows the calibrated C(t) trough at
+    # ~22:30 local: latency peaks in the late evening, far above the
+    # deep-night minimum and above afternoon values.
+    wmz = max(_awake_persona_sol(i * 0.25) for i in range(76, 92))  # 19:00-22:45
+    assert wmz > 4.0 * minimum[0]
+    assert _awake_persona_sol(22.5) > _awake_persona_sol(15.0)
+    assert _awake_persona_sol(23.0) > _awake_persona_sol(10.0)
 
 
 def test_latency_bands_and_soft_score_are_continuous():

@@ -61,12 +61,12 @@ The Route 1 default Layer 1 physiology kernel (Ramakrishnan 2016b Unified Model 
 _Avoid_: New model, replacement model
 
 **Sleep Debt**:
-The UMP kernel's slow dimensionless state `d` (lower asymptote `L = U*d`); it rises toward +1 in wakefulness and recovers during sleep toward the plan-B' asymptote `3*d0 - 2`, with a protective floor for extreme over-sleep. The 8 h/night steady state centers exactly on the well-rested level `d0 = L0/U`.
+The UMP kernel's slow dimensionless state `d` (lower asymptote `L = U*d`); it rises toward +1 in wakefulness and recovers during sleep toward the plan-B' asymptote (the Issue #13 closed form that pins the 16w/8s fixed point's 07:00 wake state on the published well-rested level `d0 = L0/U`), with a protective floor for extreme over-sleep. Every 07:00 wake state of the 8 h/night steady state sits exactly on `d0`.
 _Avoid_: Sleep pressure, fatigue score
 
 **Entrained Baseline**:
 The CBTmin local hour and limit cycle that the same Forger99 oscillator used by the habit initialization settles on under a profile's habitual sleep hours and home light prior. It anchors the kernel's delta_phi: zero on the baseline orbit for any habitual schedule without travel or phase shift, classic jet-lag lead/lag (eastward negative, westward positive) after a real relocation or light shift.
-_Avoid_: Hard-coded 03:30 anchor, measured CBTmin
+_Avoid_: Hard-coded alertness-peak anchor, measured CBTmin
 
 **Circadian Intervention**:
 A deliberate external stimulus applied to the circadian pacemaker to change its phase or amplitude rather than to acutely mask sleepiness; common forms include timed bright or dim light exposure and exogenous melatonin administration.
