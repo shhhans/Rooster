@@ -75,7 +75,7 @@ is `(W*1 + S*D)/24` for wake `W` and sleep `S` hours. The paper value
 `D = -2` pins the 16w/8s cycle mean on exactly `0`, far below the calibrated
 well-rested level `d0 = 0.2817`: long-horizon simulation drifts away from the
 initial state and `S`, `L`, `P` collapse (paper-mode benchmark: sleep-end
-`S ≈ 31.1 ms` after 60 days, `d ≈ -0.043`).
+`S ≈ 31.1 ms` after 30 days, `d ≈ -0.043`).
 
 The first B' revision (`3*d0 - 2 ≈ -1.15493`, pre-Issue-#13) pinned the
 16w/8s **cycle mean** on `d0`; the Issue #13 calibration instead pins the **07:00 wake state** on `d0`.
