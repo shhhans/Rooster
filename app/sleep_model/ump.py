@@ -22,43 +22,62 @@ Two deliberate, documented deviations from the printed supplementary text:
    ``tests/test_ump_vl2021_kernel.py``) and treats the docx exponent as a
    typesetting error.
 
-2. Plan B' anti-drift asymptote (Hans, decided). Eq (S5) drives the sleep debt
-   toward ``-2`` during sleep. Under a recurring 16 h-wake / 8 h-sleep cycle
-   that puts the exact cycle mean of ``d`` on ``0`` (net debt change vanishes
-   over a fixed-point cycle, so ``mean = (16*1 + 8*(-2))/24 = 0``), far below
-   the well-rested initial condition ``d0 = L0/U``: multi-month simulations
-   drift away from the calibrated state and ``S``/``L``/``P`` collapse to
-   unphysical levels. The default ``'bprime'`` mode replaces the sleep-branch
-   asymptote with the analytic value ``d_sleep = 3*d0 - 2`` (about -1.15493),
-   which places the 16w/8s cycle mean exactly on ``d0`` because
-   ``(16*1 + 8*(3*d0 - 2))/24 = d0``. The paper-verbatim asymptote (``-2``)
-   remains available as ``'paper'`` mode for benchmark comparison.
+2. Plan B' 07:00-wake fixed-point asymptote (Hans, decided; Issue #13 calibration).
+   Eq (S5) drives the sleep debt toward ``-2`` during sleep. Under a recurring
+   16 h-wake / 8 h-sleep cycle that puts the exact cycle mean of ``d`` on ``0``
+   (net debt change vanishes over a fixed-point cycle, so
+   ``mean = (16*1 + 8*(-2))/24 = 0``), far below the well-rested initial
+   condition ``d0 = L0/U``: multi-month simulations drift away from the
+   calibrated state and ``S``/``L``/``P`` collapse to unphysical levels. The
+   default ``'bprime'`` mode replaces the sleep-branch asymptote with the
+   exact closed form that pins the 16w/8s fixed point's **07:00 wake state**
+   (the state right after the recurring 8 h baseline night) identically on the
+   published well-rested level: Ramakrishnan et al. (2016a) p. 3 defines
+   ``S0 = 176 ms`` and ``L0 = 140 ms`` (``d0 = L0/U = 140/497``) as the
+   post-sleep state after recurring 8 h baseline nights -- the 07:00 wake
+   state, not the 24 h cycle mean. Solving the wake branch from ``d0`` for the
+   16 h day and requiring the 8 h sleep segment to land back on ``d0`` gives
+   ``d_bed = 1 - (1 - d0) e^(-16/tau_la)`` and
+   ``d_sleep = (d0 - d_bed e^(-8/tau_la)) / (1 - e^(-8/tau_la))``
+   (about -1.056272), with the exact 16w/8s 24 h cycle mean exposed as
+   ``D_MEAN_HABITUAL_BPRIME = (16 + 8*d_sleep)/24`` (about 0.314576). The
+   paper-verbatim asymptote (``-2``) remains available as ``'paper'`` mode for
+   benchmark comparison.
 
 On top of the B' asymptote, a protective sleep-debt floor
 (``SLEEP_DEBT_FLOOR``, the exact 24 h cycle-mean debt of a hypothetical 8.9 h/
 night sleeper) bounds multi-day hypersomnia: the floor never engages for the
-8 h/night steady state (which oscillates in [0.247, 0.316]) nor for normal
-recovery sleep, and it keeps ``L(t) = U*d(t)`` at or above a physically
-reasonable level under extreme over-sleep.
+8 h/night steady state (which oscillates in [d0, d_bed] =
+[0.28169, 0.34694], above the floor 0.23747) nor for normal recovery sleep,
+and it keeps ``L(t) = U*d(t)`` at or above a physically reasonable level under
+extreme over-sleep.
 
 Circadian phase injection: the Forger99 / endogenous Breslow13 engines supply
 a real-time internal-phase offset ``delta_phi(t)`` in hours
 (``circadian_phase_offset_hours``). The kernel evaluates every circadian
 quantity at ``t_circ = local_clock_hours - CIRCADIAN_ORIGIN_HOURS +
-delta_phi``. With ``delta_phi = 0`` the kernel is the verbatim Vital-Lopez
-(2021) model under the documented nominal anchor: the Eq (S2) waveform with
-``phi = +2.5 h`` peaks at ~03:30 local (worst alertness, shortest SOL) and
-troughs at ~19:30 local (wake-maintenance zone, longest SOL), and the Eq (3)
-termination threshold reaches its evening zenith at ~17:30 local, producing
-the published 15:00 -> 17:00 short-nap/long-sleep bifurcation for the
-calibration population. The product path anchors delta_phi on the profile's
-own entrained equilibrium CBTmin (``app.sleep_model.entrainment``), so any
-habitual schedule without travel or light shift reports ``delta_phi = 0`` and
-runs the paper model verbatim; real relocations/shifts tilt ``delta_phi``
-away from zero with the classic jet-lag sign. The exogenous-melatonin channel
-(Breslow13 oral ``H3`` doses) contributes an additional chronobiotic shift
-that is summed into ``delta_phi`` when the caller supplies doses; no acute
-hypnotic melatonin effect is ever modeled.
+delta_phi``. With ``CIRCADIAN_ORIGIN_HOURS = 5.0`` (Issue #13 calibration) and
+``delta_phi = 0`` the kernel is the verbatim Vital-Lopez (2021) model under
+the primary-source anchor: ``C(t_circ)`` is equivalent to
+``sum_i a_i sin(i * 2*pi * (h - 2.5) / 24)`` in local hours ``h``, the Eq (S2)
+waveform peaks at ~06:30 local (worst alertness, shortest SOL) and troughs at
+~22:30 local (wake-maintenance zone, longest SOL), and the Eq (3) termination
+threshold reaches its evening zenith at ~20:30 local -- together reproducing
+the published hard anchors (``zsab144`` p. 3 ``340 ms`` @ 19 h wake / 02:00,
+``460 ms`` @ 24 h wake / 07:00, p. 7 ``274 ms`` waking peak; ``zsaa263``
+Fig 2A/Fig 5-6 bifurcations) within rounding. **This UMP alertness peak is a
+different quantity from the biological core-body-temperature minimum**: the
+entrained Forger99 CBTmin for 23:00-07:00 habits sits at ~03:30-03:46 local
+(``NOMINAL_CBTMIN_LOCAL_HOUR`` and ``app.sleep_model.entrainment``), and
+``P = S + kappa*C`` worst alertness lags CBTmin by ~2-3 h. The product path
+anchors delta_phi on the profile's own entrained equilibrium CBTmin
+(``app.sleep_model.entrainment``), so any habitual schedule without travel or
+light shift reports ``delta_phi = 0`` and runs the paper model verbatim; real
+relocations/shifts tilt ``delta_phi`` away from zero with the classic jet-lag
+sign. The exogenous-melatonin channel (Breslow13 oral ``H3`` doses)
+contributes an additional chronobiotic shift that is summed into
+``delta_phi`` when the caller supplies doses; no acute hypnotic melatonin
+effect is ever modeled.
 """
 import math
 from datetime import datetime, timedelta
@@ -90,30 +109,54 @@ VL2021_SOL_PARAMETERS = {'A_sl_minutes': 272.4, 'k_sl_per_ms': 0.012}
 VL2021_DURATION_PARAMETERS = {'A_sd_ms': 211.6, 'kappa_sd_ms': 41.2, 'phi_sd_hours': 2.0}
 
 #: Well-rested initial sleep debt, Eq (S4)/(S5): d0 = L0 / U = 140 / 497.
+#: Ramakrishnan et al. (2016a) p. 3 defines S0 = 176 ms and L0 = 140 ms as the
+#: post-sleep (07:00 wake) state after recurring 8 h baseline nights.
 D0 = UMP_PARAMETERS['L0'] / UMP_PARAMETERS['U']
 
 #: Sleep-branch debt asymptotes. ``'paper'`` is Eq (S5) verbatim (-2.0);
-#: ``'bprime'`` is the decided anti-drift value 3*d0 - 2 (see module docstring).
+#: ``'bprime'`` is the decided 07:00-wake fixed-point closed form (see module
+#: docstring): the 16 h wake branch started from d0 ends at
+#: ``d_bed = 1 - (1 - d0) * exp(-16/tau_la)``, and the 8 h sleep asymptote is
+#: the exact value that returns that state to ``d0`` at 07:00:
+#: ``(d0 - d_bed * exp(-8/tau_la)) / (1 - exp(-8/tau_la))`` (about -1.056272).
 MODE_PAPER = 'paper'
 MODE_BPRIME = 'bprime'
 D_SLEEP_ASYMPTOTE_PAPER = -2.0
-D_SLEEP_ASYMPTOTE_BPRIME = 3.0 * D0 - 2.0
+_D_BED_HABITUAL_BPRIME = 1.0 - (1.0 - D0) * math.exp(-16.0 / UMP_PARAMETERS['tau_la'])
+D_SLEEP_ASYMPTOTE_BPRIME = (D0 - _D_BED_HABITUAL_BPRIME
+                            * math.exp(-8.0 / UMP_PARAMETERS['tau_la'])) \
+    / (1.0 - math.exp(-8.0 / UMP_PARAMETERS['tau_la']))
+
+#: Exact 24 h cycle-mean debt of the 16w/8s plan-B' fixed point: the wake
+#: branch sits on d0 at 07:00 and rises during the day, so the cycle mean is
+#: above d0 (about 0.314576) even though every 07:00 wake state is exactly d0.
+D_MEAN_HABITUAL_BPRIME = (16.0 + 8.0 * D_SLEEP_ASYMPTOTE_BPRIME) / 24.0
 
 #: Protective sleep-debt floor: the exact 24 h cycle-mean debt of a
 #: hypothetical 8.9 h/night sleeper under plan B' (mean = (W + S*D)/24 with
-#: W = 15.1 h, S = 8.9 h). The 8 h/night steady state (debt in [0.247, 0.316])
-#: never reaches it; only extreme multi-day over-sleep does.
+#: W = 15.1 h, S = 8.9 h). The 8 h/night steady state (debt in
+#: [d0, d_bed] = [0.28169, 0.34694]) never reaches it; only extreme multi-day
+#: over-sleep does.
 SLEEP_DEBT_FLOOR = ((24.0 - 8.9) + 8.9 * D_SLEEP_ASYMPTOTE_BPRIME) / 24.0
 
 #: Local-clock anchoring of the Eq (S2) waveform: t_circ = local hours since
 #: midnight minus this origin (plus delta_phi). With phi = +2.5 h the waveform
-#: maximum then falls at ~03:30 local and its minimum at ~19:30 local.
-CIRCADIAN_ORIGIN_HOURS = 2.0
+#: maximum then falls at ~06:30 local and its minimum at ~22:30 local, the
+#: primary-source anchor (Ramakrishnan 2016b Fig 5B/6B/7B, Vital-Lopez 2021a
+#: Fig 2A, Vital-Lopez 2021b p. 3/p. 7): ``C(t_circ)`` at ``delta_phi = 0`` is
+#: equivalent to ``sum_i a_i sin(i * 2*pi * (h - 2.5) / 24)`` in local hours
+#: ``h``. Issue #13 calibration (previously 2.0, which put the peak 3 h early).
+CIRCADIAN_ORIGIN_HOURS = 5.0
 
-#: Verbatim-paper nominal CBTmin local hour under the anchor above (waveform
-#: peak t_circ ~ 1.5 h + origin 2.0 h). This is the *paper* reference point,
-#: used when no profile-specific entrained baseline is supplied; the product
-#: path passes the profile's own entrained equilibrium CBTmin hour (see
+#: Nominal *biological* CBTmin local hour of the fully entrained reference
+#: sleeper (Forger99 entrainment for 23:00-07:00 habits lands at ~03:46;
+#: the verbatim-paper nominal anchor is 3.5). This
+#: is deliberately NOT the UMP ``C(t)`` alertness peak (06:30 local with the
+#: origin above): ``P = S + kappa*C`` worst alertness lags biological CBTmin by
+#: ~2-3 h, so the two anchors must never be conflated. This constant is the
+#: *paper* reference point for ``circadian_phase_offset_hours`` with
+#: ``baseline=None`` (oscillator-state-to-delta_phi mapping); the product path
+#: passes the profile's own entrained equilibrium CBTmin hour (see
 #: ``app.sleep_model.entrainment``) so that any habitual schedule without
 #: travel or phase shift yields delta_phi identically 0.
 NOMINAL_CBTMIN_LOCAL_HOUR = 3.5
@@ -223,8 +266,9 @@ def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC', baseline
 
     The nominal reference point is the CBTmin local hour of a fully entrained
     sleeper. With ``baseline=None`` (verbatim-paper default) it is
-    :data:`NOMINAL_CBTMIN_LOCAL_HOUR` (3.5 h), overridable through
-    ``nominal_cbtmin_local_hour``. With the profile's entrained equilibrium
+    :data:`NOMINAL_CBTMIN_LOCAL_HOUR` (3.5 h -- the *biological* CBTmin,
+    distinct from the UMP ``C(t)`` alertness peak at 06:30 local), overridable
+    through ``nominal_cbtmin_local_hour``. With the profile's entrained equilibrium
     (``baseline`` from :func:`app.sleep_model.entrainment.entrained_baseline`)
     the state is read against that baseline cycle: a habitual schedule under
     no travel and no phase shift gives ``delta_phi(t) == 0``, so the kernel

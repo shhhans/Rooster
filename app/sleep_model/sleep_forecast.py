@@ -52,8 +52,9 @@ def soft_metrics_row(state, *, onset_utc, end_utc, phase_offset_hours, home_time
       truncates it (``natural > planned``); the sleep-science "truncation
       deficit" (the pre-rework ``lost_natural_sleep_hours`` value, renamed so
       the two gaps cannot be confused);
-    - ``cliff_*``: distance and side of the Eq (3) 15:00 -> 17:00
-      short-nap/long-sleep bifurcation around the planned onset.
+    - ``cliff_*``: distance and side of the Eq (3) short-nap/long-sleep
+      bifurcation around the planned onset (state-dependent local time;
+      15:00-17:00 for the published V12 sleep-deprived anchor state).
     """
     start = dt(onset_utc)
     end = dt(end_utc)
