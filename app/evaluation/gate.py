@@ -19,7 +19,8 @@ Every block is evaluated in the profile's home frame against Layer 1's
 entrained baseline (the frame of the evaluator's ``delta_phi`` track), so
 relocated crew are judged by their internal phase, not a destination clock.
 """
-from datetime import timedelta
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from app.contracts.time import interval, overlap, stamp
 from app.sleep_model.literature import (MODE_BPRIME, cliff_analysis,
@@ -161,7 +162,12 @@ def assess_validity(blocks, trajectories, phase_track, home_timezone, *, duty,
         preceding = [segment for segment in trajectories.segments
                      if not segment[2] and segment[0] < start <= segment[1]]
         wake_start = preceding[-1][0] if preceding else start
-        wake_clock = local_clock_hours(wake_start, home_timezone=home_timezone)
+        # Use the onset's fixed UTC offset for both clocks: this preserves
+        # physical elapsed time across DST while matching the onset wall clock.
+        onset_local = start.astimezone(ZoneInfo(home_timezone))
+        wake_fixed = wake_start.astimezone(timezone(onset_local.utcoffset()))
+        wake_clock = (wake_fixed.hour + wake_fixed.minute / 60.0
+                      + wake_fixed.second / 3600.0 + wake_fixed.microsecond / 3.6e9)
         elapsed_wake = (start - wake_start).total_seconds() / 3600.0
         diagnostics.append(assess_block(block, trajectories.state_at(start), onset_clock,
                                         phase_track.at(start),

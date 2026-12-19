@@ -28,13 +28,16 @@ analytic kernel over a sleep mask that fills unobserved history with the profile
 reports subtract habit sleep where they contradict it. The replay is anchored on the habit-cycle
 fixed point (converged via `advance_ump`) at the last habitual wake boundary one `tau_la` (7 d) --
 the kernel's memory horizon -- before the reference time, so a well-rested **Habitual Schedule**
-reproduces the exact plan-B' cycle and every causal 24 h average of `d` equals the calibrated
-16w/8s mean `D_MEAN_HABITUAL_BPRIME` (about 0.31457595), giving `|D_bar| < 1e-12`.
+reproduces the exact plan-B' cycle. For the canonical 16w/8s Habitual Schedule every causal
+24 h average of `d` equals the calibrated 16w/8s mean `D_MEAN_HABITUAL_BPRIME`
+(about 0.31457595), giving `|D_bar| < 1e-12`; other habitual sleep lengths have their
+own steady-state offset relative to this reference.
 The instantaneous endpoint deviation instead uses `d(t_end) - d0`, with `d0 = 140/497`.
 The evaluator requires the snapshot's observed sleep
 history to reach at least 24 h before the reference time so the causal window at t0 is grounded in
 real history; the curve spans `[t0 - 48 h, t0 + horizon]` with exact per-segment analytic
 integration (never a Riemann sum), and forks meet at t0 with a zero jump.
+Overlapping candidate sleep blocks are rejected upfront with `ValueError` before invoking Layer 1.
 
 ### Layer 2 primary-source physiological constants
 

@@ -1,19 +1,20 @@
 """Layer 2 evaluation constants: primary-source physiological values and
 explicit display-engineering boundaries.
 
-Every number in this module is exactly one of two things, mirroring
+Constants are grouped into three sections, mirroring
 ``docs/adr/0002-decouple-physiology-metrics-and-policy.md``:
 
 1. A **primary-source physiological constant** with its literature citation
    (Vital-Lopez 2021a/b, Ohayon et al. 2017 NSF, Basner & Dinges 2011,
-   Rosekind et al. 1994/1995, Fischer et al. 2016), or
-2. A **display-engineering boundary**: an explicitly recorded presentation
+   Rosekind et al. 1994/1995, Fischer et al. 2016).
+2. A **model-derived anchor** calculated from the calibrated Layer 1 kernel.
+3. A **display-engineering boundary**: an explicitly recorded presentation
    choice (grid, kernel, normalization anchor) that never feeds back into
    Layer 1 and never mixes with the primary-source constants.
 
 No other magic numbers exist in this package.
 """
-from app.sleep_model.literature import D0, MODE_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME  # noqa: F401
+from app.sleep_model.literature import D0, D_SLEEP_ASYMPTOTE_BPRIME  # D0 re-exported
 
 # ---------------------------------------------------------------------------
 # Primary-source physiological constants
@@ -47,8 +48,8 @@ EQ18_SOL_MINUTES = 15.0
 EQ18_MIN_PLAN_HOURS = 1.0
 
 #: zsab144 Equation (17) hard constraint: planned sleep duration must not
-#: exceed the model-predicted maximum spontaneous sleep duration
-#: Allow one minute for the 36-second residual caused by the published
+#: exceed the model-predicted maximum spontaneous sleep duration plus one
+#: minute, allowing for the 36-second residual caused by the published
 #: one-decimal A_sd = 211.6 ms (7.990 h versus 8 h).
 EQ17_ROUNDING_TOLERANCE_HOURS = 1.0 / 60.0
 
@@ -71,8 +72,6 @@ INERTIA_BUFFER_HOURS = 15.0 / 60.0
 # Model-derived anchors (computed from the locked Layer 1 kernel, MODE_BPRIME)
 # ---------------------------------------------------------------------------
 
-#: Well-rested initial sleep debt of the UMP kernel, d0 = L0/U = 140/497
-#: (re-exported from ``app.sleep_model.literature``).
 #: Difference of the exact 20w/4s and 16w/8s cycle means. This generalizes
 #: (1-d0)/2, the special case when d_sleep = 3*d0-2.
 D_4H = (1.0 - D_SLEEP_ASYMPTOTE_BPRIME) / 6.0

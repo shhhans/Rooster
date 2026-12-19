@@ -14,7 +14,7 @@ import math
 import pytest
 
 from app.contracts.time import dt
-from app.evaluation import (D0, D_4H, PVT_IMPAIRMENT_RT_MS, RT_RESTED_MS,
+from app.evaluation import (D0, D_4H, EQ17_ROUNDING_TOLERANCE_HOURS, PVT_IMPAIRMENT_RT_MS, RT_RESTED_MS,
                             compare_sleep_plans, evaluate_sleep_plan)
 from app.sleep_model.literature import (HARMONIC_AMPLITUDES, MODE_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME, D_MEAN_HABITUAL_BPRIME,
                                         UMP_PARAMETERS, advance_ump,
@@ -416,6 +416,23 @@ def test_eq17_planned_exceeding_spontaneous_fails_main_sleep():
     assert 'eq17_planned_exceeds_spontaneous' in failure_codes(report)
 
 
+def test_eq17_rounding_tolerance_boundary():
+    block = night_blocks(count=1)[0]
+    initial = evaluate_sleep_plan(habit_snapshot(), [block], reference_time_utc=iso(T0),
+                                  horizon_hours=48.0)
+    natural = initial.per_block_diagnostics[0].spontaneous_duration_hours
+    onset = dt(block['start_utc'])
+    # Datetimes resolve to microseconds: use the closest representable
+    # durations immediately below and above the exact model boundary.
+    limit_us = (natural + EQ17_ROUNDING_TOLERANCE_HOURS) * 3600 * 1_000_000
+    below_us = math.floor(limit_us)
+    for duration_us, expected in ((below_us, True), (below_us + 1, False)):
+        candidate = dict(block, end_utc=iso(onset + timedelta(microseconds=duration_us)))
+        report = evaluate_sleep_plan(habit_snapshot(), [candidate], reference_time_utc=iso(T0),
+                                     horizon_hours=48.0)
+        assert report.validity_gate.criteria['main_sleep_eq17_spontaneous'] is expected
+
+
 def test_sleep_efficiency_boundary_deducts_sol_exactly_once():
     """A 1.4 h main sleep at 19:00 fails the efficiency criterion while
     spontaneous duration is not binding, with SOL deducted exactly once."""
@@ -471,6 +488,39 @@ def test_cliff_margin_changes_continuously_across_midnight():
     assert margins[0] < 0 < margins[-1]
     assert all(b - a == pytest.approx(expected, abs=0.2)
                for a, b, expected in zip(margins, margins[1:], (2.0, 1.0, 2.0)))
+
+
+@pytest.mark.parametrize('wake,elapsed,expected_wake_clock,expected_onset_clock', [
+    (datetime(2027, 3, 27, 12, tzinfo=UTC), 14, 13, 27),  # spring forward
+    (datetime(2027, 10, 30, 12, tzinfo=UTC), 14, 12, 26),  # fall back
+    (datetime(2027, 3, 27, 12, tzinfo=UTC), 38, 13, 51),  # over 24 h
+])
+def test_cliff_margin_preserves_onset_clock_across_dst(
+        monkeypatch, wake, elapsed, expected_wake_clock, expected_onset_clock):
+    import app.evaluation.gate as gate_module
+    from app.sleep_model.literature import cliff_analysis
+
+    calls = []
+
+    def capture(state, **kwargs):
+        calls.append((state, kwargs))
+        return cliff_analysis(state, **kwargs)
+
+    monkeypatch.setattr(gate_module, 'cliff_analysis', capture)
+    onset = wake + timedelta(hours=elapsed)
+    block = [{'id': 'main', 'start_utc': iso(onset),
+              'end_utc': iso(onset + timedelta(hours=2))}]
+    report = evaluate_sleep_plan(habit_snapshot(t0=wake, home='Europe/London'), block,
+                                 reference_time_utc=iso(wake), horizon_hours=48.0)
+    state, args = calls[0]
+    assert args['state_clock_hours'] == pytest.approx(expected_wake_clock)
+    assert args['planned_onset_clock_hours'] == pytest.approx(expected_onset_clock)
+    assert args['planned_onset_clock_hours'] - args['state_clock_hours'] == elapsed
+    assert args['search_hours'] >= elapsed
+    expected = cliff_analysis(state, **dict(args, state_clock_hours=expected_wake_clock,
+                                           planned_onset_clock_hours=expected_onset_clock))
+    assert report.per_block_diagnostics[0].cliff_margin_hours == pytest.approx(
+        expected['cliff_margin_hours'])
 
 
 def test_flexible_commitment_counts_sleep_conflict_only():

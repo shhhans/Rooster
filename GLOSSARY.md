@@ -111,7 +111,7 @@ The strictly causal 24 h moving average of the UMP **Sleep Debt** deviation from
 _Avoid_: Sleep debt score, fatigue curve
 
 **ReserveScore**:
-The 0-100 display mapping of the **Slow-Debt Recovery Curve**, `100 * exp(-max(0, deviation) / D_4h)` with the analytic 4 h/night steady-state deviation `D_4h = (1 - d_sleep) / 6` (about 0.342712). It reaches 100 under a well-rested **Habitual Schedule** and is an explicit display engineering boundary, not a clinical measure.
+The 0-100 display mapping of the **Slow-Debt Recovery Curve**, `100 * exp(-max(0, deviation) / D_4h)` with the analytic 4 h/night steady-state deviation `D_4h = (1 - d_sleep) / 6` (about 0.342712), where `d_sleep` (about -1.0563) is the calibrated MODE_BPRIME sleep-debt asymptote. It reaches 100 under a well-rested **Habitual Schedule** and is an explicit display engineering boundary, not a clinical measure.
 _Avoid_: Fitness score, readiness score
 
 **Composite Phase Deviation**:
