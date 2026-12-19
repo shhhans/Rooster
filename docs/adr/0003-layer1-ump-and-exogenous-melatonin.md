@@ -83,8 +83,7 @@ or auto-generates doses.
   derived from the published equation set itself and is verifiable in closed
   form: the pre-#13 revision used the cycle-mean fixed point `3·d0 − 2`, and
   this revision supersedes it with the 07:00-wake fixed-point form above
-  after the primary-source audit showed `d0` is the post-sleep state, not a
-  cycle mean.
+  as the selected calibration of `d0` at the end of an 8 h baseline night.
 - **Why PR07 stays as a backup comparison kernel.** PR07 (Phillips &
   Robinson 2007) is the only fully published wake-sleep regulatory alternative
   whose equations we hold verbatim; it remains callable (`kernel='pr07'`,
