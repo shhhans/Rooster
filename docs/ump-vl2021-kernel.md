@@ -78,10 +78,11 @@ initial state and `S`, `L`, `P` collapse (paper-mode benchmark: sleep-end
 `S ≈ 31.1 ms` after 60 days, `d ≈ -0.043`).
 
 The first B' revision (`3*d0 - 2 ≈ -1.15493`, pre-Issue-#13) pinned the
-16w/8s **cycle mean** on `d0`; the Layer 2 primary-source audit (#13)
-showed that `d0` is not a cycle mean at all: **Ramakrishnan et al. (2016a)
-p. 3 defines `S0 = 176 ms` and `L0 = 140 ms` (`d0 = L0/U = 140/497`) as the
-post-sleep (07:00 wake) state after recurring 8 h baseline nights**.
+16w/8s **cycle mean** on `d0`; the Issue #13 calibration instead pins the **07:00 wake state** on `d0`.
+Ramakrishnan et al. (2016b), Table 3, reports `S0 = 176 ms` and
+`L0 = 140 ms`; Ramakrishnan et al. (2016a), p. 3, describes initialization
+at the end of an 8 h baseline. The exact recurring fixed point is a calibration
+choice rather than a stated paper result.
 Anchoring the mean pulled the 07:00 wake state down to `d(07:00) ≈ 0.2472`,
 `S(07:00) ≈ 160.8 ms` (15 ms below `S0`), and a well-rested 23:00 onset
 terminated spontaneously at only 6.11 h instead of the paper-calibrated

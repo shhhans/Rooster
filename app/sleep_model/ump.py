@@ -32,10 +32,12 @@ Two deliberate, documented deviations from the printed supplementary text:
    default ``'bprime'`` mode replaces the sleep-branch asymptote with the
    exact closed form that pins the 16w/8s fixed point's **07:00 wake state**
    (the state right after the recurring 8 h baseline night) identically on the
-   published well-rested level: Ramakrishnan et al. (2016a) p. 3 defines
-   ``S0 = 176 ms`` and ``L0 = 140 ms`` (``d0 = L0/U = 140/497``) as the
-   post-sleep state after recurring 8 h baseline nights -- the 07:00 wake
-   state, not the 24 h cycle mean. Solving the wake branch from ``d0`` for the
+   reference level. Ramakrishnan et al. (2016b), Table 3, reports
+   ``S0 = 176 ms`` and ``L0 = 140 ms`` (``d0 = L0/U = 140/497``);
+   Ramakrishnan et al. (2016a), p. 3, describes initializing validation
+   studies from the end of an 8 h baseline. Pinning this reference at the
+   recurring 07:00 wake state is the chosen calibration, not a stated
+   steady-state identity in the paper. Solving the wake branch from ``d0`` for the
    16 h day and requiring the 8 h sleep segment to land back on ``d0`` gives
    ``d_bed = 1 - (1 - d0) e^(-16/tau_la)`` and
    ``d_sleep = (d0 - d_bed e^(-8/tau_la)) / (1 - e^(-8/tau_la))``
@@ -109,8 +111,8 @@ VL2021_SOL_PARAMETERS = {'A_sl_minutes': 272.4, 'k_sl_per_ms': 0.012}
 VL2021_DURATION_PARAMETERS = {'A_sd_ms': 211.6, 'kappa_sd_ms': 41.2, 'phi_sd_hours': 2.0}
 
 #: Well-rested initial sleep debt, Eq (S4)/(S5): d0 = L0 / U = 140 / 497.
-#: Ramakrishnan et al. (2016a) p. 3 defines S0 = 176 ms and L0 = 140 ms as the
-#: post-sleep (07:00 wake) state after recurring 8 h baseline nights.
+#: Ramakrishnan et al. (2016b), Table 3, reports S0 = 176 ms and L0 = 140 ms;
+#: this calibration assigns d0 to the recurring 07:00 wake state.
 D0 = UMP_PARAMETERS['L0'] / UMP_PARAMETERS['U']
 
 #: Sleep-branch debt asymptotes. ``'paper'`` is Eq (S5) verbatim (-2.0);

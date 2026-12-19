@@ -83,7 +83,7 @@ def drift_block():
         }
     output['interpretation'] = (
         "plan B' pins the 16w/8s fixed point's 07:00 wake state exactly on "
-        "d0 = L0/U = 140/497 (the Ramakrishnan 2016a p. 3 post-sleep level): "
+        "d0 = L0/U = 140/497 (the chosen post-sleep reference): "
         "from the converged fixed point, 30 days of 16w/8s cycles return the "
         "state bitwise (zero drift from day 10 to day 30), and runs from the "
         "well-rested prior converge onto it; the paper Eq (S5) asymptote of -2 "

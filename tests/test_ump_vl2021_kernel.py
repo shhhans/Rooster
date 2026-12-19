@@ -104,8 +104,8 @@ def test_table_s2_parameters_are_published_values():
                                           'phi_sd_hours': 2.0}
     assert D0 == pytest.approx(140.0 / 497.0)
     # Plan B' (Issue #13): the exact closed form that pins the 16w/8s fixed
-    # point's 07:00 wake state on d0 (Ramakrishnan 2016a p. 3: S0 = 176 ms,
-    # L0 = 140 ms, d0 = L0/U is the post-sleep state, not the 24 h cycle mean).
+    # point's 07:00 wake state on d0 (Ramakrishnan 2016b Table 3: S0 = 176 ms,
+    # L0 = 140 ms). This fixed-point interpretation is a calibration choice.
     d0 = 140.0 / 497.0
     tau_la = UMP_PARAMETERS['tau_la']
     d_bed = 1.0 - (1.0 - d0) * math.exp(-16.0 / tau_la)
@@ -218,7 +218,7 @@ def test_advance_rejects_invalid_input():
 # ---------------------------------------------------------------------------
 # Plan B' 07:00-wake fixed-point asymptote (Issue #13): the sleep-branch
 # asymptote is the exact closed form that pins the 16w/8s fixed point's 07:00
-# wake state on d0 (Ramakrishnan 2016a p. 3). The 24 h cycle mean is therefore
+# wake state on d0 (Issue #13 calibration). The 24 h cycle mean is therefore
 # above d0 (D_MEAN_HABITUAL_BPRIME); the paper Eq (S5) value (-2) stays
 # available for verbatim comparison.
 # ---------------------------------------------------------------------------
@@ -388,8 +388,8 @@ def _habitual_16w8s_wake_state():
 
 
 def test_anchor_1_fixed_point_wake_state_is_the_published_well_rested_level():
-    # Ramakrishnan 2016a p. 3: S0 = 176 ms, L0 = 140 ms (d0 = L0/U) is the
-    # post-sleep 07:00 state after recurring 8 h baseline nights.
+    # Ramakrishnan 2016b Table 3: S0 = 176 ms, L0 = 140 ms.
+    # The recurring 07:00 fixed point is the chosen calibration.
     S, d = _habitual_16w8s_wake_state()
     assert d == pytest.approx(D0, rel=0, abs=1e-12)
     assert UMP_PARAMETERS['U'] * d == pytest.approx(UMP_PARAMETERS['L0'], rel=0, abs=1e-10)

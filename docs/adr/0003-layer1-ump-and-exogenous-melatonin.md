@@ -38,9 +38,11 @@ or auto-generates doses.
      calibrated `CIRCADIAN_ORIGIN_HOURS = 5.0` makes `C(t_circ)` at
      `delta_phi = 0` equivalent to `Σ aᵢ sin(i·2π·(h − 2.5)/24)`, with the
      peak at 06:30 and trough at 22:30 local.
-  2. **MODE_BPRIME asymptote.** Ramakrishnan 2016a p. 3 defines `S0 = 176 ms`
-     and `L0 = 140 ms` (`d0 = L0/U = 140/497`) as the **post-sleep 07:00 wake
-     state** after recurring 8 h baseline nights — not the 24 h cycle mean.
+  2. **MODE_BPRIME asymptote.** Ramakrishnan 2016b Table 3 reports `S0 = 176 ms`
+     and `L0 = 140 ms` (`d0 = L0/U = 140/497`). Ramakrishnan 2016a p. 3
+     describes initializing validation studies at the end of an 8 h baseline.
+     This calibration chooses `d0` as the recurring 07:00 wake state; the
+     paper does not establish that it is an exact 16w/8s fixed point.
      The pre-#13 `d_sleep = 3·d0 − 2 ≈ −1.154930` pinned the cycle mean on
      `d0`, pulling the 07:00 wake state down to `d ≈ 0.2472`,
      `S(07:00) ≈ 160.8 ms` (15 ms below `S0`), and terminating a well-rested
@@ -55,7 +57,7 @@ or auto-generates doses.
 
   | # | Anchor (source) | Paper | Kernel (measured) |
   |---|-----------------|-------|-------------------|
-  | 1 | 16w/8s fixed point 07:00 wake (RK2016a p. 3) | `S0 = 176 ms`, `d0 = L0/U` | `S = 176.188 ms`, `d = d0` (machine precision) |
+  | 1 | 16w/8s fixed point 07:00 wake (RK2016b Table 3) | `S0 = 176 ms`, `d0 = L0/U` | `S = 176.188 ms`, `d = d0` (machine precision) |
   | 2 | 16w/8s waking peak impairment (zsab144 p. 7) | `274 ms` | `272.26 ms` |
   | 3 | 19 h wake @ 02:00 (zsab144 p. 3) | `340 ms` | `339.6 ms` |
   | 4 | 24 h wake @ 07:00 (zsab144 p. 3) | `460 ms` | `458.6 ms` |
