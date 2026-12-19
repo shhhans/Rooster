@@ -50,11 +50,16 @@ def _validate_blocks(sleep_blocks, t0, t_end):
     for block in sleep_blocks:
         if not isinstance(block, dict):
             raise ValueError('sleep_blocks must be a list of block dicts')
+        if not isinstance(block.get('id'), str) or not block['id'].strip():
+            raise ValueError('sleep block id must be a non-empty string')
         start, end = interval(block)
         if start < t0 or end > t_end:
             raise ValueError(
                 f"sleep block {block.get('id')!r} lies outside the evaluation horizon "
                 f'[{stamp(t0)}, {stamp(t_end)}]; blocks must be forward of the reference time')
+    spans = sorted(interval(block) for block in sleep_blocks)
+    if any(b > c for (_, b), (c, _) in zip(spans, spans[1:])):
+        raise ValueError('sleep blocks must not overlap')
     return list(sleep_blocks)
 
 
@@ -77,7 +82,7 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
       continuous ``cliff_margin`` for main sleeps (``None`` for strategic
       naps), inertia-buffer flag, pass/fail and reasons;
     - ``recovery_curve``: the causal 24 h slow-debt deviation
-      ``D_bar(t) = mean(d over [t-24h, t]) - d0`` on the 15 min grid over
+      ``D_bar(t) = mean(d over [t-24h, t]) - habitual cycle mean`` on the 15 min grid over
       ``[t0 - 48h, t0 + horizon]``, integrated exactly per segment (no
       Riemann sum), plus the display ``ReserveScore`` mapping, the endpoint
       ``D_bar`` and the instantaneous endpoint ``d(t_end) - d0``;
@@ -87,6 +92,10 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
       ``W_eff`` display wrapper over the non-duty awake set.
 
     Validation contract:
+
+    ``physiology_config`` configures the Layer 1 circadian simulation and its
+    phase track used for delta_phi, CPD and RT. Slow-debt replay uses the
+    locked MODE_BPRIME UMP constants independently of this configuration.
 
     - ``reference_time_utc`` (t0) must not precede the snapshot's knowledge
       cutoff; when it is later, the in-between gap follows the habit-prior

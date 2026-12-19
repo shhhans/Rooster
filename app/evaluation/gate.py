@@ -26,7 +26,7 @@ from app.sleep_model.literature import (MODE_BPRIME, cliff_analysis,
                                         local_clock_hours, sleep_latency_minutes,
                                         spontaneous_sleep_duration_hours)
 
-from .constants import (DUTY_EVENT_KINDS, EQ18_MIN_PLAN_HOURS, EQ18_SOL_MINUTES,
+from .constants import (DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS, EQ18_MIN_PLAN_HOURS, EQ18_SOL_MINUTES,
                         INERTIA_BUFFER_HOURS, NAP_MAX_HOURS,
                         SOL_HARD_GATE_MINUTES, SOL_OPTIMAL_BAND_MINUTES,
                         SLEEP_EFFICIENCY_MIN)
@@ -65,7 +65,7 @@ def _failure(code, block_id, detail):
     return GateFailure(code=code, block_id=block_id, detail=detail)
 
 
-def assess_block(block, onset_state, onset_clock, phase_offset, *,
+def assess_block(block, onset_state, onset_clock, phase_offset, *, wake_state, wake_clock, elapsed_wake,
                  duty, fixed_commitments):
     """One block's diagnostics: Layer 1 expectation + track-specific gate."""
     start, end = interval(block)
@@ -88,8 +88,9 @@ def assess_block(block, onset_state, onset_clock, phase_offset, *,
 
     cliff_margin = None
     if track == TRACK_MAIN_SLEEP:
-        cliff = cliff_analysis(onset_state, state_clock_hours=onset_clock,
-                               planned_onset_clock_hours=onset_clock,
+        cliff = cliff_analysis(wake_state, state_clock_hours=wake_clock,
+                               planned_onset_clock_hours=wake_clock + elapsed_wake,
+                               search_hours=max(24.0, elapsed_wake + 2.0),
                                phase_offset_hours=phase_offset, mode=MODE_BPRIME)
         cliff_margin = cliff['cliff_margin_hours']
 
@@ -118,7 +119,7 @@ def assess_block(block, onset_state, onset_clock, phase_offset, *,
     # short planned nap on the bifurcation's short-nap side cannot be falsely
     # rejected through Eq 17.
     if track == TRACK_MAIN_SLEEP:
-        if natural is not None and planned_hours > natural:
+        if natural is not None and planned_hours > natural + EQ17_ROUNDING_TOLERANCE_HOURS:
             reasons.append(_failure('eq17_planned_exceeds_spontaneous', block.get('id'),
                                     f'planned {planned_hours:.2f} h exceeds predicted spontaneous '
                                     f'duration {natural:.2f} h (zsab144 Eq 17)'))
@@ -154,11 +155,18 @@ def assess_validity(blocks, trajectories, phase_track, home_timezone, *, duty,
     """Gate a candidate plan: per-block diagnostics + per-criterion flags."""
     diagnostics = []
     all_reasons = []
-    for index, block in enumerate(blocks):
+    for block in blocks:
         start, _ = interval(block)
         onset_clock = local_clock_hours(start, home_timezone=home_timezone)
+        preceding = [segment for segment in trajectories.segments
+                     if not segment[2] and segment[0] < start <= segment[1]]
+        wake_start = preceding[-1][0] if preceding else start
+        wake_clock = local_clock_hours(wake_start, home_timezone=home_timezone)
+        elapsed_wake = (start - wake_start).total_seconds() / 3600.0
         diagnostics.append(assess_block(block, trajectories.state_at(start), onset_clock,
                                         phase_track.at(start),
+                                        wake_state=trajectories.state_at(wake_start),
+                                        wake_clock=wake_clock, elapsed_wake=elapsed_wake,
                                         duty=duty, fixed_commitments=fixed_commitments))
         all_reasons.extend(diagnostics[-1].failure_reasons)
 
@@ -166,8 +174,7 @@ def assess_validity(blocks, trajectories, phase_track, home_timezone, *, duty,
         return not any(reason.code == code for reason in all_reasons)
 
     criteria = {
-        'hard_constraints': criterion('duty_overlap') and criterion('fixed_commitment_overlap')
-        and criterion('sleep_block_overlap'),
+        'hard_constraints': criterion('duty_overlap') and criterion('fixed_commitment_overlap'),
         'sol_hard_gate': criterion('sol_above_hard_gate'),
         'sol_eq18_min_duration': criterion('sol_eq18_min_duration'),
         'main_sleep_eq17_spontaneous': criterion('eq17_planned_exceeds_spontaneous'),

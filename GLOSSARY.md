@@ -57,7 +57,7 @@ A candidate batch of changes to a **Sleep Plan** submitted by Rooster for user r
 _Avoid_: Suggestion, plan diff
 
 **Issue**:
-A detected conflict or physiological risk on the active **Sleep Plan** or **Baseline** (such as an overlap, low sleep pressure, or sleep deficit) that may trigger a **Proposal**.
+A detected conflict or physiological risk on the active **Sleep Plan** or **Habitual Schedule** (such as an overlap, low sleep pressure, or sleep deficit) that may trigger a **Proposal**.
 _Avoid_: Bug, warning, alert
 
 **UMP Kernel**:
@@ -107,11 +107,11 @@ Reserved exclusively for offline evaluation control groups: a reference plan tha
 _Avoid_: Habitual Schedule, default plan, routine schedule
 
 **Slow-Debt Recovery Curve**:
-The strictly causal 24 h moving average of the UMP **Sleep Debt** deviation from the well-rested level, written as a 24 h sliding mean of `d` minus `d0`, evaluated on a 15 min grid over [**Reference Time** - 48 h, **Reference Time** + **Planning Horizon**] with exact per-segment integration -- history and forked forward proposals meet at **Reference Time** with zero jump and zero future leakage.
+The strictly causal 24 h moving average of the UMP **Sleep Debt** deviation from the calibrated 16w/8s habitual cycle mean, evaluated on a 15 min grid over [**Reference Time** - 48 h, **Reference Time** + **Planning Horizon**] with exact per-segment integration -- history and forked forward proposals meet at **Reference Time** with zero jump and zero future leakage.
 _Avoid_: Sleep debt score, fatigue curve
 
 **ReserveScore**:
-The 0-100 display mapping of the **Slow-Debt Recovery Curve**, `100 * exp(-max(0, deviation) / D_4h)` with the analytic 4 h/night steady-state deviation `D_4h = (1 - d0) / 2` (about 0.3592). It reaches 100 under a well-rested **Habitual Schedule** and is an explicit display engineering boundary, not a clinical measure.
+The 0-100 display mapping of the **Slow-Debt Recovery Curve**, `100 * exp(-max(0, deviation) / D_4h)` with the analytic 4 h/night steady-state deviation `D_4h = (1 - d_sleep) / 6` (about 0.342712). It reaches 100 under a well-rested **Habitual Schedule** and is an explicit display engineering boundary, not a clinical measure.
 _Avoid_: Fitness score, readiness score
 
 **Composite Phase Deviation**:

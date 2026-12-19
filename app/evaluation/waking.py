@@ -54,8 +54,8 @@ def local_daytime_spans(start, end, home_timezone, events, scan_step_minutes=15)
     The window follows the crew's local clock at each instant (declared
     location events with the home timezone as fallback), so a transmeridian
     trip moves the window with the crew instead of pinning it to one wall.
-    Scanned on a 15 min raster (offset changes land on timezone boundaries
-    in practice; the raster keeps the cost bounded and the result merged).
+    Split at local daytime boundaries and location-event boundaries, with a
+    15-minute scan for timezone offset transitions.
     """
     step = timedelta(minutes=scan_step_minutes)
     pieces = []
@@ -65,6 +65,17 @@ def local_daytime_spans(start, end, home_timezone, events, scan_step_minutes=15)
         local = cursor.astimezone(ZoneInfo(zone))
         hour = local.hour + local.minute / 60.0 + local.second / 3600.0
         boundary = min(cursor + step, end)
+        for target_hour in (W_LOCAL_DAY_START_HOUR, W_LOCAL_DAY_END_HOUR):
+            target = local.replace(hour=int(target_hour), minute=0, second=0, microsecond=0)
+            if target <= local:
+                target += timedelta(days=1)
+            boundary = min(boundary, target.astimezone(cursor.tzinfo))
+        for event in events:
+            if event.get('kind') in LOCATION_EVENT_KINDS:
+                for key in ('start_utc', 'end_utc'):
+                    event_time = dt(event[key])
+                    if cursor < event_time < boundary:
+                        boundary = event_time
         if W_LOCAL_DAY_START_HOUR <= hour < W_LOCAL_DAY_END_HOUR:
             pieces.append((cursor, boundary))
         cursor = boundary
@@ -146,17 +157,15 @@ def waking_quality(trajectory, phase_track, *, start, end, home_timezone, events
         if rt > PVT_IMPAIRMENT_RT_MS:
             exceedance_hours += duration_hours
             auc += duration_hours * (rt - PVT_IMPAIRMENT_RT_MS)
-        zone = local_timezone_at(events, midpoint, home_timezone)
-        local = midpoint.astimezone(ZoneInfo(zone))
-        hour = local.hour + local.minute / 60.0 + local.second / 3600.0
-        if W_LOCAL_DAY_START_HOUR <= hour < W_LOCAL_DAY_END_HOUR:
-            w_eff += duration_hours * min(1.0, max(
+        daytime_piece_hours = _overlap_hours([(piece_start, piece_end)], daytime)
+        if daytime_piece_hours:
+            w_eff += daytime_piece_hours * min(1.0, max(
                 0.0, (PVT_IMPAIRMENT_RT_MS - rt)
                 / (PVT_IMPAIRMENT_RT_MS - RT_RESTED_MS)))
 
     daytime_hours = sum((b - a).total_seconds() for a, b in daytime) / 3600.0
     covered_daytime = _overlap_hours(awake, daytime)
-    flexible_overlap = _overlap_hours(awake, merge(flexible_commitments))
+    flexible_overlap = _overlap_hours(sleep_spans, merge(flexible_commitments))
     habit_spans = habit_sleep_spans(habit_profile, home_timezone, start, end)
     deviation = _symmetric_difference_hours(merge(sleep_spans), merge(habit_spans))
 

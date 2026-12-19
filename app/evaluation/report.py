@@ -29,12 +29,12 @@ class ValidityGate:
     ``criteria`` booleans (all must hold for ``passed``):
 
     - ``hard_constraints``: zero overlap between candidate sleep blocks and
-      Duty / fixed Commitments (and no block-block overlap);
+      Duty / fixed Commitments (block-block overlap is rejected as input);
     - ``sol_hard_gate``: every block's predicted SOL <= 30 min (Ohayon 2017);
     - ``sol_eq18_min_duration``: zsab144 Eq 18 (SOL >= 15 min requires
       planned >= 1.0 h);
     - ``main_sleep_eq17_spontaneous``: main-sleep blocks satisfy zsab144
-      Eq 17 (planned <= spontaneous duration);
+      Eq 17 (planned <= spontaneous duration plus one minute rounding tolerance);
     - ``main_sleep_sleep_efficiency``: main-sleep blocks reach NSF adult
       SE >= 85% with SOL deducted at most once;
     - ``nap_inertia_buffer``: strategic naps keep the 15 min post-wake
@@ -89,7 +89,7 @@ class BlockDiagnostics:
 class RecoveryCurve:
     """Causal 24 h slow-debt deviation curve on a 15 min grid.
 
-    ``d_bar`` is ``mean(d over [t-24h, t]) - d0`` integrated exactly per
+    ``d_bar`` is ``mean(d over [t-24h, t]) - habitual cycle mean`` integrated exactly per
     segment from the UMP kernel's analytic evolution (no Riemann sum). The
     grid spans ``[t0 - 48h, t0 + horizon]`` so the history and the forked
     forward proposals meet at t0 with zero jump. ``reserve_score`` is the
@@ -171,8 +171,8 @@ class WakingQuality:
        AUC (ms*h) of ``max(0, RT(t) - 340)`` over M;
     3. ``pvt_mean_rt_ms`` / ``pvt_p95_rt_ms`` / ``pvt_max_rt_ms`` and the
        Basner & Dinges (2011) response speed ``mean_reciprocal_rt_per_s``
-       (mean of 1000/RT);
-    4. life compatibility: flexible Commitment overlap, Habit deviation and
+       (duration-weighted mean of 1000/RT over M, a continuous-time adaptation);
+    4. life compatibility: planned sleep overlap with flexible Commitments, Habit deviation and
        local daytime coverage of the pre-fixed local activity window.
 
     ``w_eff`` integrates the pre-fixed local daytime kernel ``w_local``

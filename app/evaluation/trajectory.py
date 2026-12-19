@@ -26,7 +26,7 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from app.contracts.time import dt, interval, merge
-from app.sleep_model.literature import (D0, D_SLEEP_ASYMPTOTE_BPRIME, MODE_BPRIME,
+from app.sleep_model.literature import (D_MEAN_HABITUAL_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME, MODE_BPRIME,
                                         SLEEP_DEBT_FLOOR, UMP_PARAMETERS,
                                         advance_ump, alertness_impairment,
                                         initial_ump_state, local_clock_hours)
@@ -214,7 +214,7 @@ class Trajectory:
                 math.exp(-(a - start).total_seconds() / 3600.0 / _TAU_LA)
                 - math.exp(-(b - start).total_seconds() / 3600.0 / _TAU_LA))
         if d_start <= SLEEP_DEBT_FLOOR:
-            return SLEEP_DEBT_FLOOR * (b - a)
+            return SLEEP_DEBT_FLOOR * (b - a).total_seconds() / 3600.0
         crossing = -_TAU_LA * math.log((SLEEP_DEBT_FLOOR - D_SLEEP_ASYMPTOTE_BPRIME)
                                        / (d_start - D_SLEEP_ASYMPTOTE_BPRIME))
         split = start + timedelta(hours=crossing)
@@ -247,9 +247,10 @@ class Trajectory:
         return total
 
     def d_bar(self, instant, window_hours=24.0):
-        """Causal 24 h slow-debt deviation: mean(d over [t-w, t]) - d0."""
+        """Causal slow-debt deviation from the calibrated habitual cycle mean."""
         start = instant - timedelta(hours=window_hours)
-        return self.debt_integral(start, instant) / window_hours - D0
+        deviation = self.debt_integral(start, instant) / window_hours - D_MEAN_HABITUAL_BPRIME
+        return 0.0 if abs(deviation) < 1e-15 else deviation
 
 
 class PhaseTrack:

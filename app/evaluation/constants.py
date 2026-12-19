@@ -13,7 +13,7 @@ Every number in this module is exactly one of two things, mirroring
 
 No other magic numbers exist in this package.
 """
-from app.sleep_model.literature import D0, MODE_BPRIME  # noqa: F401  (re-exported)
+from app.sleep_model.literature import D0, MODE_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # Primary-source physiological constants
@@ -48,9 +48,9 @@ EQ18_MIN_PLAN_HOURS = 1.0
 
 #: zsab144 Equation (17) hard constraint: planned sleep duration must not
 #: exceed the model-predicted maximum spontaneous sleep duration
-#: (``planned_hours <= spontaneous_duration_hours``). No numeric constant:
-#: the comparison itself is the constraint, evaluated through the public
-#: ``spontaneous_sleep_duration_hours`` kernel (Eq 3, zsaa263).
+#: Allow one minute for the 36-second residual caused by the published
+#: one-decimal A_sd = 211.6 ms (7.990 h versus 8 h).
+EQ17_ROUNDING_TOLERANCE_HOURS = 1.0 / 60.0
 
 #: Adult sleep-efficiency lower bound, Ohayon et al. 2017 NSF consensus
 #: (SE = TST/TIB >= 85%). Layer 2 deducts SOL at most once:
@@ -73,25 +73,15 @@ INERTIA_BUFFER_HOURS = 15.0 / 60.0
 
 #: Well-rested initial sleep debt of the UMP kernel, d0 = L0/U = 140/497
 #: (re-exported from ``app.sleep_model.literature``).
-D0 = D0
-
-#: Analytic MODE_BPRIME 4 h/night steady-state slow-debt deviation. At any
-#: fixed point the exact 24 h cycle mean of ``d`` is
-#: ``(wake_hours + sleep_hours * d_sleep) / 24`` with the plan-B' asymptote
-#: ``d_sleep = 3*d0 - 2``; for 20 h wake / 4 h sleep this is
-#: ``(20 + 4*(3*d0 - 2))/24 - d0 = (1 - d0)/2 ~= 0.3592``. This is the
-#: ReserveScore normalization scale.
-D_4H = (1.0 - D0) / 2.0
+#: Difference of the exact 20w/4s and 16w/8s cycle means. This generalizes
+#: (1-d0)/2, the special case when d_sleep = 3*d0-2.
+D_4H = (1.0 - D_SLEEP_ASYMPTOTE_BPRIME) / 6.0
 
 #: Well-rested Habitual Schedule waking mean PVT RT (ms) under MODE_BPRIME:
 #: the exact analytic time-average of ``P = S + kappa*C`` over the 16 h-wake
 #: span of the 8 h/night (16w/8s) plan-B' cycle fixed point. Design anchor
-#: 226.9 ms; the exact analytic derivation from the locked kernel gives
-#: ~227.5 ms (the difference is the integration convention of a display
-#: normalization and is immaterial for the clip below). Recorded as a display
-#: engineering boundary; ``tests`` pin it to the kernel derivation within
-#: 2 ms.
-RT_RESTED_MS = 226.9
+#: approximately 261.14 ms, using the calibrated circadian origin.
+RT_RESTED_MS = 261.14
 
 # ---------------------------------------------------------------------------
 # Display-engineering boundaries

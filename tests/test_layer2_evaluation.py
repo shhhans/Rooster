@@ -6,14 +6,7 @@ The fixtures replay documented Layer 1 conventions: observed nights are
 reported as ``sleep_actual`` episodes, and the Layer 2 replay anchors the
 UMP kernel (``MODE_BPRIME``) on the profile's habit-cycle fixed point.
 
-Documented model property (see the habitual-invariance test and ADR-0002):
-at the 16 h-wake/8 h-sleep plan-B' cycle fixed point, the zsaa263 Eq (3)
-spontaneous duration from a 23:00 onset is ~6.1 h, so the canonical
-monophasic 8 h habitual night is flagged by the main-sleep criteria
-(zsab144 Eq 17 / NSF SE). The invariance invariants (D_bar == 0,
-ReserveScore == 100, zero supra-340 ms waking, legality) hold exactly; the
-physiological main-sleep flags are asserted separately as the documented
-behavior of the strict gate.
+The calibrated 16w/8s habitual schedule passes the validity gate.
 """
 from datetime import datetime, timedelta, timezone
 import math
@@ -23,7 +16,7 @@ import pytest
 from app.contracts.time import dt
 from app.evaluation import (D0, D_4H, PVT_IMPAIRMENT_RT_MS, RT_RESTED_MS,
                             compare_sleep_plans, evaluate_sleep_plan)
-from app.sleep_model.literature import (HARMONIC_AMPLITUDES, MODE_BPRIME,
+from app.sleep_model.literature import (HARMONIC_AMPLITUDES, MODE_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME, D_MEAN_HABITUAL_BPRIME,
                                         UMP_PARAMETERS, advance_ump,
                                         initial_ump_state)
 
@@ -83,8 +76,8 @@ def exact_cycle_mean(state, wake_hours=16.0, sleep_hours=8.0):
     d_wake_start = state[1]
     d_bed = advance_ump(state, wake_hours, asleep=False, mode=MODE_BPRIME)[1]
     wake_integral = wake_hours - (1.0 - d_wake_start) * tau * (1.0 - math.exp(-wake_hours / tau))
-    sleep_integral = (sleep_hours * (3.0 * D0 - 2.0)
-                      + (d_bed - (3.0 * D0 - 2.0)) * tau * (1.0 - math.exp(-sleep_hours / tau)))
+    sleep_integral = (sleep_hours * D_SLEEP_ASYMPTOTE_BPRIME
+                      + (d_bed - D_SLEEP_ASYMPTOTE_BPRIME) * tau * (1.0 - math.exp(-sleep_hours / tau)))
     return (wake_integral + sleep_integral) / 24.0
 
 
@@ -96,12 +89,12 @@ def test_habitual_schedule_invariance():
     report = evaluate_sleep_plan(habit_snapshot(), night_blocks(),
                                  reference_time_utc=iso(T0), horizon_hours=HORIZON)
     curve = report.recovery_curve
-    # The exact 16w/8s plan-B' cycle averages to d0 on every causal 24 h
+    # The exact 16w/8s plan-B' cycle averages to its calibrated mean on every causal 24 h
     # window: D_bar is zero to float precision, hence ReserveScore == 100.
     assert max(abs(value) for value in curve.d_bar) < 1e-12
     assert curve.d_bar_end == pytest.approx(0.0, abs=1e-12)
     for score in curve.reserve_score:
-        assert score == pytest.approx(100.0, abs=1e-9)
+        assert score == 100.0
     # Waking quality: a well-rested habitual day never crosses 340 ms.
     quality = report.waking_quality
     assert quality.supra_exceedance_hours == 0.0
@@ -113,34 +106,21 @@ def test_habitual_schedule_invariance():
     assert quality.non_duty_awake_hours == pytest.approx(5 * 16.0)
     # Internal-phase alignment: no travel, no shift, CPD ~ 0.
     assert report.circadian_alignment.max_cpd_hours < 1e-3
-    # Legality: no duty, no commitments -- the hard constraints hold and the
-    # habitual onset sits in the NSF optimal band. The physiological
-    # main-sleep criteria flag the canonical 8 h night (see the module
-    # docstring and test_monophasic_eight_hour_night_is_flagged_by_eq17):
-    # this is the documented zsaa263 Eq (3) property of the B' fixed point,
-    # not an invariance violation.
+    assert report.validity_gate.passed is True
     assert report.validity_gate.criteria['hard_constraints'] is True
     block = report.per_block_diagnostics[0]
     assert block.sol_minutes < 15.0 and block.sol_optimal is True
     assert block.inertia_buffer_ok is True
-    assert isinstance(block.cliff_margin_hours, float)
+    assert block.cliff_margin_hours > 0
+    assert block.sleep_efficiency >= 0.85
 
 
-def test_monophasic_eight_hour_night_is_flagged_by_eq17():
-    """Documented strict-gate behavior: at the B' fixed point the Eq (3)
-    spontaneous duration from a 23:00 onset is ~6.1 h, so the canonical
-    contiguous 8 h habitual night over-promises (zsab144 Eq 17) and realizes
-    SE = (8 - SOL)/8 capped at the spontaneous duration (~76%), below the
-    NSF adult 85% bound. The gate flags exactly these two criteria."""
+def test_monophasic_eight_hour_night_passes_eq17():
     report = evaluate_sleep_plan(habit_snapshot(), night_blocks(),
                                  reference_time_utc=iso(T0), horizon_hours=HORIZON)
-    assert report.validity_gate.criteria['main_sleep_eq17_spontaneous'] is False
-    assert report.validity_gate.criteria['main_sleep_sleep_efficiency'] is False
-    assert set(failure_codes(report)) == {'eq17_planned_exceeds_spontaneous',
-                                          'sleep_efficiency_below_85'}
+    assert report.validity_gate.passed is True
     block = report.per_block_diagnostics[0]
-    assert block.spontaneous_duration_hours == pytest.approx(6.1, abs=0.1)
-    assert block.unfilled_plan_hours == pytest.approx(1.9, abs=0.1)
+    assert block.spontaneous_duration_hours == pytest.approx(7.990, abs=0.005)
     # SOL is deducted at most once: realized == min(planned - SOL, natural).
     realized = max(0.0, min(block.planned_hours - block.sol_minutes / 60.0,
                             block.spontaneous_duration_hours))
@@ -318,8 +298,8 @@ def test_hard_overlap_with_fixed_commitment_fails():
 
 def test_flexible_commitment_never_fails_hard_constraints():
     flexible = {'id': 'c2', 'kind': 'commitment', 'locked': False,
-                'start_utc': iso(T0 + timedelta(hours=6)),
-                'end_utc': iso(T0 + timedelta(hours=10)), 'timezone': 'UTC'}
+                'start_utc': iso(T0 + timedelta(hours=18)),
+                'end_utc': iso(T0 + timedelta(hours=22)), 'timezone': 'UTC'}
     report = evaluate_sleep_plan(habit_snapshot(extra_events=[flexible]), night_blocks(count=1),
                                  reference_time_utc=iso(T0), horizon_hours=48.0)
     assert report.validity_gate.criteria['hard_constraints'] is True
@@ -327,16 +307,15 @@ def test_flexible_commitment_never_fails_hard_constraints():
 
 
 def test_sol_above_hard_gate_fails():
-    """A person sleeping 16 h into the reference time still carries a very
-    low S at a 13:00 onset: predicted SOL ~35 min breaches the Ohayon 2017
-    30 min hard gate (and Eq 18) on the nap track."""
+    """A long preceding sleep can put a nap above the SOL hard gate."""
+    t0 = T0.replace(hour=15)
     recovery = [{'id': 'rec-sleep', 'kind': 'sleep_actual', 'source': 'synthetic_observation',
-                 'start_utc': iso(T0 - timedelta(hours=16)), 'end_utc': iso(T0),
+                 'start_utc': iso(t0 - timedelta(hours=16)), 'end_utc': iso(t0),
                  'timezone': 'UTC'}]
-    report = evaluate_sleep_plan(habit_snapshot(extra_events=recovery),
-                                 [{'id': 'nap', 'start_utc': iso(T0 + timedelta(hours=6)),
-                                   'end_utc': iso(T0 + timedelta(hours=6.5))}],
-                                 reference_time_utc=iso(T0), horizon_hours=48.0)
+    report = evaluate_sleep_plan(habit_snapshot(t0=t0, extra_events=recovery),
+                                 [{'id': 'nap', 'start_utc': iso(t0),
+                                   'end_utc': iso(t0 + timedelta(hours=0.5))}],
+                                 reference_time_utc=iso(t0), horizon_hours=48.0)
     block = report.per_block_diagnostics[0]
     assert block.track == 'strategic_nap'
     assert block.sol_minutes > 30.0
@@ -344,12 +323,13 @@ def test_sol_above_hard_gate_fails():
 
 
 def test_eq18_requires_one_hour_plan_when_sol_is_resisted():
-    """A 30 min nap at the 20:30 wake-maintenance edge predicts SOL ~15.6 min:
-    SOL >= 15 min with planned < 1.0 h fails zsab144 Eq 18 -- and nothing else
-    (the hard gate and nap track do not fire)."""
-    report = evaluate_sleep_plan(habit_snapshot(),
-                                 [{'id': 'nap', 'start_utc': iso(T0 + timedelta(hours=13.5)),
-                                   'end_utc': iso(T0 + timedelta(hours=14.0))}],
+    """A short nap with SOL between 15 and 30 minutes fails Eq 18."""
+    recovery = [{'id': 'rec-sleep', 'kind': 'sleep_actual', 'source': 'synthetic_observation',
+                 'start_utc': iso(T0 - timedelta(hours=12)), 'end_utc': iso(T0),
+                 'timezone': 'UTC'}]
+    report = evaluate_sleep_plan(habit_snapshot(extra_events=recovery),
+                                 [{'id': 'nap', 'start_utc': iso(T0 + timedelta(hours=6)),
+                                   'end_utc': iso(T0 + timedelta(hours=6.5))}],
                                  reference_time_utc=iso(T0), horizon_hours=48.0)
     block = report.per_block_diagnostics[0]
     assert block.track == 'strategic_nap'
@@ -437,13 +417,11 @@ def test_eq17_planned_exceeding_spontaneous_fails_main_sleep():
 
 
 def test_sleep_efficiency_boundary_deducts_sol_exactly_once():
-    """A 1.5 h main sleep at 19:00 (SOL ~18.8 min, spontaneous ~5.9 h)
-    realizes (1.5 - SOL) h with natural sleep not binding: SE ~79% fails
-    only the NSF efficiency criterion -- proving SOL was deducted once (a
-    double deduction would also shift Eq 17, which passes here)."""
+    """A 1.4 h main sleep at 19:00 fails the efficiency criterion while
+    spontaneous duration is not binding, with SOL deducted exactly once."""
     report = evaluate_sleep_plan(habit_snapshot(),
                                  [{'id': 'main', 'start_utc': iso(T0 + timedelta(hours=12)),
-                                   'end_utc': iso(T0 + timedelta(hours=13.5))}],
+                                   'end_utc': iso(T0 + timedelta(hours=13.4))}],
                                  reference_time_utc=iso(T0), horizon_hours=48.0)
     block = report.per_block_diagnostics[0]
     assert block.track == 'main_sleep'
@@ -458,6 +436,10 @@ def test_sleep_efficiency_boundary_deducts_sol_exactly_once():
 
 
 def test_input_validation_rejects_invalid_candidates():
+    for invalid_id in (None, '', '   ', 123):
+        with pytest.raises(ValueError, match='id'):
+            evaluate_sleep_plan(habit_snapshot(), [dict(night_blocks(count=1)[0], id=invalid_id)],
+                                reference_time_utc=iso(T0), horizon_hours=48.0)
     with pytest.raises(ValueError, match='precedes the snapshot knowledge cutoff'):
         evaluate_sleep_plan(habit_snapshot(), night_blocks(),
                             reference_time_utc=iso(T0 - timedelta(hours=1)))
@@ -477,6 +459,39 @@ def test_input_validation_rejects_invalid_candidates():
     with pytest.raises(ValueError, match='positive'):
         evaluate_sleep_plan(habit_snapshot(), [], reference_time_utc=iso(T0),
                             horizon_hours=0.0)
+
+
+def test_cliff_margin_changes_continuously_across_midnight():
+    margins = []
+    for hours in (13.0, 15.0, 16.0, 18.0):
+        block = night_blocks(count=1, start_hour=hours, duration=2.0)
+        report = evaluate_sleep_plan(habit_snapshot(), block, reference_time_utc=iso(T0),
+                                     horizon_hours=48.0)
+        margins.append(report.per_block_diagnostics[0].cliff_margin_hours)
+    assert margins[0] < 0 < margins[-1]
+    assert all(b - a == pytest.approx(expected, abs=0.2)
+               for a, b, expected in zip(margins, margins[1:], (2.0, 1.0, 2.0)))
+
+
+def test_flexible_commitment_counts_sleep_conflict_only():
+    flexible = {'id': 'flex', 'kind': 'commitment', 'locked': False,
+                'start_utc': iso(T0 + timedelta(hours=14)),
+                'end_utc': iso(T0 + timedelta(hours=18)), 'timezone': 'UTC'}
+    report = evaluate_sleep_plan(habit_snapshot(extra_events=[flexible]), night_blocks(count=1),
+                                 reference_time_utc=iso(T0), horizon_hours=48.0)
+    assert report.validity_gate.passed is True
+    assert report.waking_quality.flexible_commitment_overlap_hours == pytest.approx(2.0)
+
+
+def test_daytime_weighting_matches_coverage_across_boundary():
+    t0 = T0 + timedelta(hours=15, minutes=53)
+    report = evaluate_sleep_plan(habit_snapshot(t0=t0), [], reference_time_utc=iso(t0),
+                                 horizon_hours=0.25, grid_step_hours=0.25)
+    quality = report.waking_quality
+    sample = quality.awake_rt_samples[0]
+    weight = min(1.0, max(0.0, (340.0 - sample.rt_ms) / (340.0 - RT_RESTED_MS)))
+    assert quality.local_daytime_coverage_hours == pytest.approx(7.0 / 60.0)
+    assert quality.w_eff == pytest.approx(quality.local_daytime_coverage_hours * weight)
 
 
 # ---------------------------------------------------------------------------
@@ -558,26 +573,24 @@ def test_compare_returns_none_when_awake_sets_disjoint():
 def test_rt_rested_anchor_matches_kernel_derivation():
     """RT_rested is the well-rested Habitual Schedule waking mean under
     MODE_BPRIME: the exact analytic mean of P = S + kappa*C over the 16 h
-    wake span of the 16w/8s plan-B' cycle fixed point (~227.5 ms; the pinned
-    display anchor 226.9 ms agrees within the integration convention)."""
+    wake span of the calibrated 16w/8s plan-B' cycle fixed point."""
     state = converged_cycle_state()
     mean_S = UMP_PARAMETERS['U'] - (UMP_PARAMETERS['U'] - state[0]) \
         * (UMP_PARAMETERS['tau_w'] / 16.0) * (1.0 - math.exp(-16.0 / UMP_PARAMETERS['tau_w']))
     mean_C = sum(amplitude * (24.0 / (2.0 * math.pi * harmonic * 16.0))
-                 * (math.cos(harmonic * 2.0 * math.pi * 7.5 / 24.0)
-                    - math.cos(harmonic * 2.0 * math.pi * 23.5 / 24.0))
+                 * (math.cos(harmonic * 2.0 * math.pi * 4.5 / 24.0)
+                    - math.cos(harmonic * 2.0 * math.pi * 20.5 / 24.0))
                  for harmonic, amplitude in enumerate(HARMONIC_AMPLITUDES, 1))
     derived = mean_S + UMP_PARAMETERS['kappa'] * mean_C
     assert abs(derived - RT_RESTED_MS) <= 2.0
 
 
 def test_d_4h_matches_analytic_four_hour_steady_state():
-    """D_4h = (1 - d0)/2 is the exact 24 h cycle-mean deviation of the
-    MODE_BPRIME 4 h/night steady state from the well-rested level d0."""
+    """D_4h is the cycle-mean deviation from the 16w/8s habitual mean."""
     state = converged_cycle_state(wake_hours=20.0, sleep_hours=4.0)
-    deviation = exact_cycle_mean(state, wake_hours=20.0, sleep_hours=4.0) - D0
+    deviation = exact_cycle_mean(state, wake_hours=20.0, sleep_hours=4.0) - D_MEAN_HABITUAL_BPRIME
     assert deviation == pytest.approx(D_4H, abs=1e-12)
-    assert D_4H == pytest.approx(0.3592, abs=1e-4)
+    assert D_4H == pytest.approx(0.342712, abs=1e-5)
 
 
 # ---------------------------------------------------------------------------

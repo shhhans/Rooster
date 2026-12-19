@@ -3,13 +3,13 @@
 We separate Rooster's computation into three strictly one-way layers instead of mixing biological equations, subjective penalties, and search heuristics in the same modules:
 
 1. **Physiology Model**: Pure objective state simulation from history and planned inputs (sleep pressure, circadian phase/amplitude, melatonin, sleep inertia, and **Sleep Feasibility**), with zero subjective weights, utility penalties, or duty-alertness loss terms.
-2. **Outcome Metrics**: Transparent, uncombined per-dimension measurements computed from the physiology trace and **Timeline**—off-duty awake energy/duration, sleep quality and integrity, circadian recovery speed, and deviation from **Habit** / **Commitment**s—alongside per-dimension deltas against the user's **Baseline**.
+2. **Outcome Metrics**: Transparent, uncombined per-dimension measurements computed from the physiology trace and **Timeline**—off-duty awake energy/duration, sleep quality and integrity, circadian recovery speed, and deviation from **Habit** / **Commitment**s—alongside per-dimension deltas against the user's **Habitual Schedule**.
 3. **Policy / Agent**: Consumes the **Validity** gate (hard constraints + **Sleep Feasibility**) and the multi-dimensional **Efficacy** deltas to make and explain trade-offs, rather than relying on a single black-box scalar utility score.
 
 ## Consequences
 
 - The physiology model can be calibrated and verified independently against sleep-science literature without planning heuristics distorting its outputs.
-- Schedule verification uses a binary **Validity** gate plus transparent multi-dimensional deltas vs. **Baseline** (allowing clear Pareto wins and explicit surfacing of trade-offs) instead of brittle magic weights.
+- Schedule verification uses a binary **Validity** gate plus transparent multi-dimensional deltas vs. **Habitual Schedule** (allowing clear Pareto wins and explicit surfacing of trade-offs) instead of brittle magic weights.
 - Existing coupled scoring paths (`physiological_loss` integrated over `duty` spans, `utility = 100 * (1 - total)` in `engine.py`, and `S`-only `sleep_feasibility.py`) are treated as legacy debt to be migrated to this boundary.
 
 ## Layer 2 facade (Route 2, slice 1A): strict gate, causal recovery curve, waking quality
@@ -28,10 +28,10 @@ analytic kernel over a sleep mask that fills unobserved history with the profile
 reports subtract habit sleep where they contradict it. The replay is anchored on the habit-cycle
 fixed point (converged via `advance_ump`) at the last habitual wake boundary one `tau_la` (7 d) --
 the kernel's memory horizon -- before the reference time, so a well-rested **Habitual Schedule**
-reproduces the exact plan-B' cycle and every causal 24 h average of `d` equals `d0` to float
-precision (`|D_bar| < 1e-12`; the exact fixed-point identity gives the cycle mean
-`(wake_hours + sleep_hours * d_sleep) / 24` with `d_sleep = 3*d0 - 2`, which is `d0` exactly for the
-monophasic 16 h-wake / 8 h-sleep cycle). The evaluator requires the snapshot's observed sleep
+reproduces the exact plan-B' cycle and every causal 24 h average of `d` equals the calibrated
+16w/8s mean `D_MEAN_HABITUAL_BPRIME` (about 0.31457595), giving `|D_bar| < 1e-12`.
+The instantaneous endpoint deviation instead uses `d(t_end) - d0`, with `d0 = 140/497`.
+The evaluator requires the snapshot's observed sleep
 history to reach at least 24 h before the reference time so the causal window at t0 is grounded in
 real history; the curve spans `[t0 - 48 h, t0 + horizon]` with exact per-segment analytic
 integration (never a Riemann sum), and forks meet at t0 with a zero jump.
@@ -43,16 +43,16 @@ integration (never a Riemann sum), and forks meet at t0 with a zero jump.
 | PVT mean RT impairment threshold (0.06% BAC) | `340 ms` (about 19 h continuous wake; 2x crash risk) | Vital-Lopez, Balkin & Reifman 2021b, *Sleep* 44(11):zsab144 (UMP lineage: Ramakrishnan et al. 2016b, *Sleep* 39(1)) |
 | SOL hard gate / optimal band (adult) | `30 min` hard, `15 min` optimal | Ohayon et al. 2017, NSF sleep-quality recommendations, *Sleep Health* 3(1) |
 | Hard-gate placement rationale | The zsaa263 SOL model carries a 4.0 min mean (5.4 min global) RMSE, so the hard gate sits at 30 min -- not at the 15 min optimal edge -- because a 15/15.5 min hard split lacks statistical resolution | Vital-Lopez et al. 2021a, *Sleep* 44(5):zsaa263 |
-| Eq 17 (main sleep) | `planned_hours <= spontaneous_duration_hours` (the plan must not exceed the model-predicted maximum spontaneous sleep duration) | zsab144, Eq (17) hard constraint; duration equation Eq (3) of zsaa263 |
+| Eq 17 (main sleep) | `planned_hours <= spontaneous_duration_hours + 1/60 h` | zsab144, Eq (17); the one-minute tolerance absorbs the 36-second residual from published `A_sd = 211.6 ms` (7.990 h vs 8 h) |
 | Eq 18 (high-latency minimum) | `SOL >= 15 min => planned_hours >= 1.0 h` | zsab144, Eq (18) hard constraint |
 | Adult sleep efficiency | `SE >= 85%`, with SOL deducted at most once (`realized = max(0, min(planned - SOL, spontaneous))`) | Ohayon et al. 2017 NSF |
-| PVT response speed | mean of `1000 / RT` (s^-1) alongside mean/P95/peak RT | Basner & Dinges 2011, *Sleep* 34(5) |
+| PVT response speed | duration-weighted mean of `1000 / RT(t)` (s^-1) over M, a continuous-time adaptation | Basner & Dinges 2011, *Sleep* 34(5) |
 | Strategic-nap opportunity bound + inertia buffer | planned nap `<= 40 min` plus a `15 min` post-wake buffer before **Duty** / fixed **Commitment**s | Rosekind et al. 1994 (NASA TM-108839), 1995 (*J Sleep Res* 4(S2)) |
 | Circadian misalignment metric | internal-phase Composite Phase Deviation (daily displacement + day-to-day jump) computed directly on Layer 1's `delta_phi(t)` | Fischer, Vetter & Roenneberg 2016, *Sci Rep* 6:38601 |
 | Multidimensional sleep-health framing | outcome dimensions reported separately (no single utility scalar) | Buysse 2014, *Sleep* 37(1) (RU-SATED) |
-| Well-rested slow-debt level | `d0 = L0/U = 140/497` with the plan-B' asymptote `d_sleep = 3*d0 - 2` (ADR-0003, locked) | Ramakrishnan et al. 2016b Table S2 + ADR-0003 decision |
-| 4 h/night steady-state deviation | `D_4h = (1 - d0)/2 ~= 0.3592`, the exact 24 h cycle-mean deviation of the MODE_BPRIME 20w/4s fixed point | analytic (verified against the kernel's closed-form cycle integrals in tests) |
-| Well-rested waking mean RT | `RT_rested`: the analytic time-average of `P = S + kappa*C` over the 16 h wake span of the 16w/8s plan-B' fixed point (exact derivation ~227.5 ms; the pinned display anchor 226.9 ms agrees within the integration convention) | derived from the locked kernel (pinned in tests within 2 ms) |
+| Well-rested slow-debt level | `d0 = 140/497`, `d_sleep = -1.05627216`, habitual cycle mean `0.31457595` | calibrated Layer 1, ADR-0003 |
+| 4 h/night steady-state deviation | `D_4h = (1 - d_sleep)/6 ~= 0.342712`, the difference between 20w/4s and 16w/8s cycle means | analytic; generalizes `(1-d0)/2`, the special case `d_sleep = 3*d0-2` |
+| Well-rested waking mean RT | `RT_rested = 261.14 ms`, analytic 07:00–23:00 mean of `P = S + kappa*C` | calibrated MODE_BPRIME, circadian origin 5.0 h |
 
 ### Display engineering boundaries (never mixed with the constants above)
 
@@ -73,15 +73,20 @@ integration (never a Riemann sum), and forks meet at t0 with a zero jump.
 
 ### Documented interaction of Eq 17 with the plan-B' fixed point
 
-At the 16 h-wake / 8 h-sleep plan-B' cycle fixed point, the zsaa263 Eq (3) spontaneous duration
-from a 23:00 onset is ~6.1 h (the same arithmetic that makes the cycle mean exactly `d0`). A
-contiguous monophasic 8 h habitual night therefore over-promises against Eq 17 and realizes
-`SE = (8 - SOL)/8` capped at the spontaneous duration (~76%), below the NSF 85% bound: the strict
-gate flags the canonical monophasic 8 h night's physiological criteria (while the legality
-criterion and every recovery-curve invariant hold exactly). This is a property of the locked Layer
-1 equations, surfaced honestly by the gate rather than tuned away; sleep schedules that pass Eq 17
-at a given bedtime are shorter than the nominal 8 h reference, and the deviation shows up in the
-`D_bar`/`ReserveScore` display as the chronic offset it is.
+At the calibrated 16w/8s fixed point, a 23:00 onset has approximately 11.7 min SOL,
+7.990 h spontaneous duration, and 97.6% sleep efficiency. The one-minute Eq 17 tolerance
+allows the canonical 8 h night to pass; substantially over-long sleeps still fail.
+
+The evaluator replays the public MODE_BPRIME kernel from a habitual-cycle fixed point,
+whereas `api.compute` initializes its UMP trace from the Layer 1 prior and its own history
+window. These distinct initialization and history conventions can yield different states;
+gate diagnostics and recovery metrics both use the same evaluator replay. `physiology_config`
+affects the `api.compute` circadian simulation and its phase track used by CPD and RT;
+the slow-debt replay retains the locked MODE_BPRIME constants. Flexible Commitment overlap
+is the duration of planned sleep intersecting flexible Commitments. For the calibrated
+canonical fixture at its first 23:00 onset, the Layer 1 trace predicts 7.988533872 h
+and the evaluator replay predicts 7.988533892 h of spontaneous sleep; differences can
+be larger when the available history or initialization differs.
 
 Out of scope for this slice (Ticket B): the Instinctive Sleeper generator
 (`simulate_instinctive_schedule`) and the realized-sleep sensitivity evaluation mode. The facade
