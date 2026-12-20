@@ -321,6 +321,7 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     kernel_label,
     latency_band,
     local_clock_hours,
+    phase_coordinates,
     sample_row_phase_offset,
     sleep_latency_minutes,
     sleep_termination_threshold_ms,

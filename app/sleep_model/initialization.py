@@ -6,25 +6,27 @@ from copy import deepcopy
 import numpy as np
 from .contracts import VERSION, digest
 from .normalize import dt, stamp
-from .simulation import simulate, habit_asleep
+from .simulation import simulate, _simulation_segments
 
 
 def _advance_prior_day(state, day_start, environment, profile, config):
     """One warm-up day, final state only -- no minute-grid output rows.
 
-    Bitwise-identical to ``simulate(state, day_start, day_start + 1 day, [],
-    environment, profile, config, history=True)``'s final state: the prior
-    day's light is piecewise constant per wall-clock hour (the synthetic UTC
-    frame starts on the hour and has no sub-hour event boundaries), so the
-    segment loop reduces to hourly steps. The per-minute rows the convergence
-    loop never reads (dense interpolant evaluation, ``stamp``/dict row
-    construction) are skipped, which is what makes the 30-120 day warm-up
+    Bitwise-identical final state to
+    ``simulate(state, day_start, day_start + 1 day, [], environment, profile,
+    config, history=True)``: both engines consume the same
+    :func:`app.sleep_model.simulation._simulation_segments` (window edges,
+    event boundaries and every involved timezone's wall-clock hour boundaries,
+    so :30/:45 UTC offsets are handled exactly like ``simulate`` does), run
+    the same ``circadian.integrate`` per segment and apply the same S / inertia
+    bookkeeping in the same order. Only the per-minute row construction the
+    convergence loop never reads (dense interpolant evaluation, ``stamp``/dict
+    row building) is skipped, which is what makes the 30-120 day warm-up
     roughly twice as fast; the returned day's trace is still produced by the
     full ``simulate``.
     """
-    from .circadian import integrate_end
+    from . import circadian
     from .homeostat import advance
-    from .light import light_at
     end = day_start + timedelta(days=1)
     S = float(state['S'])
     osc = np.array([state['x'], state['xc'], state['n']])
@@ -32,11 +34,8 @@ def _advance_prior_day(state, day_start, environment, profile, config):
     previous = bool(state.get('sleep_mode', False))
     episode_start = dt(state['current_episode_start_utc']) if state.get('current_episode_start_utc') else None
     last_wake = state.get('last_wake_utc')
-    left = day_start
-    while left < end:
-        right = min(left + timedelta(hours=1), end)
-        midpoint = left + (right-left)/2
-        asleep = habit_asleep(midpoint, profile)
+    for left, right, asleep, _source, light, _light_source in _simulation_segments(
+            day_start, end, [], environment, profile, config, history=True):
         if asleep and not previous:
             episode_start = left
         if previous and not asleep:
@@ -46,13 +45,11 @@ def _advance_prior_day(state, day_start, environment, profile, config):
             episode_start = None
         if asleep:
             I = 0.
-        light, _source = light_at(midpoint, asleep, environment, profile, config['light_factor'])
         duration = (right-left).total_seconds()/3600
-        osc = integrate_end(osc, duration, light, config)
+        osc, _values = circadian.integrate(osc, duration, light, config, dense=False)
         S = advance(S, duration, asleep, config['tau_w'], config['tau_s'])
         I = 0. if asleep else I*math.exp(-duration/config['inertia_hours'])
         previous = asleep
-        left = right
     return {'at_utc': stamp(end), 'S': S, 'x': float(osc[0]), 'xc': float(osc[1]),
             'n': float(osc[2]), 'inertia': I, 'sleep_mode': previous,
             'current_episode_start_utc': stamp(episode_start) if episode_start else None,
@@ -82,8 +79,9 @@ def prior(bed, wake, factor, step, rtol, atol, tau_w, tau_s, inertia_hours):
             break
     # The returned prior cycle is the final warm-up day's minute-grid trace,
     # produced by the full simulate over that day from its starting state --
-    # bitwise identical to the state-only fast pass above (same hourly
-    # segments, same solver runs), so callers see exactly the original cycle.
+    # bitwise identical to the state-only fast pass above (same segments via
+    # the shared _simulation_segments, same solver runs), so callers see
+    # exactly the original cycle.
     trace, _final = simulate(day_start_state, a, a+timedelta(days=1), [], environment,
                              profile, config, history=True)
     return trace, converged, day+1

@@ -17,6 +17,13 @@ bitwise-equivalence references kept in this module:
 The pipeline's per-row ``delta_phi`` annotation consumes the batch lookup
 through an explicitly precomputed ``orbit_hour``; the annotated rows must be
 identical to the scalar per-row path.
+
+Round-2 hardening (R1 review): the orbit-index registry is thread-safe under
+concurrent pipeline annotation; the warm-up fast path shares ``simulate``'s
+segment computation so fractional-hour timezones (e.g. ``Asia/Kolkata``)
+cannot drift; the batch lookup replicates the scalar ``argmin`` tie-break
+over all 1440 adjacent midpoints; and phase availability is judged by one
+shared ``ump.phase_coordinates`` predicate.
 """
 import math
 from datetime import datetime, timedelta, timezone
@@ -177,6 +184,31 @@ def test_batch_baseline_orbit_hours_boundary_and_wrap(baseline_23_7):
                                     for x, xc in probes]))
 
 
+def test_batch_baseline_orbit_hours_matches_scalar_on_all_adjacent_midpoints(baseline_23_7):
+    """Exhaustive midpoint regression for the cKDTree tie-break.
+
+    Every adjacent-sample midpoint is exactly equidistant to its two
+    neighbours; the scalar full-scan resolves the tie to the lower index
+    (``np.argmin`` first-index rule) and the batch path must replicate that
+    bitwise. A sampled stride (e.g. ``range(0, 1440, 97)``) can miss the tie
+    points entirely, so this probe covers all 1440 of them.
+    """
+    orbit = baseline_23_7.orbit
+    count = len(orbit)
+    mids = [((float(orbit[i][1]) + float(orbit[(i + 1) % count][1])) / 2.0,
+             (float(orbit[i][2]) + float(orbit[(i + 1) % count][2])) / 2.0)
+            for i in range(count)]
+    xs = np.array([m[0] for m in mids])
+    xcs = np.array([m[1] for m in mids])
+    batch = baseline_orbit_hours(xs, xcs, orbit)
+    reference = np.array([_reference_baseline_orbit_hour(x, xc, orbit)
+                          for x, xc in mids])
+    assert np.array_equal(batch, reference)
+    # The unchanged scalar path agrees with the reference too (sanity).
+    assert np.array_equal(np.array([_baseline_orbit_hour(x, xc, orbit)
+                                    for x, xc in mids]), reference)
+
+
 def test_batch_baseline_orbit_hours_rejects_bad_input(baseline_23_7):
     with pytest.raises(ValueError):
         baseline_orbit_hours(np.array([0.0]), np.array([0.0, 1.0]), baseline_23_7.orbit)
@@ -279,9 +311,133 @@ def test_entrained_baseline_matches_reference_prior_cycle():
 # Cache policy: high-churn (bed, wake, config) switching must not thrash.
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Cache policy: high-churn (bed, wake, config) switching must not thrash.
+# ---------------------------------------------------------------------------
+
+
 def test_entrained_baseline_cache_is_sized_for_multi_schedule_churn():
     info = entrainment._entrained_baseline.cache_info()
     assert info.maxsize >= 128
+
+
+# ---------------------------------------------------------------------------
+# Round-2 hardening: shared phase-availability predicate.
+# ---------------------------------------------------------------------------
+
+def test_phase_coordinates_is_the_single_availability_predicate():
+    from app.sleep_model.ump import PHASE_AMPLITUDE_FLOOR, phase_coordinates
+    assert PHASE_AMPLITUDE_FLOOR == 1e-3
+    assert phase_coordinates(0.5, -0.5) == (0.5, -0.5)
+    assert phase_coordinates(np.float64(0.5), np.float64(-0.5)) == (0.5, -0.5)
+    assert phase_coordinates(0, 0.5) == (0.0, 0.5)
+    # Missing, non-numeric, non-finite and sub-floor states are unavailable.
+    assert phase_coordinates(None, 0.5) is None
+    assert phase_coordinates('abc', 0.5) is None
+    assert phase_coordinates(float('nan'), 0.5) is None
+    assert phase_coordinates(float('inf'), 0.5) is None
+    assert phase_coordinates(0.0, 0.0) is None
+    assert phase_coordinates(5e-4, 0.0) is None
+    assert phase_coordinates(1e-3, 0.0) == (1e-3, 0.0)   # floor is inclusive
+    # The pipeline batch filter and the scalar default path agree: rows the
+    # predicate rejects never enter the batch, and the scalar path returns
+    # ``default`` for exactly the same rows (covered end-to-end by the
+    # pipeline equivalence test above).
+
+
+# ---------------------------------------------------------------------------
+# Round-2 hardening: thread-safe orbit-index registry (R1 blocking item B1).
+# ---------------------------------------------------------------------------
+
+def _synthetic_orbit(seed):
+    """Small valid (N, 3) orbit-like array, distinct per call."""
+    rng = np.random.default_rng(seed)
+    count = 16
+    hours = np.arange(count) * (24.0 / count)
+    wobble = 0.05 * rng.standard_normal((count, 2))
+    return np.column_stack([hours,
+                            np.cos(hours) + wobble[:, 0],
+                            np.sin(hours) + wobble[:, 1]])
+
+
+def test_orbit_index_registry_is_thread_safe(baseline_23_7):
+    """Concurrent pipeline-style lookups never corrupt the index registry.
+
+    Regression for R1 blocking item B1: with more than
+    ``_ORBIT_INDEX_SWEEP_THRESHOLD`` registry entries (the cached-baseline cap
+    is 256), unsynchronized dead-entry sweeps raised ``RuntimeError:
+    dictionary changed size during iteration`` on FastAPI sync worker threads.
+    Threads here interleave registry inserts of short-lived synthetic orbits
+    (forcing sweeps past the threshold) with queries against one shared
+    cached orbit, and every result must stay bitwise identical to a
+    single-threaded run with zero exceptions.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from app.sleep_model.ump import _ORBIT_INDEXES, _ORBIT_INDEX_SWEEP_THRESHOLD
+    orbit = baseline_23_7.orbit
+    probes = _probe_states(orbit)[:64]
+    xs = np.array([p[0] for p in probes])
+    xcs = np.array([p[1] for p in probes])
+    expected = baseline_orbit_hours(xs, xcs, orbit)
+    errors = []
+
+    def worker(seed):
+        try:
+            for iteration in range(30):
+                # Short-lived orbit: registry insert, then the array dies and
+                # its entry goes stale, driving the registry past the sweep
+                # threshold under concurrency.
+                synth = _synthetic_orbit(seed * 1000 + iteration)
+                synth_result = baseline_orbit_hours(xs, xcs, synth)
+                assert np.all(np.isfinite(synth_result))
+                shared = baseline_orbit_hours(xs, xcs, orbit)
+                assert np.array_equal(shared, expected)
+        except Exception as exc:  # collected and re-asserted on the main thread
+            errors.append(exc)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(worker, range(8)))
+    assert errors == []
+    # The shared cached orbit's entry survived and is still identity-cached.
+    from app.sleep_model.ump import _orbit_index
+    assert _orbit_index(orbit) is _orbit_index(orbit)
+    assert len(_ORBIT_INDEXES) >= 1
+
+
+# ---------------------------------------------------------------------------
+# Round-2 hardening: the warm-up fast path shares simulate's segment
+# computation, so fractional-hour timezones cannot drift.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('tz', ['UTC', 'Asia/Kolkata', 'America/St_Johns'])
+def test_advance_prior_day_matches_simulate_day_loop_across_timezones(tz):
+    """The state-only warm-up day equals ``simulate``'s final state bitwise.
+
+    Regression for the R1 finding that the old fast path assumed whole-hour
+    UTC segments: with a :30-offset zone (``Asia/Kolkata``, UTC+05:30) its
+    hourly steps straddled the habit transitions and drifted (measured
+    delta_x = 1.37e-2). The fast path now consumes the same
+    ``_simulation_segments`` as ``simulate``, so the states must be bitwise
+    identical for every timezone, whole-hour or not.
+    """
+    from app.sleep_model.initialization import _advance_prior_day
+    from app.sleep_model.normalize import stamp
+    profile = {'home_timezone': tz, '_bed': 23.0, '_wake': 7.0}
+    config = dict(CONFIG)
+    start = EPOCH
+    state = {'S': .5, 'x': .5, 'xc': .5, 'n': .5, 'inertia': 0, 'sleep_mode': False}
+    for day in range(3):
+        day_start = start + timedelta(days=day)
+        environment = [{'id': 'home', 'kind': 'environment', 'location': 'home',
+                        'timezone': tz, 'start_utc': stamp(day_start),
+                        'end_utc': stamp(day_start + timedelta(days=1))}]
+        fast = _advance_prior_day(state, day_start, environment, profile, config)
+        _trace, reference = simulate(state, day_start, day_start + timedelta(days=1),
+                                     [], environment, profile, config, history=True)
+        assert fast.keys() == reference.keys()
+        for key in fast:
+            assert fast[key] == reference[key], (tz, day, key)
+        state = reference
 
 
 def test_entrained_baseline_warm_hits_return_the_cached_object():

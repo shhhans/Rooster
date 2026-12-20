@@ -1,5 +1,4 @@
 """Pure physiological pipeline used by the public model API."""
-import math
 from copy import deepcopy
 from datetime import timedelta
 from .normalize import normalize, dt, stamp, interval, merge
@@ -8,8 +7,9 @@ from .simulation import simulate
 from .sleep_forecast import forecast_sleep
 from .literature import (advance_ump, alertness_impairment, baseline_orbit_hours,
                          compare_models, dbb84_feasibility, entrained_baseline,
-                         local_clock_hours, resolve_layer1_kernel, sample_row_phase_offset,
-                         sleep_latency_minutes, state_from_sleep_history)
+                         local_clock_hours, phase_coordinates, resolve_layer1_kernel,
+                         sample_row_phase_offset, sleep_latency_minutes,
+                         state_from_sleep_history)
 from .ump import wrap_pm12
 
 #: Legacy trace-row fields preserved verbatim on every kernel selection. The
@@ -68,24 +68,19 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
     # Batch pre-indexed orbit lookup: resolve every phase-available row's
     # nearest baseline-orbit hour in one vectorized pass (cKDTree over the
     # cached orbit) instead of a 1440-point scan per row. Rows excluded here
-    # (missing/non-finite coordinates or amplitude < 1e-3) fall back to the
-    # scalar path inside ``sample_row_phase_offset`` and return ``default``
-    # exactly as before.
+    # (missing/non-finite coordinates or amplitude < 1e-3, judged by the same
+    # shared ``phase_coordinates`` predicate the scalar path applies) fall
+    # back to the scalar path inside ``sample_row_phase_offset`` and return
+    # ``default`` exactly as before.
     orbit_hours = [None] * len(trace)
     batch_rows, batch_x, batch_xc = [], [], []
     for index, row in enumerate(trace):
-        x, xc = row.get('x'), row.get('xc')
-        if x is None or xc is None:
-            continue
-        try:
-            fx, fxc = float(x), float(xc)
-        except (TypeError, ValueError):
-            continue
-        if not (math.isfinite(fx) and math.isfinite(fxc)) or math.hypot(fx, fxc) < 1e-3:
+        coords = phase_coordinates(row.get('x'), row.get('xc'))
+        if coords is None:
             continue
         batch_rows.append(index)
-        batch_x.append(fx)
-        batch_xc.append(fxc)
+        batch_x.append(coords[0])
+        batch_xc.append(coords[1])
     if batch_rows:
         hours = baseline_orbit_hours(batch_x, batch_xc, baseline.orbit)
         for index, hour in zip(batch_rows, hours):
