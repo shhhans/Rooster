@@ -313,6 +313,7 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     VL2021_SOL_PARAMETERS,
     advance_ump,
     alertness_impairment,
+    baseline_orbit_hours,
     circadian_phase_offset_hours,
     circadian_process,
     cliff_analysis,

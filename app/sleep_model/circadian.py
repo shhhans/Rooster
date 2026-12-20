@@ -25,3 +25,20 @@ def integrate(state, hours, light, config, samples=None):
     if not sol.success or not np.all(np.isfinite(sol.y)):
         raise ArithmeticError('circadian integration failed: ' + sol.message)
     return sol.y[:, -1], sol.sol(samples) if samples is not None else None
+
+
+def integrate_end(state, hours, light, config):
+    """Final oscillator state only: the same DOP853 run as :func:`integrate`
+    without minute-grid dense sampling.
+
+    The solver, tolerances and step ceiling are identical, so the returned
+    endpoint is bitwise identical to ``integrate(...)``'s ``sol.y[:, -1]``;
+    only the dense interpolant construction and minute evaluation are skipped
+    (the warm-up convergence loop never reads them).
+    """
+    sol = solve_ivp(lambda t, y: rhs(t, y, light), (0, hours), state,
+                    method='DOP853', rtol=config['rtol'], atol=config['atol'],
+                    max_step=config['max_step_minutes']/60)
+    if not sol.success or not np.all(np.isfinite(sol.y)):
+        raise ArithmeticError('circadian integration failed: ' + sol.message)
+    return sol.y[:, -1]

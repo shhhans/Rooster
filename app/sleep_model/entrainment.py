@@ -149,9 +149,17 @@ def _orbit_samples(trace):
     return np.array(samples, dtype=float)
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=256)
 def _entrained_baseline(bed, wake, factor, step, rtol, atol, tau_w, tau_s, inertia_hours):
-    """Cached baseline extraction on the converged habitual prior cycle."""
+    """Cached baseline extraction on the converged habitual prior cycle.
+
+    ``maxsize=256`` (previously 32): a cached entry is small (one frozen
+    ``(1440, 3)`` orbit array plus a float), so a wide multi-user / multi-
+    schedule evaluation sweep no longer thrashes the cache -- evicting this
+    entry would re-run the whole warm-up (``initialization.prior``), which is
+    the expensive part. The ``prior`` cache itself stays at 32 because each
+    of its entries holds a full minute-grid trace (~1 MB).
+    """
     trace, _converged, _days = prior(bed, wake, factor, step, rtol, atol, tau_w, tau_s,
                                      inertia_hours)
     orbit = _orbit_samples(trace)
