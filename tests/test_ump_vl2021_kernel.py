@@ -17,6 +17,8 @@ from app.sleep_model.literature import (
     D_MEAN_HABITUAL_BPRIME,
     D_SLEEP_ASYMPTOTE_BPRIME,
     D_SLEEP_ASYMPTOTE_PAPER,
+    HABITUAL_SLEEP_HOURS,
+    HABITUAL_WAKE_HOURS,
     HARMONIC_AMPLITUDES,
     MODE_BPRIME,
     MODE_PAPER,
@@ -68,7 +70,8 @@ def rk4_two_process(S, d, hours, *, asleep, asymptote, steps=200000):
     return s, debt
 
 
-def converged_cycle_state(wake_hours=16.0, sleep_hours=8.0, *, mode=MODE_BPRIME, cycles=600):
+def converged_cycle_state(wake_hours=HABITUAL_WAKE_HOURS, sleep_hours=HABITUAL_SLEEP_HOURS,
+                          *, mode=MODE_BPRIME, cycles=600):
     """Daily-cycle fixed point of the kernel reached by pure iteration."""
     state = initial_ump_state()
     for _ in range(cycles):
@@ -77,7 +80,8 @@ def converged_cycle_state(wake_hours=16.0, sleep_hours=8.0, *, mode=MODE_BPRIME,
     return state
 
 
-def analytic_cycle_mean(state, wake_hours=16.0, sleep_hours=8.0, *, mode=MODE_BPRIME):
+def analytic_cycle_mean(state, wake_hours=HABITUAL_WAKE_HOURS, sleep_hours=HABITUAL_SLEEP_HOURS,
+                        *, mode=MODE_BPRIME):
     """Exact time-average of d over one 24 h cycle started from ``state``.
 
     Uses the closed-form segment integrals of Eq (S5) (no discretization), so
@@ -88,7 +92,7 @@ def analytic_cycle_mean(state, wake_hours=16.0, sleep_hours=8.0, *, mode=MODE_BP
     asymptote = D_SLEEP_ASYMPTOTE_BPRIME if mode == MODE_BPRIME else D_SLEEP_ASYMPTOTE_PAPER
     wake_integral = wake_hours - (1.0 - d_wake_start) * tau * (1.0 - math.exp(-wake_hours / tau))
     sleep_integral = sleep_hours * asymptote + (d_bed - asymptote) * tau * (1.0 - math.exp(-sleep_hours / tau))
-    return (wake_integral + sleep_integral) / 24.0
+    return (wake_integral + sleep_integral) / (wake_hours + sleep_hours)
 
 
 # ---------------------------------------------------------------------------

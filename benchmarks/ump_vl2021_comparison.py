@@ -16,12 +16,14 @@ import math
 
 from app.sleep_model.ump import (BIFURCATION_LONG_HOURS, CIRCADIAN_ORIGIN_HOURS,
                                  D0, D_MEAN_HABITUAL_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME,
-                                 D_SLEEP_ASYMPTOTE_PAPER, MODE_BPRIME, MODE_PAPER,
+                                 D_SLEEP_ASYMPTOTE_PAPER, HABITUAL_SLEEP_HOURS,
+                                 HABITUAL_WAKE_HOURS, MODE_BPRIME, MODE_PAPER,
                                  SLEEP_DEBT_FLOOR, UMP_PARAMETERS, advance_ump,
-                                 cliff_analysis, initial_ump_state, sleep_latency_minutes,
+                                 cliff_analysis, circadian_process, initial_ump_state,
+                                 sleep_latency_minutes, sleep_termination_threshold_ms,
                                  spontaneous_sleep_duration_hours)
 
-WAKE_HOURS, SLEEP_HOURS = 16.0, 8.0
+WAKE_HOURS, SLEEP_HOURS = HABITUAL_WAKE_HOURS, HABITUAL_SLEEP_HOURS
 PERSONA_WAKE_HOURS, PERSONA_SLEEP_HOURS = 17.0, 7.0
 
 
@@ -38,7 +40,7 @@ def _cycle_mean(state, wake_hours, sleep_hours, mode):
     asymptote = D_SLEEP_ASYMPTOTE_BPRIME if mode == MODE_BPRIME else D_SLEEP_ASYMPTOTE_PAPER
     wake_integral = wake_hours - (1.0 - d_wake_start) * tau * (1.0 - math.exp(-wake_hours / tau))
     sleep_integral = sleep_hours * asymptote + (d_bed - asymptote) * tau * (1.0 - math.exp(-sleep_hours / tau))
-    return (wake_integral + sleep_integral) / 24.0
+    return (wake_integral + sleep_integral) / (wake_hours + sleep_hours)
 
 
 def _long_run(mode, days=60, wake_hours=WAKE_HOURS, sleep_hours=SLEEP_HOURS):
@@ -130,6 +132,22 @@ def _persona_state_at(wake_state, clock):
     return state
 
 
+def _circadian_anchor_hours(step=0.005):
+    """Eq (S2)/Eq (3) anchor hours computed from the kernel, not hand-copied.
+
+    Scans a uniform local-hour grid for the circadian-process maximum (worst
+    alertness), minimum (wake-maintenance zone) and the Eq (3) termination
+    threshold zenith, so the benchmark's anchor block cannot drift from the
+    equations it documents."""
+    hours = [i * step for i in range(int(24.0 / step) + 1)]
+    circadian = [(circadian_process(hour - CIRCADIAN_ORIGIN_HOURS), hour) for hour in hours]
+    threshold = [(sleep_termination_threshold_ms(hour), hour) for hour in hours]
+    return {'origin_hours': CIRCADIAN_ORIGIN_HOURS,
+            'circadian_maximum_local_hour': round(max(circadian)[1], 2),
+            'circadian_minimum_local_hour': round(min(circadian)[1], 2),
+            'termination_threshold_zenith_local_hour': round(max(threshold)[1], 2)}
+
+
 def behavior_block():
     wake_state = _persona_wake_state()
     sol = {}
@@ -161,11 +179,7 @@ def behavior_block():
                             'critical_onset_clock_hours': round(cliff['critical_onset_clock_hours'], 4),
                             'cliff_side_at_15_00': cliff['cliff_side']},
             'phase_shift_delta_phi_plus6': phase,
-            'circadian_anchor': {
-                'origin_hours': CIRCADIAN_ORIGIN_HOURS,
-                'circadian_maximum_local_hour': 6.49,
-                'circadian_minimum_local_hour': 22.51,
-                'termination_threshold_zenith_local_hour': 20.51}}
+            'circadian_anchor': _circadian_anchor_hours()}
 
 
 def run():

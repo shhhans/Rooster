@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import Enum
 import math
 import random
 
@@ -11,7 +12,7 @@ from app.sleep_model.literature import (BIFURCATION_LONG_HOURS, MODE_BPRIME, loc
                                         spontaneous_sleep_duration_hours)
 
 from .constants import (EQ18_MIN_PLAN_HOURS, GRID_STEP_HOURS, INSTINCTIVE_JITTER_MINUTES,
-                        INSTINCTIVE_STEP_MINUTES, NATURAL_SEARCH_MIN_HOURS,
+                        INSTINCTIVE_STEP_MINUTES, natural_search_hours,
                         SLEEP_EFFICIENCY_MIN, SOL_HARD_GATE_MINUTES)
 from .facade import evaluate_sleep_plan
 from .gate import duty_spans, fixed_commitment_spans
@@ -20,16 +21,41 @@ from .sleep_math import realized_sleep_hours
 from .trajectory import PhaseTrack, subtract_spans
 
 
+class FailureKind(str, Enum):
+    """Why the Instinctive Sleeper failed to produce a feasible plan.
+
+    A ``str`` enum so members serialize as their plain values in JSON/dict
+    payloads and compare equal to the bare strings. The vocabulary is layered
+    (Issue #18): the *kind* explains why the run failed, while
+    ``InstinctiveScheduleResult.failure_reasons`` carries the unique
+    :class:`ValidityGate` failure codes and is populated only for
+    ``GATE_FAILURE`` -- the kind itself is never a reason code.
+
+    - ``GATE_FAILURE``: sleep blocks were generated but the strict validity
+      gate rejected the plan; ``failure_reasons`` lists the gate codes.
+    - ``NO_VALID_SLEEP_PLACEMENT``: no eligible sleep onset existed in the
+      free window, so no block was generated and ``failure_reasons`` is empty.
+    """
+
+    GATE_FAILURE = 'gate_failure'
+    NO_VALID_SLEEP_PLACEMENT = 'no_valid_sleep_placement'
+
+
 @dataclass(frozen=True)
 class InstinctiveScheduleResult:
-    """Generated opportunity blocks and a distinct placement or gate failure."""
+    """Generated opportunity blocks and a distinct placement or gate failure.
+
+    ``failure_kind`` is ``None`` exactly when the run is feasible; otherwise
+    it is a :class:`FailureKind` member and ``failure_reasons`` holds the
+    unique validity-gate failure codes (empty for
+    ``FailureKind.NO_VALID_SLEEP_PLACEMENT``)."""
     sleep_blocks: list[dict]
     sol_trigger_minutes: float
     seed: int | None
     is_feasible: bool
     re_failed: bool
     failure_reasons: list[str]
-    failure_kind: str | None = None
+    failure_kind: FailureKind | None = None
 
 
 def simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
@@ -76,7 +102,7 @@ def simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
             sol = sleep_latency_minutes(state, clock_hours=clock, phase_offset_hours=phase.at(onset))
             natural = spontaneous_sleep_duration_hours(state, onset_clock_hours=clock,
                 phase_offset_hours=phase.at(onset), mode=MODE_BPRIME,
-                max_hours=max(NATURAL_SEARCH_MIN_HOURS, (free_end - onset).total_seconds() / 3600.0))
+                max_hours=natural_search_hours((free_end - onset).total_seconds() / 3600.0))
             if sol > sol_trigger_minutes or (natural is not None and natural <= BIFURCATION_LONG_HOURS):
                 cursor += step
                 continue
@@ -97,8 +123,10 @@ def simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
                                  horizon_hours=horizon_hours)
     reasons = list(dict.fromkeys(reason.code for reason in report.validity_gate.failure_reasons))
     if not blocks:
-        reasons.append('no_valid_sleep_placement')
-    feasible = bool(blocks) and report.validity_gate.passed
-    return InstinctiveScheduleResult(blocks, float(sol_trigger_minutes), seed, feasible,
-                                     not feasible, reasons,
-                                     None if feasible else ('gate_failure' if blocks else 'no_valid_sleep_placement'))
+        kind = FailureKind.NO_VALID_SLEEP_PLACEMENT
+    elif not report.validity_gate.passed:
+        kind = FailureKind.GATE_FAILURE
+    else:
+        kind = None
+    return InstinctiveScheduleResult(blocks, float(sol_trigger_minutes), seed, kind is None,
+                                     kind is not None, reasons, kind)

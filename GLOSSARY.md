@@ -118,6 +118,14 @@ _Avoid_: Sleep debt score, fatigue curve
 The 0-100 display mapping of the **Slow-Debt Recovery Curve**, `100 * exp(-max(0, deviation) / D_4h)` with the analytic 4 h/night steady-state deviation `D_4h = (1 - d_sleep) / 6` (about 0.342712), where `d_sleep` (about -1.0563) is the calibrated MODE_BPRIME sleep-debt asymptote. It reaches 100 under a well-rested **Habitual Schedule** and is an explicit display engineering boundary, not a clinical measure.
 _Avoid_: Fitness score, readiness score
 
+**Cliff Margin**:
+The signed physical-hour difference between a planned sleep onset and the critical onset of the UMP kernel's sleep-duration bifurcation (Vital-Lopez 2021b Eq 3 cliff), positive on the long-sleep side and negative on the short-nap side. Both onsets are projected into the planned onset's fixed UTC offset, so the margin is frame-invariant across DST and the planned-onset projection may legitimately exceed 24 clock hours; take the value `mod 24` for a wall-clock hour.
+_Avoid_: Cliff distance in wall-clock hours, DST-shifted margin
+
+**Realized Sensitivity**:
+The optional offline view that advances wakefulness through predicted sleep-onset latency, then evaluates the spontaneous sleep duration from the actual onset state and clock and propagates only the resulting sleep intervals -- recomputing the phase track and waking mask -- to estimate how a plan would score if sleep occurred later or shorter than planned. It is a sensitivity estimate, never observed sleep, and never alters the planned report.
+_Avoid_: Observed sleep, actual sleep, ground truth
+
 **Composite Phase Deviation**:
 The internal-phase circadian misalignment summary (Fischer et al. 2016, CPD) computed directly on Layer 1's circadian phase shift: each internal day contributes one vector length combining the displacement from the entrained reference and the day-to-day phase jump. Internal-phase anchoring eliminates wall-clock timezone-switch artifacts.
 _Avoid_: Jet lag score, social jetlag

@@ -46,7 +46,11 @@ or auto-generates doses.
      The pre-#13 `d_sleep = 3·d0 − 2 ≈ −1.154930` pinned the cycle mean on
      `d0`, pulling the 07:00 wake state down to `d ≈ 0.2472`,
      `S(07:00) ≈ 160.8 ms` (15 ms below `S0`), and terminating a well-rested
-     23:00 onset at 6.11 h instead of the paper-calibrated 8.00 h. The
+     23:00 onset at 6.11 h instead of the paper-calibrated 8.00 h. (That
+     6.11 h is the joint effect of the pre-#13 clock origin 2.0 and the old
+     asymptote: fixing the origin alone -- 5.0 with the old asymptote --
+     already restores the 23:00 spontaneous duration to ≈ 6.87 h, and the
+     paper-calibrated 8.00 h requires both fixes together.) The
      calibrated exact closed form
      `d_bed = 1 − (1 − d0)·e^(−16/τLA)`,
      `d_sleep = (d0 − d_bed·e^(−8/τLA))/(1 − e^(−8/τLA)) ≈ −1.056272`
