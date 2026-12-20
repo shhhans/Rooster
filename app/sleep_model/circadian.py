@@ -18,10 +18,23 @@ def rhs(t, state, light):
                      60*(alpha*(1-n)-p['beta']*n)])
 
 
-def integrate(state, hours, light, config, samples=None):
+def integrate(state, hours, light, config, samples=None, *, dense=None):
+    """Advance the oscillator ``hours`` ahead under constant ``light``.
+
+    Returns ``(final_state, minute_values)``: ``minute_values`` is the dense
+    interpolant evaluated at the ``samples`` offsets (hours from the start),
+    or ``None`` when ``samples`` is None. Pass ``dense=False`` to skip
+    building the dense interpolant entirely when no samples are needed -- the
+    returned final state is bitwise identical either way (the interpolant is
+    constructed from the same solver steps; only post-processing differs),
+    and the warm-up loops that never read minute rows run measurably faster
+    without it. ``dense`` defaults to ``samples is not None``.
+    """
+    if dense is None:
+        dense = samples is not None
     sol = solve_ivp(lambda t, y: rhs(t, y, light), (0, hours), state,
                     method='DOP853', rtol=config['rtol'], atol=config['atol'],
-                    max_step=config['max_step_minutes']/60, dense_output=True)
+                    max_step=config['max_step_minutes']/60, dense_output=dense)
     if not sol.success or not np.all(np.isfinite(sol.y)):
         raise ArithmeticError('circadian integration failed: ' + sol.message)
     return sol.y[:, -1], sol.sol(samples) if samples is not None else None

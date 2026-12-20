@@ -5,10 +5,11 @@ from .normalize import normalize, dt, stamp, interval, merge
 from .initialization import build_state
 from .simulation import simulate
 from .sleep_forecast import forecast_sleep
-from .literature import (advance_ump, alertness_impairment, compare_models,
-                         dbb84_feasibility, entrained_baseline, local_clock_hours,
-                         resolve_layer1_kernel, sample_row_phase_offset,
-                         sleep_latency_minutes, state_from_sleep_history)
+from .literature import (advance_ump, alertness_impairment, baseline_orbit_hours,
+                         compare_models, dbb84_feasibility, entrained_baseline,
+                         local_clock_hours, phase_coordinates, resolve_layer1_kernel,
+                         sample_row_phase_offset, sleep_latency_minutes,
+                         state_from_sleep_history)
 from .ump import wrap_pm12
 
 #: Legacy trace-row fields preserved verbatim on every kernel selection. The
@@ -64,6 +65,26 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
     baseline = entrained_baseline(profile, config)
     state = state_from_sleep_history([interval(record) for record in observed_sleep],
                                      anchor_utc=dt(trace[0]['time_utc']))
+    # Batch pre-indexed orbit lookup: resolve every phase-available row's
+    # nearest baseline-orbit hour in one vectorized pass (cKDTree over the
+    # cached orbit) instead of a 1440-point scan per row. Rows excluded here
+    # (missing/non-finite coordinates or amplitude < 1e-3, judged by the same
+    # shared ``phase_coordinates`` predicate the scalar path applies) fall
+    # back to the scalar path inside ``sample_row_phase_offset`` and return
+    # ``default`` exactly as before.
+    orbit_hours = [None] * len(trace)
+    batch_rows, batch_x, batch_xc = [], [], []
+    for index, row in enumerate(trace):
+        coords = phase_coordinates(row.get('x'), row.get('xc'))
+        if coords is None:
+            continue
+        batch_rows.append(index)
+        batch_x.append(coords[0])
+        batch_xc.append(coords[1])
+    if batch_rows:
+        hours = baseline_orbit_hours(batch_x, batch_xc, baseline.orbit)
+        for index, hour in zip(batch_rows, hours):
+            orbit_hours[index] = float(hour)
     previous = None
     for index, row in enumerate(trace):
         instant = dt(row['time_utc'])
@@ -71,7 +92,8 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
             state = advance_ump(state, (instant - dt(previous['time_utc'])).total_seconds() / 3600.0,
                                 asleep=bool(previous['asleep']))
         offset = sample_row_phase_offset(
-            row, instant, home_timezone=home_timezone, baseline=baseline, default=None)
+            row, instant, home_timezone=home_timezone, baseline=baseline, default=None,
+            orbit_hour=orbit_hours[index])
         clock = local_clock_hours(instant, home_timezone=home_timezone)
         melatonin_shift = melatonin_shifts[index] if melatonin_shifts is not None else None
         if melatonin_shift is None:

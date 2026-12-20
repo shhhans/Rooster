@@ -17,10 +17,20 @@ def habit_asleep(at, profile):
     return bed <= hour < wake if bed < wake else hour >= bed or hour < wake
 
 
-def simulate(state, start, end, sleeps, events, profile, config, *, history=False, markers=()):
-    """sleeps are facts/predictions; unspecified history follows a tagged prior."""
-    if end <= start:
-        return [], dict(state)
+def _simulation_segments(start, end, sleeps, events, profile, config, *, history,
+                         markers=()):
+    """Event-split segments of a simulation window, shared by every engine.
+
+    Returns the list of ``(left, right, asleep, source, light, light_source)``
+    for each constant-light segment between ``start`` and ``end``: boundaries
+    are the window edges, every sleep/event boundary inside the window, and
+    the wall-clock hour boundaries of every involved timezone (offsets can be
+    :30/:45; UTC stepping at 15m also covers historic fractional-hour
+    offsets). ``simulate`` builds its minute-grid rows on top of these
+    segments and the initialization warm-up consumes them state-only, so both
+    engines integrate over exactly the same segment structure by construction
+    -- there is no separate "hourly" fast path to drift out of sync.
+    """
     merged_sleep = merge(interval(e) for e in sleeps)
     boundaries = {start, end}
     for e in list(events)+list(sleeps):
@@ -43,17 +53,29 @@ def simulate(state, start, end, sleeps, events, profile, config, *, history=Fals
                 boundaries.add(cursor)
             cursor += timedelta(minutes=15)
     times = sorted(boundaries)
-    S = float(state['S']); osc = np.array([state['x'],state['xc'],state['n']])
-    I = float(state.get('inertia', 0.)); previous = bool(state.get('sleep_mode', False))
-    episode_start = dt(state['current_episode_start_utc']) if state.get('current_episode_start_utc') else None
-    last_wake = state.get('last_wake_utc')
-    output = []
+    segments = []
     for left, right in zip(times, times[1:]):
         midpoint = left + (right-left)/2
         actual = [e for e in sleeps if dt(e['start_utc']) <= midpoint < dt(e['end_utc'])]
         wake_observed = any(e['kind'] in ('wake_actual','wake_inferred') and dt(e['start_utc']) <= midpoint < dt(e['end_utc']) for e in events)
         asleep = bool(actual) or (history and not wake_observed and habit_asleep(midpoint, profile))
         source = actual[0].get('source', 'observed') if actual else 'inferred_or_observed_awake' if wake_observed else 'assumed_history' if history else 'predicted_awake'
+        light, light_source = light_at(midpoint, asleep, events, profile, config['light_factor'])
+        segments.append((left, right, asleep, source, light, light_source))
+    return segments
+
+
+def simulate(state, start, end, sleeps, events, profile, config, *, history=False, markers=()):
+    """sleeps are facts/predictions; unspecified history follows a tagged prior."""
+    if end <= start:
+        return [], dict(state)
+    S = float(state['S']); osc = np.array([state['x'],state['xc'],state['n']])
+    I = float(state.get('inertia', 0.)); previous = bool(state.get('sleep_mode', False))
+    episode_start = dt(state['current_episode_start_utc']) if state.get('current_episode_start_utc') else None
+    last_wake = state.get('last_wake_utc')
+    output = []
+    for left, right, asleep, source, light, light_source in _simulation_segments(
+            start, end, sleeps, events, profile, config, history=history, markers=markers):
         if asleep and not previous:
             episode_start = left
         if previous and not asleep:
@@ -63,7 +85,6 @@ def simulate(state, start, end, sleeps, events, profile, config, *, history=Fals
             episode_start = None
         if asleep:
             I = 0.
-        light, light_source = light_at(midpoint, asleep, events, profile, config['light_factor'])
         duration = (right-left).total_seconds()/3600
         # Global UTC minute grid plus every event boundary, including sub-minute observations.
         first_minute = left.replace(second=0, microsecond=0)

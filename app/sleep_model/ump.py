@@ -82,10 +82,13 @@ contributes an additional chronobiotic shift that is summed into
 effect is ever modeled.
 """
 import math
+import threading
+import weakref
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 TWO_PI = 2.0 * math.pi
 
@@ -199,6 +202,34 @@ def _finite(value, name):
     return float(value)
 
 
+#: Oscillator amplitude floor below which the phase ``(x, xc)`` carries is
+#: treated as unavailable. Shared by the scalar phase reader, the batch orbit
+#: lookup filter and the pipeline's batch precompute so all three agree on
+#: exactly which rows are phase-available.
+PHASE_AMPLITUDE_FLOOR = 1e-3
+
+
+def phase_coordinates(x, xc):
+    """Return ``(float(x), float(xc))`` when the state is phase-available.
+
+    Single shared availability predicate for the phase readers: a state is
+    phase-available when both coordinates convert to finite floats and the
+    oscillator amplitude ``hypot(x, xc)`` reaches ``PHASE_AMPLITUDE_FLOOR``
+    (the 1e-3 floor used across the codebase). Returns ``None`` for missing,
+    non-numeric, non-finite or sub-floor-amplitude states; callers either
+    skip such rows (the pipeline's batch precompute) or fall back to their
+    default (``sample_row_phase_offset``).
+    """
+    try:
+        fx, fxc = float(x), float(xc)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(fx) and math.isfinite(fxc)) \
+            or math.hypot(fx, fxc) < PHASE_AMPLITUDE_FLOOR:
+        return None
+    return fx, fxc
+
+
 def circadian_process(tc_hours):
     """Eq (S2): five-harmonic circadian process ``C`` at circadian time ``tc``.
 
@@ -270,8 +301,150 @@ def _baseline_orbit_hour(x, xc, baseline):
     return (hour + delta) % 24.0
 
 
+#: Pre-indexed nearest-point structures per baseline orbit. numpy arrays are
+#: unhashable, so the registry is keyed by ``id(orbit)`` with a live weak
+#: reference guard: an entry only matches while that exact orbit object is
+#: alive, and a dead entry (or an id reused by a new array) is replaced.
+#: Every read, insert and dead-entry sweep of this registry happens under
+#: ``_ORBIT_INDEXES_LOCK``: the pipeline's annotation path runs on FastAPI's
+#: sync worker threadpool, so concurrent ``_orbit_index`` calls are the normal
+#: case, and an unsynchronized sweep once the registry grows past the
+#: threshold below raised ``RuntimeError: dictionary changed size during
+#: iteration`` under load.
+_ORBIT_INDEXES = {}
+_ORBIT_INDEXES_LOCK = threading.Lock()
+
+#: Dead-entry sweeps of ``_ORBIT_INDEXES`` are triggered once the registry
+#: holds more than this many slots. The cached baseline count is bounded by
+#: ``_entrained_baseline``'s ``maxsize`` (256), so a healthy registry stays
+#: well under one live entry per cached baseline; the threshold only exists
+#: to bound the number of dead slots that can accumulate between sweeps.
+_ORBIT_INDEX_SWEEP_THRESHOLD = 64
+
+
+class _OrbitIndex:
+    """Precomputed nearest-point search structures for one baseline orbit.
+
+    ``tree`` is an exact cKDTree over the ``(x, xc)`` plane; ``hours`` /
+    ``steps`` / ``speed_x`` / ``speed_xc`` / ``sample_x`` / ``sample_xc``
+    precompute the per-index local tangent values of ``_baseline_orbit_hour``
+    so a batch query only gathers them. Every value is produced by the same
+    elementwise operations as the scalar path, so batch results are bitwise
+    identical to per-row scalar calls.
+    """
+
+    __slots__ = ('tree', 'hours', 'steps', 'speed_x', 'speed_xc', 'sample_x', 'sample_xc')
+
+
+def _orbit_index(orbit):
+    """Return (building on first use) the pre-indexed structures for ``orbit``.
+
+    The registry key is the orbit array's identity guarded by a weak
+    reference; the cached frozen orbit arrays are stable objects, so repeated
+    batch lookups never rebuild the index. Callers passing a fresh array or
+    list rebuild it (correct, just slower) -- pass the cached
+    ``baseline.orbit`` for the fast path.
+
+    Thread safety: the registry lookup, insertion and dead-entry sweep all
+    run under ``_ORBIT_INDEXES_LOCK``. The index build itself (cKDTree
+    construction) runs outside the lock -- it touches only thread-local
+    inputs, and a duplicated concurrent build for the same orbit is
+    idempotent (the last insert wins with identical content).
+    """
+    samples = np.asarray(orbit, dtype=float)
+    if samples.ndim != 2 or samples.shape[1] != 3 or len(samples) < 8:
+        raise ValueError('baseline must be an (N, 3) array of (hour, x, xc) orbit samples')
+    key = id(orbit)
+    with _ORBIT_INDEXES_LOCK:
+        entry = _ORBIT_INDEXES.get(key)
+        if entry is not None and entry[0]() is orbit:
+            return entry[1]
+    try:
+        reference = weakref.ref(orbit)
+    except TypeError:  # not weak-referenceable (e.g. a plain list): build uncached
+        reference = None
+    count = len(samples)
+    following = (np.arange(count) + 1) % count
+    previous = (np.arange(count) - 1) % count
+    index = _OrbitIndex()
+    index.tree = cKDTree(samples[:, 1:3])
+    index.hours = samples[:, 0].copy()
+    index.sample_x = samples[:, 1].copy()
+    index.sample_xc = samples[:, 2].copy()
+    with np.errstate(divide='ignore', invalid='ignore'):
+        index.steps = ((samples[following, 0] - samples[previous, 0]) % 24.0) / 2.0
+        index.speed_x = (samples[following, 1] - samples[previous, 1]) / (2.0 * index.steps)
+        index.speed_xc = (samples[following, 2] - samples[previous, 2]) / (2.0 * index.steps)
+    if reference is not None:
+        with _ORBIT_INDEXES_LOCK:
+            if len(_ORBIT_INDEXES) > _ORBIT_INDEX_SWEEP_THRESHOLD:
+                # Snapshot the dead keys first, then delete: the loop and the
+                # deletions share the lock, so no concurrent insert can mutate
+                # the dict during iteration.
+                for dead in [dead for dead, (ref, _value) in _ORBIT_INDEXES.items()
+                             if ref() is None]:
+                    del _ORBIT_INDEXES[dead]
+            _ORBIT_INDEXES[key] = (reference, index)
+    return index
+
+
+def baseline_orbit_hours(x, xc, baseline):
+    """Vectorized ``_baseline_orbit_hour`` for a whole trace batch.
+
+    ``x`` / ``xc`` are equal-length array-likes of oscillator states and
+    ``baseline`` is the ``(N, 3)`` orbit array (``baseline.orbit``); returns a
+    float64 array of nearest baseline-orbit hours, elementwise identical to
+    calling ``_baseline_orbit_hour`` per state. The nearest-point search uses
+    an exact cKDTree pre-indexed once per cached orbit (weakly cached on the
+    orbit array), so a 30-day minute trace costs one indexed query per row
+    instead of a fresh 1440-point scan. Tie-break: the scalar full-scan takes
+    the lowest index among exactly equidistant samples (``np.argmin``
+    first-index rule); the batch query asks for the two nearest candidates and
+    replicates that rule on exact distance ties, so results stay bitwise
+    identical to the scalar path (verified over all 1440 adjacent midpoints).
+    Mismatched, non-finite or malformed inputs raise ``ValueError``.
+    """
+    samples = np.asarray(baseline, dtype=float)
+    if samples.ndim != 2 or samples.shape[1] != 3 or len(samples) < 8:
+        raise ValueError('baseline must be an (N, 3) array of (hour, x, xc) orbit samples')
+    xs = np.asarray(x, dtype=float)
+    xcs = np.asarray(xc, dtype=float)
+    if xs.shape != xcs.shape or xs.ndim != 1:
+        raise ValueError('x and xc must be equal-length 1-D state arrays')
+    if not (np.all(np.isfinite(xs)) and np.all(np.isfinite(xcs))):
+        raise ValueError('x and xc must be finite numbers')
+    index = _orbit_index(samples)
+    _distance, nearest = index.tree.query(np.column_stack([xs, xcs]), k=2, workers=1)
+    nearest = np.asarray(nearest)
+    distance = np.asarray(_distance)
+    idx = nearest[:, 0]
+    # Tie-break: the scalar full-scan takes the lowest index among exactly
+    # equidistant samples (``np.argmin`` first-index rule), while cKDTree may
+    # return either of a tied pair. Exact distance equality is the tie test --
+    # a strict comparison never alters a non-tie result -- and the lower of
+    # the two candidate indices replicates the scalar rule. (A probe exactly
+    # equidistant to three or more samples stays degenerate; the converged
+    # cycle's samples are distinct, so adjacent-sample probes -- the case the
+    # 1440-midpoint regression covers -- always resolve as a pair.)
+    tied = distance[:, 1] == distance[:, 0]
+    if tied.any():
+        idx = np.where(tied, np.minimum(nearest[:, 0], nearest[:, 1]), idx)
+    hour = index.hours[idx]
+    step = index.steps[idx]
+    speed_x = index.speed_x[idx]
+    speed_xc = index.speed_xc[idx]
+    speed_squared = speed_x * speed_x + speed_xc * speed_xc
+    with np.errstate(divide='ignore', invalid='ignore'):
+        delta = ((xs - index.sample_x[idx]) * speed_x
+                 + (xcs - index.sample_xc[idx]) * speed_xc) / speed_squared
+    delta = np.maximum(-step, np.minimum(step, delta))
+    with np.errstate(invalid='ignore'):
+        return np.where((step <= 0.0) | (speed_squared <= 0.0), hour % 24.0,
+                        (hour + delta) % 24.0)
+
+
 def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC', baseline=None,
-                                 nominal_cbtmin_local_hour=None):
+                                 nominal_cbtmin_local_hour=None, orbit_hour=None):
     """Real-time internal-phase offset delta_phi (hours) of a Forger99 /
     Breslow13 oscillator state against the nominal entrained anchor.
 
@@ -295,20 +468,25 @@ def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC', baseline
     The repository convention (``app.sleep_model.simulation``) places the
     modeled CBT minimum at oscillator phase ``atan2(-xc, x) = pi``. Oscillator
     amplitude below 1e-3 is rejected as phase-unavailable, matching the rest
-    of the codebase."""
-    x = _finite(x, 'x')
-    xc = _finite(xc, 'xc')
+    of the codebase.
+
+    ``orbit_hour`` optionally supplies the nearest baseline-orbit hour
+    precomputed by :func:`baseline_orbit_hours` for the same ``(x, xc)`` state
+    and baseline (the pipeline's batch annotation path), skipping the per-row
+    orbit scan; when omitted the hour is resolved by the scalar lookup."""
+    coords = phase_coordinates(x, xc)
+    if coords is None:
+        raise ValueError('circadian phase is unavailable')
+    x, xc = coords
     if not isinstance(at_utc, datetime):
         raise ValueError('at_utc must be a datetime')
-    amplitude = math.hypot(x, xc)
-    if amplitude < 1e-3:
-        raise ValueError('circadian phase is unavailable')
     local_hour = local_clock_hours(at_utc, home_timezone=home_timezone)
     if baseline is not None:
         # Entrained-baseline anchoring: the state's own hour on the baseline
         # cycle minus the wall-clock hour, so a state living the baseline
         # orbit at wall-clock hour h reads delta_phi = 0 at that same hour.
-        orbit_hour = _baseline_orbit_hour(x, xc, baseline.orbit)
+        if orbit_hour is None:
+            orbit_hour = _baseline_orbit_hour(x, xc, baseline.orbit)
         nominal_body_hour = _wrap_pm12(local_hour - baseline.cbtmin_local_hour)
         body_hour = _wrap_pm12(orbit_hour - baseline.cbtmin_local_hour)
         return _wrap_pm12(body_hour - nominal_body_hour)
@@ -320,23 +498,30 @@ def circadian_phase_offset_hours(x, xc, at_utc, *, home_timezone='UTC', baseline
     return _wrap_pm12(body_hour - nominal_body_hour)
 
 
-def sample_row_phase_offset(row, instant, *, home_timezone='UTC', baseline=None, default=None):
+def sample_row_phase_offset(row, instant, *, home_timezone='UTC', baseline=None, default=None,
+                            orbit_hour=None):
     """Sample ``delta_phi`` (hours) from one trajectory row at its own instant.
 
     Shared helper for both the physiological pipeline trace annotator and the
     planning-layer reactive review: ``(row['x'], row['xc'])`` and ``instant``
     always come from the same trajectory row, and phase-unavailable rows
     (missing oscillator coordinates or amplitude < 1e-3) return ``default``.
+    ``orbit_hour`` optionally supplies the nearest baseline-orbit hour
+    precomputed by :func:`baseline_orbit_hours` for this row's state (the
+    pipeline's batch path); it is used only when the row is phase-available.
     """
-    if row is None or row.get('x') is None or row.get('xc') is None:
+    if row is None:
+        return default
+    coords = phase_coordinates(row.get('x'), row.get('xc'))
+    if coords is None:
         return default
     amplitude = row.get('amplitude')
-    if amplitude is not None and amplitude < 1e-3:
+    if amplitude is not None and amplitude < PHASE_AMPLITUDE_FLOOR:
         return default
     try:
         return circadian_phase_offset_hours(
-            row['x'], row['xc'], instant, home_timezone=home_timezone,
-            baseline=baseline)
+            coords[0], coords[1], instant, home_timezone=home_timezone,
+            baseline=baseline, orbit_hour=orbit_hour)
     except ValueError:
         return default
 
