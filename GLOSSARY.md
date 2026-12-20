@@ -106,6 +106,10 @@ _Avoid_: Correctness, legality
 Reserved exclusively for offline evaluation control groups: a reference plan that a candidate **Sleep Plan** is compared against pairwise (such as a deterministic no-proactive-planning schedule or a deferred **Proposal**), never the user's routine pattern (the **Habitual Schedule**).
 _Avoid_: Habitual Schedule, default plan, routine schedule
 
+**Instinctive Sleeper**:
+A threshold-driven offline **Baseline** and fallback that schedules physiologically sustainable sleep in time free of **Duty** and fixed **Commitment**s, with an explicit failure result if it cannot produce a valid plan.
+_Avoid_: Habitual Schedule, observed sleep
+
 **Slow-Debt Recovery Curve**:
 The strictly causal 24 h moving average of the UMP **Sleep Debt** deviation from the calibrated 16w/8s habitual cycle mean, evaluated on a 15 min grid over [**Reference Time** - 48 h, **Reference Time** + **Planning Horizon**] with exact per-segment integration -- history and forked forward proposals meet at **Reference Time** with zero jump and zero future leakage.
 _Avoid_: Sleep debt score, fatigue curve

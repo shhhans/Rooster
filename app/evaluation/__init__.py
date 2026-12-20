@@ -6,8 +6,8 @@ slow-debt recovery curve with its ReserveScore display mapping, the
 internal-phase circadian alignment (CPD), and the off-duty waking quality
 with its ``W_eff`` display wrapper -- plus the pairwise
 ``compare_sleep_plans`` seam. Zero blast radius into the legacy
-``app.planning`` scoring paths; Ticket B (Instinctive Sleeper, realized-
-sleep sensitivity) extends this surface without reshaping it.
+``app.planning`` scoring paths, with an Instinctive Sleeper and an optional
+realized-sleep sensitivity view.
 """
 from .constants import (D0, D_4H, DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS, EQ18_MIN_PLAN_HOURS,
                         EQ18_SOL_MINUTES, GRID_STEP_HOURS, INERTIA_BUFFER_HOURS,
@@ -15,18 +15,20 @@ from .constants import (D0, D_4H, DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOUR
                         SOL_HARD_GATE_MINUTES, SOL_OPTIMAL_BAND_MINUTES,
                         SLEEP_EFFICIENCY_MIN, W_LOCAL_DAY_END_HOUR,
                         W_LOCAL_DAY_START_HOUR, WARMUP_REQUIREMENT_HOURS)
-from .report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation,
+from .report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation, RealizedBlock, RealizedSensitivity,
                      GateFailure, PlanComparison, RecoveryCurve, SleepPlanReport,
                      ValidityGate, WakingQuality, WakingQualitySample)
 from .facade import EVALUATOR_API_VERSION, compare_sleep_plans, evaluate_sleep_plan
+from .instinctive import InstinctiveScheduleResult, simulate_instinctive_schedule
 
 __all__ = [
     'EVALUATOR_API_VERSION',
     # public facade
-    'evaluate_sleep_plan', 'compare_sleep_plans',
+    'evaluate_sleep_plan', 'compare_sleep_plans', 'simulate_instinctive_schedule',
+    'InstinctiveScheduleResult',
     # report structures
     'SleepPlanReport', 'PlanComparison', 'ValidityGate', 'GateFailure',
-    'BlockDiagnostics', 'RecoveryCurve', 'CircadianAlignment',
+    'BlockDiagnostics', 'RealizedBlock', 'RealizedSensitivity', 'RecoveryCurve', 'CircadianAlignment',
     'CircadianDayDeviation', 'WakingQuality', 'WakingQualitySample',
     # auditable constants (ADR-0002: primary-source vs display engineering)
     'PVT_IMPAIRMENT_RT_MS', 'SOL_HARD_GATE_MINUTES', 'SOL_OPTIMAL_BAND_MINUTES',

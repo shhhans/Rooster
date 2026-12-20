@@ -202,6 +202,31 @@ class WakingQuality:
 
 
 @dataclass(frozen=True)
+class RealizedBlock:
+    """Planned opportunity and realized sleep; natural duration starts at realized onset."""
+    block_id: str
+    planned_hours: float
+    sol_minutes: float
+    spontaneous_duration_hours: Optional[float]
+    realized_sleep_hours: float
+    unachieved_hours: float
+    realized_start_utc: Optional[str]
+    realized_end_utc: Optional[str]
+
+
+@dataclass(frozen=True)
+class RealizedSensitivity:
+    """Separate sensitivity outputs propagated from realized sleep intervals."""
+    per_block_diagnostics: List[RealizedBlock]
+    recovery_curve: RecoveryCurve
+    circadian_alignment: CircadianAlignment
+    waking_quality: WakingQuality
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class SleepPlanReport:
     """Full Layer 2 evaluation of one candidate sleep plan.
 
@@ -221,9 +246,10 @@ class SleepPlanReport:
     kernel: str
     api_version: str
     physiology_kernel: str
+    realized_sensitivity: Optional[RealizedSensitivity] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        result = {
             'reference_time_utc': self.reference_time_utc,
             'horizon_hours': self.horizon_hours,
             'horizon_end_utc': self.horizon_end_utc,
@@ -237,6 +263,9 @@ class SleepPlanReport:
             'api_version': self.api_version,
             'physiology_kernel': self.physiology_kernel,
         }
+        if self.realized_sensitivity is not None:
+            result['realized_sensitivity'] = self.realized_sensitivity.to_dict()
+        return result
 
 
 @dataclass(frozen=True)

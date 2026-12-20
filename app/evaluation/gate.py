@@ -32,6 +32,7 @@ from .constants import (DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS, EQ18_MI
                         SOL_HARD_GATE_MINUTES, SOL_OPTIMAL_BAND_MINUTES,
                         SLEEP_EFFICIENCY_MIN)
 from .report import BlockDiagnostics, GateFailure, ValidityGate
+from .sleep_math import realized_sleep_hours
 
 TRACK_MAIN_SLEEP = 'main_sleep'
 TRACK_STRATEGIC_NAP = 'strategic_nap'
@@ -81,8 +82,7 @@ def assess_block(block, onset_state, onset_clock, phase_offset, *, wake_state, w
                                                mode=MODE_BPRIME)
 
     sol_optimal = sol_minutes <= SOL_OPTIMAL_BAND_MINUTES
-    realized = max(0.0, min(planned_hours - sol_minutes / 60.0,
-                            natural if natural is not None else planned_hours))
+    realized = realized_sleep_hours(planned_hours, sol_minutes, natural)
     efficiency = realized / planned_hours if planned_hours > 0 else 0.0
     unfilled = max(0.0, planned_hours - natural) if natural is not None else 0.0
     truncation = max(0.0, natural - planned_hours) if natural is not None else None
