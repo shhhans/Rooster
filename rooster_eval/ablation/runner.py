@@ -91,13 +91,8 @@ class HarnessTools:
         return compare_sleep_plans(baseline_report, candidate_report)
 
     def diagnostics(self, report) -> dict:
-        return {'validity_gate': report.validity_gate.to_dict(),
-                'per_block_diagnostics': [block.to_dict()
-                                          for block in report.per_block_diagnostics],
-                'w_eff': report.waking_quality.w_eff,
-                'd_bar_end': report.recovery_curve.d_bar_end,
-                'reserve_score_end': report.recovery_curve.reserve_score[-1],
-                'mean_cpd_hours': report.circadian_alignment.mean_cpd_hours}
+        from .arms import evaluation_feedback
+        return evaluation_feedback(report)
 
     def comparison(self, comparison) -> dict:
         return comparison.to_dict()
@@ -219,27 +214,44 @@ def git_fingerprint() -> dict:
 
 
 def _totals(records_rounds):
-    usage = {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0}
+    """Aggregate multi-round usage/latency with the unknown-preserved contract.
+
+    A usage field stays ``None`` in the total when ANY round reports it as
+    ``None``/missing (or carries no usage dict at all) -- a partial sum of
+    known rounds must never masquerade as the exact total. Numbers accumulate
+    only when every round reports the field numerically.
+    """
+    fields = ('prompt_tokens', 'completion_tokens', 'total_tokens')
+    sums = {field: 0 for field in fields}
+    known = {field: True for field in fields}
     seen_usage = False
     latency = 0
     seen_latency = False
     for record in records_rounds:
         row = record.to_dict() if hasattr(record, 'to_dict') else record
         round_usage = row.get('usage')
-        if isinstance(round_usage, dict):
+        if round_usage is not None:
             seen_usage = True
-            for key in usage:
-                value = round_usage.get(key)
-                if isinstance(value, (int, float)):
-                    usage[key] += value
+        if isinstance(round_usage, dict):
+            for field_name in fields:
+                value = round_usage.get(field_name)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    sums[field_name] += value
                 else:
-                    usage[key] = None
+                    known[field_name] = False
+        else:
+            # A round without any usage dict leaves every field unknown.
+            for field_name in fields:
+                known[field_name] = False
         round_latency = row.get('latency_ms')
-        if isinstance(round_latency, (int, float)):
+        if isinstance(round_latency, (int, float)) and not isinstance(round_latency, bool):
             latency += round_latency
             seen_latency = True
-    return ({key: (value if seen_usage else None) for key, value in usage.items()}
-            if seen_usage else None), (latency if seen_latency else None)
+    usage = None
+    if seen_usage:
+        usage = {field_name: (sums[field_name] if known[field_name] else None)
+                 for field_name in fields}
+    return usage, (latency if seen_latency else None)
 
 
 def run_ablation(config: RunConfig) -> dict:
@@ -374,6 +386,18 @@ def _finalize(scenario: Scenario, arm_name: str, sample_index: int, result,
             failure_kind = None if native_valid else FAILURE_GATE
             failure_reasons = sorted({reason.code for reason in report.validity_gate.failure_reasons}) \
                 if not native_valid else []
+    if not native_valid and not failure_reasons and native_blocks:
+        # Arm-level gate failure without codes (e.g. a closed loop that never
+        # passed): derive the structured breakdown from the Layer 2 evaluation
+        # so View 1 never reports an empty failure split for a failing plan.
+        try:
+            report = cache_planned.evaluate(native_blocks,
+                                            horizon_hours=scenario.horizon_hours)
+        except ValueError:
+            failure_reasons = ['invalid_plan_input']
+        else:
+            failure_reasons = sorted({reason.code
+                                      for reason in report.validity_gate.failure_reasons})
     used_fallback = not native_valid
     evaluated_blocks = list(fallback_blocks) if used_fallback else native_blocks
     evaluated_report = cache_planned.evaluate(evaluated_blocks,

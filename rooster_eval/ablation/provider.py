@@ -7,8 +7,9 @@ first-round-invalid -> tool-repaired-valid closed loop.
 
 ``MiniMaxChatProvider`` performs one non-streaming OpenAI-compatible chat
 completion per call against the MiniMax endpoint (repo convention:
-``MiniMax-M3.1-Flash`` via ``MINIMAX_API_KEY``; see
-``app/roster_parser/provider.py``). The API key is only read from the
+``https://api.minimax.cn/v1/chat/completions`` as in ``app/planning/provider.py``,
+model ``MiniMax-M3.1-Flash`` via ``MINIMAX_API_KEY``; ``MINIMAX_BASE_URL``
+overrides the endpoint). The API key is only read from the
 environment, never logged, never persisted, and redacted from errors.
 Provider usage counters are preserved verbatim: unknown fields stay ``None``
 and are never fabricated as 0.
@@ -25,7 +26,10 @@ from .fixtures import Scenario
 from .extractor import canonical_bytes
 
 DEFAULT_ABLATION_MODEL = 'MiniMax-M3.1-Flash'
-DEFAULT_BASE_URL = 'https://api.minimaxi.com/v1'
+#: Aligned with the repo's existing planning client convention
+#: (``app/planning/provider.py`` posts to ``https://api.minimax.cn/v1/chat/completions``);
+#: ``MINIMAX_BASE_URL`` keeps an explicit override.
+DEFAULT_BASE_URL = 'https://api.minimax.cn/v1'
 DEFAULT_TIMEOUT_SECONDS = 60.0
 DEFAULT_MAX_COMPLETION_TOKENS = 16384
 

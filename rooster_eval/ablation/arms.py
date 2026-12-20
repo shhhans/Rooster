@@ -25,7 +25,7 @@ from typing import Callable, Protocol, runtime_checkable
 
 from app.evaluation import FailureKind, compare_sleep_plans, simulate_instinctive_schedule
 
-from .prompts import closed_loop_messages, vanilla_messages
+from .prompts import append_round_feedback, closed_loop_messages, vanilla_messages
 from .provider import ProviderError
 
 DEFAULT_MAX_ROUNDS = 3
@@ -144,7 +144,7 @@ def _llm_round(request: ArmRequest, arm_name: str, messages, round_index: int):
     try:
         response = provider.complete(messages, key=key)
     except ProviderError as exc:
-        return RoundRecord(round_index=round_index, kind='llm', messages=messages,
+        return RoundRecord(round_index=round_index, kind='llm', messages=list(messages),
                            raw_output=None, parsed_blocks=None, parse_error=str(exc),
                            tool_calls=None, usage=None, latency_ms=None, model=None), exc
     raw_output = response.content
@@ -153,7 +153,7 @@ def _llm_round(request: ArmRequest, arm_name: str, messages, round_index: int):
         parsed = parse_blocks_payload(raw_output)
     except ValueError as exc:
         parse_error = str(exc)
-    return RoundRecord(round_index=round_index, kind='llm', messages=messages,
+    return RoundRecord(round_index=round_index, kind='llm', messages=list(messages),
                        raw_output=raw_output, parsed_blocks=parsed,
                        parse_error=parse_error, tool_calls=None, usage=response.usage,
                        latency_ms=response.latency_ms, model=response.model,
@@ -225,16 +225,15 @@ class RoosterFullArm:
 
     def plan(self, request: ArmRequest, tools: ToolSeam) -> ArmRunResult:
         max_rounds = max(1, int(request.max_rounds or DEFAULT_MAX_ROUNDS))
+        # The conversation persists across rounds: every stateless
+        # provider.complete() call sees the frozen snapshot, the JSON schema,
+        # all prior submissions and all prior tool diagnostics.
+        messages = closed_loop_messages(request.scenario)
         rounds: list[RoundRecord] = []
         candidates: list[tuple[int, list[dict], object]] = []   # (round, blocks, report)
         provider_error: ProviderError | None = None
         schema_errors = 0
         for round_index in range(max_rounds):
-            diagnostics = None
-            if round_index > 0:
-                diagnostics = _diagnostics_payload(candidates, schema_errors)
-            messages = closed_loop_messages(request.scenario, diagnostics=diagnostics,
-                                            round_index=round_index)
             record, error = _llm_round(request, self.name, messages, round_index)
             if error is not None:
                 provider_error = error
@@ -242,19 +241,25 @@ class RoosterFullArm:
                 break
             if record.parse_error is not None:
                 schema_errors += 1
+                append_round_feedback(messages, raw_output=record.raw_output,
+                                      diagnostics=None)
                 rounds.append(record)
                 continue
             report = tools.evaluate(record.parsed_blocks)
+            comparison = tools.compare(candidates[-1][2], report) if candidates else None
+            diagnostics = evaluation_feedback(report, comparison=comparison,
+                                              round_index=round_index)
             tool_calls = [{'name': 'evaluate_sleep_plan',
                            'arguments': {'sleep_blocks': record.parsed_blocks},
-                           'result': tools.diagnostics(report)}]
-            if candidates:
-                comparison = tools.compare(candidates[-1][2], report)
+                           'result': diagnostics}]
+            if comparison is not None:
                 tool_calls.append({'name': 'compare_sleep_plans',
                                    'arguments': {'baseline_round': candidates[-1][0],
                                                  'candidate_round': round_index},
-                                   'result': tools.comparison(comparison)})
+                                   'result': comparison.to_dict()})
             record.tool_calls = tool_calls
+            append_round_feedback(messages, raw_output=record.raw_output,
+                                  diagnostics=diagnostics)
             rounds.append(record)
             candidates.append((round_index, record.parsed_blocks, report))
         if candidates:
@@ -265,10 +270,15 @@ class RoosterFullArm:
                     valid, key=lambda item: _candidate_w_eff(candidates, item[0]))
                 return ArmRunResult(arm=self.name, rounds=rounds, final_blocks=best_blocks,
                                     final_round_index=best_index)
-            last_index, last_blocks, _ = candidates[-1]
+            # no valid candidate: submit the last one and carry its structured
+            # gate-failure codes into the View 1 breakdown
+            last_index, last_blocks, last_report = candidates[-1]
             return ArmRunResult(arm=self.name, rounds=rounds, final_blocks=last_blocks,
                                 final_round_index=last_index,
-                                failure_kind=FAILURE_GATE)
+                                failure_kind=FAILURE_GATE,
+                                failure_reasons=sorted(
+                                    {reason.code
+                                     for reason in last_report.validity_gate.failure_reasons}))
         failure = FAILURE_PROVIDER_ERROR if provider_error is not None else FAILURE_SCHEMA_ERROR
         return ArmRunResult(arm=self.name, rounds=rounds, final_blocks=None,
                             final_round_index=None, failure_kind=failure)
@@ -281,21 +291,24 @@ def _candidate_w_eff(candidates, round_index):
     return float('-inf')
 
 
-def _diagnostics_payload(candidates, schema_errors):
-    """Compact tool feedback for the next closed-loop round."""
-    if not candidates:
-        return {'previous_submission': 'not a valid plan JSON',
-                'schema_errors': schema_errors}
-    index, _, report = candidates[-1]
-    payload = {'round': index, 'schema_errors': schema_errors,
+def evaluation_feedback(report, *, comparison=None, round_index=None) -> dict:
+    """Single source of truth for the Layer 2 diagnostic feedback payload.
+
+    Shared by the ``rooster_full`` round feedback, the ``evaluate_sleep_plan``
+    tool-result trace entries and ``HarnessTools.diagnostics`` so the three
+    copies cannot drift. ``comparison`` is the actual pairwise
+    ``compare_sleep_plans`` result against the previous candidate (or ``None``
+    for the first evaluated round).
+    """
+    payload = {'round': round_index,
                'validity_gate': report.validity_gate.to_dict(),
-               'per_block_diagnostics': [block.to_dict() for block in report.per_block_diagnostics],
+               'per_block_diagnostics': [block.to_dict()
+                                         for block in report.per_block_diagnostics],
                'w_eff': report.waking_quality.w_eff,
                'd_bar_end': report.recovery_curve.d_bar_end,
                'reserve_score_end': report.recovery_curve.reserve_score[-1],
-               'mean_cpd_hours': report.circadian_alignment.mean_cpd_hours}
-    if len(candidates) >= 2:
-        payload['comparison_vs_best'] = 'see compare_sleep_plans tool result above'
+               'mean_cpd_hours': report.circadian_alignment.mean_cpd_hours,
+               'compare_sleep_plans': comparison.to_dict() if comparison is not None else None}
     return payload
 
 

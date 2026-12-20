@@ -127,6 +127,19 @@ def build_source_db(path):
     insert_flight(conn, event_id='flight-pending', start=T0 + timedelta(hours=17),
                   departure=iso(T0 + timedelta(hours=17)), arrival=iso(T0 + timedelta(hours=27)),
                   origin='HKG', destination='LHR', number='0107', created_in_txn='txn-pending')
+    # Immovable Commitment inside the planning window (end_utc payload field).
+    insert_event(conn, event_id='commitment-window', track='schedule', title='commitment',
+                 start=T0 + timedelta(hours=30),
+                 payload={'label': 'simulator session', 'end_utc': iso(T0 + timedelta(hours=33)),
+                          'locked': True})
+    # Commute roster row (context; Layer 2 applies its own duty vocabulary).
+    insert_event(conn, event_id='commute-window', track='schedule', title='commute',
+                 start=T0 + timedelta(hours=40),
+                 payload={'label': 'hotel to base', 'end_utc': iso(T0 + timedelta(hours=41))})
+    # Commitment inside the tail window.
+    insert_event(conn, event_id='commitment-tail', track='schedule', title='commitment',
+                 start=T0 + timedelta(hours=125),
+                 payload={'label': 'medical check', 'end_utc': iso(T0 + timedelta(hours=127))})
     conn.commit()
     conn.close()
 
@@ -187,13 +200,19 @@ def test_extractor_visibility_and_windows(source_db, tmp_path):
     assert history_ids == ['sleep-visible']          # ongoing + future hidden
 
     duty_ids = [event['id'] for event in fixture['duties']]
-    # window duty + crossing duty (starts inside the window); past/retracted/
-    # superseded/pending/beyond excluded. Sorted by start time.
-    assert duty_ids == ['flight-window', 'flight-crossing']
+    # window duty, locked commitment and commute context (all schedule rows
+    # carrying an end), plus the crossing duty. Sorted by start time.
+    assert duty_ids == ['flight-window', 'commitment-window', 'commute-window',
+                        'flight-crossing']
+    commitment = next(event for event in fixture['duties']
+                      if event['id'] == 'commitment-window')
+    assert commitment['kind'] == 'commitment' and commitment['label'] == 'simulator session'
+    commute = next(event for event in fixture['duties'] if event['id'] == 'commute-window')
+    assert commute['kind'] == 'commute'
 
     tail_ids = [event['id'] for event in fixture['tail_window']['duties']]
-    # tail duty + crossing duty (lands inside the tail window)
-    assert tail_ids == ['flight-crossing', 'flight-tail']
+    # crossing duty, tail duty and the tail commitment (sorted by start)
+    assert tail_ids == ['flight-crossing', 'flight-tail', 'commitment-tail']
     assert fixture['tail_window']['start_utc'] == iso(T0 + timedelta(hours=120))
     assert fixture['tail_window']['end_utc'] == iso(T0 + timedelta(hours=144))
 

@@ -73,20 +73,37 @@ CLOSED_LOOP_SYSTEM_PROMPT = (
 )
 
 
-def closed_loop_messages(scenario: Scenario, *, diagnostics: dict | None = None,
-                         round_index: int = 0) -> list[dict]:
-    """Prompt for one ``rooster_full`` round (diagnostics appended after round 0)."""
-    messages = [{'role': 'system', 'content': CLOSED_LOOP_SYSTEM_PROMPT}]
-    if round_index == 0:
-        messages.append({'role': 'user', 'content': _user_prompt(scenario)})
-        return messages
-    note = ('Submit an improved plan for the same frozen window. '
-            'Respond with the same JSON schema.')
+def closed_loop_messages(scenario: Scenario) -> list[dict]:
+    """Round-0 conversation for ``rooster_full``: [system, user(snapshot + schema)].
+
+    The caller keeps this list and appends assistant/feedback turns per round
+    (``append_round_feedback``), so every stateless ``provider.complete()``
+    call sees the full frozen snapshot, the output schema and all tool
+    diagnostics of the previous rounds.
+    """
+    return [{'role': 'system', 'content': CLOSED_LOOP_SYSTEM_PROMPT},
+            {'role': 'user', 'content': _user_prompt(scenario)}]
+
+
+def append_round_feedback(messages: list[dict], *, raw_output: str | None,
+                          diagnostics: dict | None) -> list[dict]:
+    """Append one closed-loop exchange: assistant reply + structured feedback.
+
+    The frozen snapshot, the JSON schema and every prior diagnostic stay in
+    the conversation; the new user turn only adds the evaluation result of the
+    submission just made (and, once a previous candidate exists, the actual
+    ``compare_sleep_plans`` metrics). ``diagnostics`` is ``None`` only when the
+    submission was not parseable plan JSON at all.
+    """
+    messages.append({'role': 'assistant', 'content': raw_output if raw_output is not None else ''})
     if diagnostics is None:
-        note = ('Your previous response was not a valid plan JSON. ' + note)
+        note = ('Your previous response was not a valid plan JSON. Submit one plan for the '
+                'same frozen window, matching the JSON schema from the first message.')
     else:
         note = ('Evaluation of your previous submission:\n'
                 + json.dumps(diagnostics, sort_keys=True, separators=(',', ':'),
-                             ensure_ascii=False) + '\n\n' + note)
+                             ensure_ascii=False)
+                + '\n\nSubmit an improved plan for the same frozen window. Respond with '
+                  'the same JSON schema from the first message.')
     messages.append({'role': 'user', 'content': note})
     return messages

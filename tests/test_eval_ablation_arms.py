@@ -210,6 +210,93 @@ def test_rooster_full_bounded_rounds_and_best_valid_selection(scenario, cache, m
     assert result.rounds[1].tool_calls[-1]['name'] == 'compare_sleep_plans'
 
 
+def test_rooster_full_round_1_messages_carry_frozen_snapshot_and_diagnostics(
+        scenario, cache, mock_provider):
+    """B1 regression: repair rounds must keep the frozen snapshot, the JSON
+    schema and the real structured tool diagnostics (incl. the actual
+    compare_sleep_plans result) in the stateless conversation."""
+    arm = RoosterFullArm()
+    tools = tools_for(cache)
+    result = arm.plan(ArmRequest(scenario=scenario, sample_index=0, max_rounds=3,
+                                 provider=mock_provider), tools)
+    for record in result.rounds:
+        messages = record.messages
+        roles = [message['role'] for message in messages]
+        assert roles[0] == 'system' and roles[1] == 'user'
+        round0_user = messages[1]['content']
+        # frozen snapshot + schema present in EVERY round's conversation
+        assert scenario.reference_time_utc in round0_user
+        assert '"duties"' in round0_user
+        assert 'sleep_blocks' in round0_user
+        assert 'tail_window' not in round0_user
+        if record.round_index == 0:
+            assert roles == ['system', 'user']
+            continue
+        # prior assistant submissions + structured feedback turns accumulate:
+        # [system, user0] + [assistant_k, user_feedback_k] * round_index
+        assert roles == ['system', 'user'] + ['assistant', 'user'] * record.round_index
+        # the assistant turn immediately before the feedback is the previous
+        # round's verbatim raw output
+        assert messages[-2]['content'] == result.rounds[record.round_index - 1].raw_output
+        feedback = messages[-1]['content']
+        assert 'Evaluation of your previous submission' in feedback
+        assert '"validity_gate"' in feedback
+        assert '"per_block_diagnostics"' in feedback
+        assert '"w_eff"' in feedback
+        # the actual compare_sleep_plans structured result reaches the model
+        # as soon as a previous candidate exists to compare against
+        if record.round_index == 1:
+            assert '"compare_sleep_plans":null' in feedback   # round 0 had no prior candidate
+        else:
+            assert '"delta_w_eff"' in feedback
+        diagnostics = json.loads(feedback.split('Evaluation of your previous submission:\n')[1]
+                                  .split('\n\nSubmit an improved plan')[0])
+        if record.round_index >= 2:
+            assert diagnostics['compare_sleep_plans'] is not None
+        # the diagnostics describe the PREVIOUS submission's evaluation
+        previous = result.rounds[record.round_index - 1]
+        previous_report = tools.evaluate(previous.parsed_blocks)
+        assert diagnostics['validity_gate']['passed'] == previous_report.validity_gate.passed
+        assert diagnostics['w_eff'] == previous_report.waking_quality.w_eff
+
+
+def test_rooster_full_schema_error_round_still_gets_feedback(scenario, cache):
+    """A non-JSON submission is fed back (assistant turn + corrective note)
+    while the frozen snapshot stays in the conversation."""
+    from rooster_eval.ablation.provider import ProviderResponse
+
+    class GarbageThenValidProvider:
+        name = 'garbage-then-valid'
+
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, messages, *, key):
+            self.calls += 1
+            if self.calls == 1:
+                content = 'this is not json'
+            else:
+                content = json.dumps(
+                    {'sleep_blocks': [{'id': 'g1',
+                                       'start_utc': '2026-11-13T15:00:00Z',
+                                       'end_utc': '2026-11-13T23:00:00Z',
+                                       'role': 'main'}]}, sort_keys=True)
+            return ProviderResponse(content=content, finish_reason='stop', model='m',
+                                    usage=None, latency_ms=None, raw=None)
+
+    arm = RoosterFullArm()
+    tools = tools_for(cache)
+    result = arm.plan(ArmRequest(scenario=scenario, sample_index=0, max_rounds=2,
+                                 provider=GarbageThenValidProvider()), tools)
+    assert len(result.rounds) == 2
+    assert result.rounds[0].parse_error is not None
+    # the repair round saw the corrective feedback and the frozen snapshot
+    feedback = result.rounds[1].messages[3]['content']
+    assert 'not a valid plan JSON' in feedback
+    assert scenario.reference_time_utc in result.rounds[1].messages[1]['content']
+    assert result.failure_kind is None
+
+
 def test_rooster_full_respects_max_rounds_one(scenario, cache, mock_provider):
     arm = RoosterFullArm()
     tools = tools_for(cache)

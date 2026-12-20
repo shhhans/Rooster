@@ -154,7 +154,7 @@ def _sleep_history(rows, t0):
 
 def _schedule_event(row):
     payload = json.loads(row['payload'])
-    end_field = _SCHEDULE_END_FIELD.get(row['title'])
+    end_field = _SCHEDULE_END_FIELD.get(row['title'], 'end_utc')
     raw_end = payload.get(end_field) if end_field else None
     if not raw_end:
         return None
@@ -171,8 +171,16 @@ def _schedule_event(row):
                      origin=raw.get('origin'), destination=raw.get('destination'),
                      origin_timezone=payload.get('origin_tz'),
                      destination_timezone=payload.get('destination_tz'))
-    else:
+    elif row['title'] == 'duty':
         event['duty_code'] = payload.get('duty_code')
+    else:
+        # Other immovable/context roster rows kept by the sandbox view
+        # (e.g. commitment / commute rows carrying an end_utc payload field).
+        # Kinds stay verbatim so Layer 2 applies its own vocabulary
+        # (locked commitments gate; commute is context, never a gate rule).
+        for key in ('label', 'code', 'locked', 'location'):
+            if payload.get(key) is not None:
+                event[key] = payload[key]
     return event
 
 

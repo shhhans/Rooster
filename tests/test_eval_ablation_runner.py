@@ -93,7 +93,15 @@ def test_trace_records_llm_messages_and_tool_rounds(one_scenario_bundle):
     rooster = [line for line in lines if line['arm'] == 'rooster_full'][0]
     assert len(rooster['rounds']) == 3
     assert rooster['rounds'][0]['tool_calls'][0]['name'] == 'evaluate_sleep_plan'
-    assert rooster['rounds'][1]['messages'][1]['content'].startswith('Evaluation of your previous')
+    # the persistent conversation: round >= 1 carries the round-0 frozen
+    # snapshot, the prior assistant turn and the structured feedback
+    round1 = rooster['rounds'][1]
+    assert round1['messages'][1]['role'] == 'user'
+    assert '2026-11-12T13:00:00Z' in round1['messages'][1]['content']
+    assert '"duties"' in round1['messages'][1]['content']
+    assert round1['messages'][2]['role'] == 'assistant'
+    assert round1['messages'][3]['content'].startswith('Evaluation of your previous')
+    assert '"compare_sleep_plans"' in round1['messages'][3]['content']
     instinctive = [line for line in lines if line['arm'] == 'instinctive'][0]
     assert instinctive['rounds'][0]['kind'] == 'generator'
 
@@ -102,6 +110,61 @@ def test_unknown_arm_fails_fast(tmp_path):
     with pytest.raises(KeyError, match='unknown planner arm'):
         run_ablation(RunConfig(mode='mock', samples=1, scenario_ids=(SCENARIO_A,),
                                arms=('nope',), registry=ArmRegistry()))
+
+
+# ---------------------------------------------------------------------------
+# Multi-round usage aggregation (unknown-preserved contract)
+# ---------------------------------------------------------------------------
+
+def _usage_row(usage, latency=None):
+    return {'usage': usage, 'latency_ms': latency}
+
+
+@pytest.mark.parametrize('usages,expected', [
+    ([None, {'prompt_tokens': 100, 'completion_tokens': 10, 'total_tokens': 110}],
+     {'prompt_tokens': None, 'completion_tokens': None, 'total_tokens': None}),
+    ([{'prompt_tokens': 100, 'completion_tokens': 10, 'total_tokens': 110}, None],
+     {'prompt_tokens': None, 'completion_tokens': None, 'total_tokens': None}),
+    ([{'prompt_tokens': 100, 'completion_tokens': 10, 'total_tokens': 110},
+      {'prompt_tokens': 50, 'completion_tokens': 5, 'total_tokens': 55}],
+     {'prompt_tokens': 150, 'completion_tokens': 15, 'total_tokens': 165}),
+    # missing FIELD (not whole dict) poisons only that field
+    ([{'prompt_tokens': 100, 'completion_tokens': None, 'total_tokens': 110},
+      {'prompt_tokens': 50, 'completion_tokens': 5, 'total_tokens': 55}],
+     {'prompt_tokens': 150, 'completion_tokens': None, 'total_tokens': 165}),
+])
+def test_totals_preserve_unknown_usage_fields(usages, expected):
+    from rooster_eval.ablation.runner import _totals
+    totals, latency = _totals([_usage_row(usage, 7) for usage in usages])
+    assert totals == expected                      # never crashes, never fabricates 0
+    assert latency == 14
+
+
+def test_totals_all_unknown_and_empty():
+    from rooster_eval.ablation.runner import _totals
+    totals, latency = _totals([_usage_row(None), _usage_row(None)])
+    assert totals is None and latency is None
+    assert _totals([]) == (None, None)
+    # all-None usage dicts still count as "usage seen" but every field unknown
+    totals, _ = _totals([_usage_row({'prompt_tokens': None, 'completion_tokens': None,
+                                     'total_tokens': None})])
+    assert totals == {'prompt_tokens': None, 'completion_tokens': None,
+                      'total_tokens': None}
+
+
+# ---------------------------------------------------------------------------
+# rooster_full gate-failure breakdown (Spec B2)
+# ---------------------------------------------------------------------------
+
+def test_rooster_full_max_rounds_1_reports_gate_failure_codes():
+    bundle = run_ablation(RunConfig(mode='mock', samples=1, max_rounds=1,
+                                    arms=('rooster_full',), scenario_ids=(SCENARIO_A,)))
+    record = bundle['records'][0]
+    assert record.failure_kind == 'gate_failure'
+    assert record.failure_reasons, 'gate failure must carry structured codes'
+    assert 'duty_overlap' in record.failure_reasons
+    report = json.loads(json.dumps(bundle['trace_lines'][0]))
+    assert report['final']['failure_reasons'] == record.failure_reasons
 
 
 def test_runner_rejects_unknown_mode():

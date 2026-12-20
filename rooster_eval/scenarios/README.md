@@ -11,9 +11,10 @@
 
 重新提取（需要本机存在源库；其余所有测试与 Mock/Dry-Run 均不依赖 .db）：
 
-```bash
-D:/Environments/Miniforge/envs/205agent/python.exe -m rooster_eval.ablation extract \
-  --source-db <path-to>/evaluation-initial-2026-11.db \
+```powershell
+conda activate 205agent
+python -m rooster_eval.ablation extract `
+  --source-db <path-to>/evaluation-initial-2026-11.db `
   --output-dir rooster_eval/scenarios
 ```
 
@@ -43,6 +44,7 @@ D:/Environments/Miniforge/envs/205agent/python.exe -m rooster_eval.ablation extr
 ## 已知数据边界（如实记录，不做合成修补）
 
 - 源库实际睡眠观测止于 2026-11-18 07:00（上海本地）。场景 D/E/F 的 t0 前观测空窗分别为 36h/61h/294h；Layer 1 归一化语义（推断清醒自最后一条实际睡眠结束直至知识截止）使这些场景的 t0 生理状态一致偏向剥夺，对所有臂一视同仁。字段 `provenance.history_gap_hours_before_t0` 逐场景记录该空窗。
+- 已只读核查归档库：不存在任何 `commitment` / `commute` 行（全部 10 条 schedule 行仅 flight/duty，A–F 窗口与尾部窗口亦无），故 fixtures 无不可移动 `Commitment` 可提取；提取器仍支持带 `end_utc` 的 commitment/commute 行（kind 原样保留，锁定 commitment 由 Layer 2 硬约束消费），并有合成库测试覆盖。
 - 源库无 location 轨道事件：waking-quality 的本地白天窗口（w_local）按档案 home_timezone（Asia/Shanghai）计算，跨时区航段不做位置推断（不合成任何事件）。该约束对所有臂一致，不影响臂间对比的有效性。
 - 库内 76 条 baseline 睡眠建议（proposed/planned）不进入 fixture：臂自产睡眠方案，建议不是不可移动承诺。
 - 睡眠模型输出是模型计算结果，不是临床疲劳或适任判断。
