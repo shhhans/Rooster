@@ -47,8 +47,8 @@ Two deliberate, documented deviations from the printed supplementary text:
    benchmark comparison.
 
 On top of the B' asymptote, a protective sleep-debt floor
-(``SLEEP_DEBT_FLOOR``, the exact 24 h cycle-mean debt of a hypothetical 8.9 h/
-night sleeper) bounds multi-day hypersomnia: the floor never engages for the
+(``SLEEP_DEBT_FLOOR``, the linear 24 h cycle-mean debt estimate of a
+hypothetical 8.9 h/night sleeper) bounds multi-day hypersomnia: the floor never engages for the
 8 h/night steady state (which oscillates in [d0, d_bed] =
 [0.28169, 0.34694], above the floor 0.23747) nor for normal recovery sleep,
 and it keeps ``L(t) = U*d(t)`` at or above a physically reasonable level under
@@ -124,21 +124,34 @@ D0 = UMP_PARAMETERS['L0'] / UMP_PARAMETERS['U']
 MODE_PAPER = 'paper'
 MODE_BPRIME = 'bprime'
 D_SLEEP_ASYMPTOTE_PAPER = -2.0
-_D_BED_HABITUAL_BPRIME = 1.0 - (1.0 - D0) * math.exp(-16.0 / UMP_PARAMETERS['tau_la'])
+
+#: Habitual 16 h-wake / 8 h-sleep reference cycle. The plan-B' asymptote and
+#: its cycle mean are calibrated on this schedule's 07:00 wake state (Issue
+#: #13); the benchmark and test helpers reuse these exports instead of
+#: restating the 16.0 / 8.0 literals.
+HABITUAL_WAKE_HOURS = 16.0
+HABITUAL_SLEEP_HOURS = 8.0
+
+_D_BED_HABITUAL_BPRIME = 1.0 - (1.0 - D0) * math.exp(-HABITUAL_WAKE_HOURS / UMP_PARAMETERS['tau_la'])
 D_SLEEP_ASYMPTOTE_BPRIME = (D0 - _D_BED_HABITUAL_BPRIME
-                            * math.exp(-8.0 / UMP_PARAMETERS['tau_la'])) \
-    / (1.0 - math.exp(-8.0 / UMP_PARAMETERS['tau_la']))
+                            * math.exp(-HABITUAL_SLEEP_HOURS / UMP_PARAMETERS['tau_la'])) \
+    / (1.0 - math.exp(-HABITUAL_SLEEP_HOURS / UMP_PARAMETERS['tau_la']))
 
 #: Exact 24 h cycle-mean debt of the 16w/8s plan-B' fixed point: the wake
 #: branch sits on d0 at 07:00 and rises during the day, so the cycle mean is
 #: above d0 (about 0.314576) even though every 07:00 wake state is exactly d0.
-D_MEAN_HABITUAL_BPRIME = (16.0 + 8.0 * D_SLEEP_ASYMPTOTE_BPRIME) / 24.0
+D_MEAN_HABITUAL_BPRIME = (HABITUAL_WAKE_HOURS
+                          + HABITUAL_SLEEP_HOURS * D_SLEEP_ASYMPTOTE_BPRIME) \
+    / (HABITUAL_WAKE_HOURS + HABITUAL_SLEEP_HOURS)
 
-#: Protective sleep-debt floor: the exact 24 h cycle-mean debt of a
-#: hypothetical 8.9 h/night sleeper under plan B' (mean = (W + S*D)/24 with
-#: W = 15.1 h, S = 8.9 h). The 8 h/night steady state (debt in
-#: [d0, d_bed] = [0.28169, 0.34694]) never reaches it; only extreme multi-day
-#: over-sleep does.
+#: Protective sleep-debt floor: the linear 24 h cycle-mean debt estimate of a
+#: hypothetical 8.9 h/night sleeper under plan B', ``(W + S * D) / 24`` with
+#: W = 15.1 h, S = 8.9 h and D the plan-B' sleep asymptote. The linear
+#: weighting coincides with the exact exponential cycle mean only when
+#: W = 2S (the 16w/8s reference cycle); for 15.1w/8.9s the exact analytic
+#: mean is about 0.26958 while this linear estimate is about 0.23747. The
+#: 8 h/night steady state (debt in [d0, d_bed] = [0.28169, 0.34694]) never
+#: reaches it; only extreme multi-day over-sleep does.
 SLEEP_DEBT_FLOOR = ((24.0 - 8.9) + 8.9 * D_SLEEP_ASYMPTOTE_BPRIME) / 24.0
 
 #: Local-clock anchoring of the Eq (S2) waveform: t_circ = local hours since

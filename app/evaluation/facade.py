@@ -16,7 +16,9 @@ from app.sleep_model.contracts import digest
 from app.sleep_model.literature import (MODE_BPRIME, advance_ump, local_clock_hours, sleep_latency_minutes,
                                         spontaneous_sleep_duration_hours)
 
-from .constants import CURVE_HISTORY_HOURS, D_4H, D0, GRID_STEP_HOURS, NATURAL_SEARCH_MIN_HOURS
+from app.sleep_model.literature import D0
+
+from .constants import CURVE_HISTORY_HOURS, D_4H, GRID_STEP_HOURS, NATURAL_SEARCH_MIN_HOURS
 from .gate import assess_validity, duty_spans, flexible_commitment_spans, fixed_commitment_spans
 from .report import (CircadianAlignment, CircadianDayDeviation, PlanComparison,
                      RealizedBlock, RealizedSensitivity, RecoveryCurve, SleepPlanReport)

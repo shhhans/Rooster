@@ -86,7 +86,10 @@ choice rather than a stated paper result.
 Anchoring the mean pulled the 07:00 wake state down to `d(07:00) ≈ 0.2472`,
 `S(07:00) ≈ 160.8 ms` (15 ms below `S0`), and a well-rested 23:00 onset
 terminated spontaneously at only 6.11 h instead of the paper-calibrated
-8.00 h.
+8.00 h. (Attribution: 6.11 h is the joint effect of the pre-#13 clock origin
+2.0 *and* the old asymptote; fixing the origin alone -- 5.0 with the old
+asymptote -- already restores the 23:00 spontaneous duration to ≈ 6.87 h,
+and the paper-calibrated 8.00 h requires both fixes together.)
 
 **Plan B' (Issue #13, Hans decided)**: replace the sleep-branch asymptote
 with the exact closed form that pins the 16w/8s fixed point's 07:00 wake
@@ -114,8 +117,11 @@ The paper-verbatim asymptote (`-2`, no floor) remains available as
 
 ### Protective sleep-debt floor
 
-`SLEEP_DEBT_FLOOR = ((24 - 8.9) + 8.9 * d_sleep) / 24 ≈ 0.237466` is the exact
-24 h cycle-mean debt of a hypothetical 8.9 h/night sleeper under plan B'. The
+`SLEEP_DEBT_FLOOR = ((24 - 8.9) + 8.9 * d_sleep) / 24 ≈ 0.237466` is the
+linearized 24 h cycle-mean debt of a hypothetical 8.9 h/night sleeper under
+plan B' (the same linear estimate as `D_MEAN_HABITUAL_BPRIME`; the exact
+fixed-point cycle mean at 15.1 h wake / 8.9 h sleep is ≈ 0.26958 -- the two
+coincide only when wake = 2·sleep, as at 16w/8s). The
 floor clamps `d` (hence `L = U*d`) during sleep with an exact seam split
 (analytic advance to the crossing time, then constant `L`), so extended
 multi-day hypersomnia cannot drive `L/S/P` below a physically reasonable

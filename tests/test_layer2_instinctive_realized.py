@@ -1,10 +1,12 @@
 from datetime import timedelta
+import json
 import random
 
 import pytest
 
 from app.contracts.time import dt
-from app.evaluation import compare_sleep_plans, evaluate_sleep_plan, simulate_instinctive_schedule
+from app.evaluation import (FailureKind, compare_sleep_plans, evaluate_sleep_plan,
+                            simulate_instinctive_schedule)
 from tests.test_layer2_evaluation import T0, habit_snapshot, iso, night_blocks
 
 
@@ -32,6 +34,31 @@ def test_instinctive_threshold_sensitivity_on_late_habit():
     assert dt(early.sleep_blocks[0]['start_utc']) < dt(later.sleep_blocks[0]['start_utc'])
     first = evaluate_sleep_plan(snapshot, early.sleep_blocks, reference_time_utc=iso(t0), horizon_hours=48)
     assert 15 < first.per_block_diagnostics[0].sol_minutes <= 30
+
+
+def test_instinctive_uses_the_shared_eq3_search_window(monkeypatch):
+    # The generator must resolve Eq 3 through the same shared window helper
+    # as the gate (Issue #18): at least the 18 h floor, extended to the free
+    # window when the opportunity outlives it.
+    import app.evaluation.instinctive as instinctive_module
+    from app.sleep_model.literature import spontaneous_sleep_duration_hours
+
+    captured = []
+
+    def capture(state, **kwargs):
+        captured.append(kwargs['max_hours'])
+        return spontaneous_sleep_duration_hours(state, **kwargs)
+
+    monkeypatch.setattr(instinctive_module, 'spontaneous_sleep_duration_hours', capture)
+    result = simulate_instinctive_schedule(habit_snapshot(), reference_time_utc=iso(T0),
+                                           horizon_hours=48)
+    assert captured
+    assert all(value >= 18.0 for value in captured)
+    # The free window of the uncluttered fixture runs to the 48 h horizon,
+    # so each admitted onset searched max(18 h, horizon - onset).
+    for block in result.sleep_blocks:
+        window = 48.0 - (dt(block['start_utc']) - T0).total_seconds() / 3600.0
+        assert max(18.0, window) in captured
 
 
 def test_realized_view_preserves_default_and_propagates_unachieved_sleep():
@@ -88,7 +115,28 @@ def test_instinctive_full_duty_reports_failure():
                                            reference_time_utc=iso(T0), horizon_hours=48)
     assert result.re_failed and not result.is_feasible
     assert result.sleep_blocks == []
-    assert result.failure_reasons == ['no_valid_sleep_placement']
+    # Issue #18 vocabulary: the placement failure is a *kind*, never a reason
+    # code; with no eligible onset the reason list stays empty.
+    assert result.failure_kind is FailureKind.NO_VALID_SLEEP_PLACEMENT
+    assert result.failure_reasons == []
+
+
+def test_failure_kind_vocabulary_is_a_str_enum():
+    # Both members, plain-string equality and JSON/dict serialization: the
+    # kind travels as its value so rooster_eval can aggregate it directly.
+    assert {kind.value for kind in FailureKind} == {'gate_failure', 'no_valid_sleep_placement'}
+    assert FailureKind.GATE_FAILURE == 'gate_failure'
+    assert FailureKind.NO_VALID_SLEEP_PLACEMENT == 'no_valid_sleep_placement'
+    assert json.dumps(FailureKind.GATE_FAILURE) == '"gate_failure"'
+    assert FailureKind('gate_failure') is FailureKind.GATE_FAILURE
+
+
+def test_feasible_run_reports_no_failure_kind():
+    result = simulate_instinctive_schedule(habit_snapshot(), reference_time_utc=iso(T0),
+                                           horizon_hours=48)
+    assert result.is_feasible and not result.re_failed
+    assert result.failure_kind is None
+    assert result.failure_reasons == []
 
 
 @pytest.mark.parametrize('home,spans', [

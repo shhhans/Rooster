@@ -16,9 +16,10 @@ import pytest
 from app.contracts.time import dt
 from app.evaluation import (D0, D_4H, EQ17_ROUNDING_TOLERANCE_HOURS, PVT_IMPAIRMENT_RT_MS, RT_RESTED_MS,
                             compare_sleep_plans, evaluate_sleep_plan)
-from app.sleep_model.literature import (HARMONIC_AMPLITUDES, MODE_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME, D_MEAN_HABITUAL_BPRIME,
-                                        UMP_PARAMETERS, advance_ump,
-                                        initial_ump_state)
+from app.sleep_model.literature import (D_SLEEP_ASYMPTOTE_BPRIME, D_MEAN_HABITUAL_BPRIME,
+                                        HABITUAL_SLEEP_HOURS, HABITUAL_WAKE_HOURS,
+                                        HARMONIC_AMPLITUDES, MODE_BPRIME,
+                                        UMP_PARAMETERS, advance_ump, initial_ump_state)
 
 UTC = timezone.utc
 
@@ -62,7 +63,8 @@ def failure_codes(report):
     return sorted({reason.code for reason in report.validity_gate.failure_reasons})
 
 
-def converged_cycle_state(wake_hours=16.0, sleep_hours=8.0, cycles=600):
+def converged_cycle_state(wake_hours=HABITUAL_WAKE_HOURS, sleep_hours=HABITUAL_SLEEP_HOURS,
+                          cycles=600):
     state = initial_ump_state()
     for _ in range(cycles):
         state = advance_ump(state, wake_hours, asleep=False, mode=MODE_BPRIME)
@@ -70,7 +72,7 @@ def converged_cycle_state(wake_hours=16.0, sleep_hours=8.0, cycles=600):
     return state
 
 
-def exact_cycle_mean(state, wake_hours=16.0, sleep_hours=8.0):
+def exact_cycle_mean(state, wake_hours=HABITUAL_WAKE_HOURS, sleep_hours=HABITUAL_SLEEP_HOURS):
     """Closed-form 24 h mean of d over one cycle from ``state`` (Eq S5 integrals)."""
     tau = UMP_PARAMETERS['tau_la']
     d_wake_start = state[1]
@@ -490,37 +492,78 @@ def test_cliff_margin_changes_continuously_across_midnight():
                for a, b, expected in zip(margins, margins[1:], (2.0, 1.0, 2.0)))
 
 
-@pytest.mark.parametrize('wake,elapsed,expected_wake_clock,expected_onset_clock', [
-    (datetime(2027, 3, 27, 12, tzinfo=UTC), 14, 13, 27),  # spring forward
-    (datetime(2027, 10, 30, 12, tzinfo=UTC), 14, 12, 26),  # fall back
-    (datetime(2027, 3, 27, 12, tzinfo=UTC), 38, 13, 51),  # over 24 h
-])
-def test_cliff_margin_preserves_onset_clock_across_dst(
-        monkeypatch, wake, elapsed, expected_wake_clock, expected_onset_clock):
-    import app.evaluation.gate as gate_module
-    from app.sleep_model.literature import cliff_analysis
+def test_cliff_margin_tracks_physical_hours_across_dst_via_public_facade():
+    """Issue #16: DST semantics verified through ``evaluate_sleep_plan`` alone.
 
-    calls = []
+    The gate projects ``wake_start`` into the planned onset's fixed UTC
+    offset, so a cliff margin is the physical hour difference between the
+    planned and the critical onset -- never a wall-clock difference. Across
+    a Europe/London spring-forward the onsets step over the skipped wall
+    hour one physical hour at a time; across the fall-back repeat two
+    onsets share the same wall clock while lying one physical hour apart.
+    The small residual around the exact 1.0 h step comes from ``delta_phi``
+    varying along the day."""
+
+    def margins_at(wake, elapses):
+        margins = []
+        for elapsed in elapses:
+            onset = wake + timedelta(hours=elapsed)
+            block = [{'id': 'main', 'start_utc': iso(onset),
+                      'end_utc': iso(onset + timedelta(hours=2))}]
+            report = evaluate_sleep_plan(habit_snapshot(t0=wake, home='Europe/London'), block,
+                                         reference_time_utc=iso(wake), horizon_hours=48.0)
+            margins.append(report.per_block_diagnostics[0].cliff_margin_hours)
+        return margins
+
+    # Spring forward 2027-03-28 01:00 UTC: onsets 13/14/15 h after the wake
+    # are 01:00/02:00/03:00 UTC = 02:00/03:00/04:00 local (BST) -- wall steps
+    # of 2 h/1 h, physical steps of 1 h each.
+    spring = margins_at(datetime(2027, 3, 27, 12, tzinfo=UTC), (13.0, 14.0, 15.0))
+    assert all(margin is not None for margin in spring)
+    assert all(b - a == pytest.approx(1.0, abs=0.1) for a, b in zip(spring, spring[1:]))
+    # The same wake state one physical day later: the margin grows by that
+    # physical day (the onset projection legitimately exceeds 24 clock
+    # hours); delta_phi drifts ~0.2 h between the two days, hence the
+    # tolerance -- a wall-clock wrap would miss by a full hour instead.
+    later = margins_at(datetime(2027, 3, 27, 12, tzinfo=UTC), (37.0, 38.0, 39.0))
+    assert all(l - s == pytest.approx(24.0, abs=0.25) for s, l in zip(spring, later))
+    # Fall back 2027-10-31 01:00 UTC: onsets 12.5/13.5 h after the wake are
+    # 00:30 UTC (01:30 BST) and 01:30 UTC (01:30 GMT) -- the same wall clock,
+    # one physical hour apart.
+    fall = margins_at(datetime(2027, 10, 30, 12, tzinfo=UTC), (12.5, 13.5))
+    assert all(margin is not None for margin in fall)
+    assert fall[1] - fall[0] == pytest.approx(1.0, abs=0.1)
+
+
+def test_natural_search_hours_aligns_generator_and_gate():
+    from app.evaluation.constants import NATURAL_SEARCH_MIN_HOURS, natural_search_hours
+
+    assert NATURAL_SEARCH_MIN_HOURS == 18.0
+    # The gate passes no explicit window and lands on the shared floor.
+    assert natural_search_hours() == NATURAL_SEARCH_MIN_HOURS
+    # A shorter free window still searches the floor; a longer one extends.
+    assert natural_search_hours(12.0) == NATURAL_SEARCH_MIN_HOURS
+    assert natural_search_hours(30.0) == 30.0
+
+
+def test_gate_uses_the_shared_eq3_search_window(monkeypatch):
+    # No public-facade input can reach a spontaneous duration beyond the
+    # 18 h floor today, so the window alignment (Issue #18) is pinned at the
+    # call contract: the gate must resolve Eq 3 with the shared helper.
+    import app.evaluation.gate as gate_module
+    from app.evaluation.constants import natural_search_hours
+    from app.sleep_model.literature import spontaneous_sleep_duration_hours
+
+    captured = []
 
     def capture(state, **kwargs):
-        calls.append((state, kwargs))
-        return cliff_analysis(state, **kwargs)
+        captured.append(kwargs['max_hours'])
+        return spontaneous_sleep_duration_hours(state, **kwargs)
 
-    monkeypatch.setattr(gate_module, 'cliff_analysis', capture)
-    onset = wake + timedelta(hours=elapsed)
-    block = [{'id': 'main', 'start_utc': iso(onset),
-              'end_utc': iso(onset + timedelta(hours=2))}]
-    report = evaluate_sleep_plan(habit_snapshot(t0=wake, home='Europe/London'), block,
-                                 reference_time_utc=iso(wake), horizon_hours=48.0)
-    state, args = calls[0]
-    assert args['state_clock_hours'] == pytest.approx(expected_wake_clock)
-    assert args['planned_onset_clock_hours'] == pytest.approx(expected_onset_clock)
-    assert args['planned_onset_clock_hours'] - args['state_clock_hours'] == elapsed
-    assert args['search_hours'] >= elapsed
-    expected = cliff_analysis(state, **dict(args, state_clock_hours=expected_wake_clock,
-                                           planned_onset_clock_hours=expected_onset_clock))
-    assert report.per_block_diagnostics[0].cliff_margin_hours == pytest.approx(
-        expected['cliff_margin_hours'])
+    monkeypatch.setattr(gate_module, 'spontaneous_sleep_duration_hours', capture)
+    evaluate_sleep_plan(habit_snapshot(), night_blocks(count=1),
+                        reference_time_utc=iso(T0), horizon_hours=48.0)
+    assert captured == [natural_search_hours()]
 
 
 def test_flexible_commitment_counts_sleep_conflict_only():

@@ -302,6 +302,8 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     D_MEAN_HABITUAL_BPRIME,
     D_SLEEP_ASYMPTOTE_BPRIME,
     D_SLEEP_ASYMPTOTE_PAPER,
+    HABITUAL_SLEEP_HOURS,
+    HABITUAL_WAKE_HOURS,
     HARMONIC_AMPLITUDES,
     MODE_BPRIME,
     MODE_PAPER,

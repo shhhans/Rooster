@@ -1,20 +1,24 @@
 """Layer 2 evaluation constants: primary-source physiological values and
-explicit display-engineering boundaries.
+explicit engineering boundaries.
 
-Constants are grouped into three sections, mirroring
-``docs/adr/0002-decouple-physiology-metrics-and-policy.md``:
+The groups mirror the Layer 2 facade record in
+``docs/adr/0002-decouple-physiology-metrics-and-policy.md``, which spans
+Ticket A (core evaluator: strict gate, recovery curve, waking quality) and
+Ticket B (Instinctive Sleeper and realized-sleep sensitivity) across its
+four Layer 2 sections. The constants themselves fall into three groups:
 
 1. A **primary-source physiological constant** with its literature citation
    (Vital-Lopez 2021a/b, Ohayon et al. 2017 NSF, Basner & Dinges 2011,
    Rosekind et al. 1994/1995, Fischer et al. 2016).
 2. A **model-derived anchor** calculated from the calibrated Layer 1 kernel.
-3. A **display-engineering boundary**: an explicitly recorded presentation
-   choice (grid, kernel, normalization anchor) that never feeds back into
-   Layer 1 and never mixes with the primary-source constants.
+3. A **display- and policy-engineering boundary**: an explicitly recorded
+   presentation or Instinctive-Sleeper choice (grid, kernel, normalization
+   anchor, Eq 3 search window) that never feeds back into Layer 1 and never
+   mixes with the primary-source constants.
 
 No other magic numbers exist in this package.
 """
-from app.sleep_model.literature import D0, D_SLEEP_ASYMPTOTE_BPRIME  # D0 re-exported
+from app.sleep_model.literature import D_SLEEP_ASYMPTOTE_BPRIME
 
 # ---------------------------------------------------------------------------
 # Primary-source physiological constants
@@ -99,9 +103,28 @@ INSTINCTIVE_JITTER_MINUTES = 5.0
 #: the memory horizon of the UMP slow-debt state (ADR-0002).
 REPLAY_HISTORY_HOURS = 7.0 * 24.0
 
-#: Lower bound for the spontaneous-duration search in the realized-sleep view
-#: and the Instinctive Sleeper, so a very sleep-deprived state still resolves.
+#: Lower bound for the shared Eq 3 search window (``max_hours`` of
+#: ``spontaneous_sleep_duration_hours``): the Instinctive Sleeper, the
+#: realized-sleep view and the validity gate all resolve the spontaneous
+#: duration against this floor, so a very sleep-deprived state still resolves
+#: and the generator and the gate can never disagree on how long Eq 3 scans
+#: (ADR-0002 engineering boundaries).
 NATURAL_SEARCH_MIN_HOURS = 18.0
+
+
+def natural_search_hours(free_window_hours=None):
+    """Shared Eq 3 search window (``max_hours``) for the generator and the gate.
+
+    ``spontaneous_sleep_duration_hours`` only scans for the spontaneous-wake
+    crossing up to ``max_hours``; a window shorter than the true duration
+    would report ``None`` and silently skip Eq 17. The Instinctive Sleeper
+    passes its free window (the search may not outlive the opportunity it
+    schedules into); the gate calls this helper without a window, so both
+    sides share the same :data:`NATURAL_SEARCH_MIN_HOURS` floor and cannot
+    drift apart."""
+    if free_window_hours is None:
+        return NATURAL_SEARCH_MIN_HOURS
+    return max(NATURAL_SEARCH_MIN_HOURS, free_window_hours)
 
 #: Pre-t0 history shown by the recovery curve (hours): the grid spans
 #: ``[t0 - CURVE_HISTORY_HOURS, t0 + horizon]``.
