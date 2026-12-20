@@ -10,37 +10,22 @@ from copy import deepcopy
 import math
 from datetime import timedelta
 
-from app.contracts.time import dt, interval, merge, stamp
+from app.contracts.time import dt, interval, stamp
 from app.sleep_model import api
 from app.sleep_model.contracts import digest
-from app.sleep_model.literature import (MODE_BPRIME, local_clock_hours, sleep_latency_minutes,
+from app.sleep_model.literature import (MODE_BPRIME, advance_ump, local_clock_hours, sleep_latency_minutes,
                                         spontaneous_sleep_duration_hours)
 
-from .constants import (CURVE_HISTORY_HOURS, D_4H, D0, GRID_STEP_HOURS,
-                        WARMUP_REQUIREMENT_HOURS)
+from .constants import CURVE_HISTORY_HOURS, D_4H, D0, GRID_STEP_HOURS, NATURAL_SEARCH_MIN_HOURS
 from .gate import assess_validity, duty_spans, flexible_commitment_spans, fixed_commitment_spans
 from .report import (CircadianAlignment, CircadianDayDeviation, PlanComparison,
                      RealizedBlock, RealizedSensitivity, RecoveryCurve, SleepPlanReport)
-from .trajectory import (PhaseTrack, Trajectory, composite_phase_deviation,
-                         habit_fixed_point, habit_sleep_spans, history_sleep_mask,
-                         replay, reserve_score)
+from .trajectory import PhaseTrack, composite_phase_deviation, reserve_score
+from .replay_context import ReplayContext, validate_horizon
+from .sleep_math import realized_sleep_hours
 from .waking import waking_quality
 
 EVALUATOR_API_VERSION = 'rooster-layer2-evaluator-v1'
-
-#: Replay anchoring horizon: one ``tau_la`` (7 d) before the reference time,
-#: the memory horizon of the UMP slow-debt state (ADR-0002).
-REPLAY_HISTORY_HOURS = 7.0 * 24.0
-
-
-def _validate_horizon(horizon_hours, grid_step_hours):
-    if not isinstance(horizon_hours, (int, float)) or isinstance(horizon_hours, bool) \
-            or horizon_hours <= 0 or horizon_hours > 24.0 * 30:
-        raise ValueError('horizon_hours must be a positive number of hours')
-    if not isinstance(grid_step_hours, (int, float)) or isinstance(grid_step_hours, bool) \
-            or not 0 < grid_step_hours <= 6.0:
-        raise ValueError('grid_step_hours must be a positive number of hours')
-
 
 def _validate_blocks(sleep_blocks, t0, t_end):
     if sleep_blocks is None:
@@ -114,7 +99,7 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
         raise TypeError('timeline_snapshot must be a snapshot dict')
     if 'now_utc' not in timeline_snapshot:
         raise ValueError('timeline_snapshot missing required field: now_utc')
-    _validate_horizon(horizon_hours, grid_step_hours)
+    validate_horizon(horizon_hours, grid_step_hours)
     t0 = dt(reference_time_utc)
     now = dt(timeline_snapshot['now_utc'])
     if t0 < now:
@@ -131,22 +116,9 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
     home_timezone = profile.get('home_timezone', 'UTC')
     observed_sleep = core['actual_sleep']
 
-    observed_starts = [interval(record)[0] for record in observed_sleep]
-    if not observed_starts or min(observed_starts) > t0 - timedelta(hours=WARMUP_REQUIREMENT_HOURS):
-        raise ValueError('insufficient pre-reference history: observed sleep must reach at '
-                         f'least {WARMUP_REQUIREMENT_HOURS:g} h before the reference time so the '
-                         'causal averaging window is grounded in real history')
-
     # --- causal trajectory -------------------------------------------------
-    anchor = t0 - timedelta(hours=REPLAY_HISTORY_HOURS)
-    anchor = _last_habit_wake(profile, home_timezone, anchor)
-    mask = history_sleep_mask(snapshot['events'], observed_sleep, profile, home_timezone,
-                              anchor, t0)
-    forward = merge(interval(block) for block in blocks)
-    habit_sleep_hours = (float(profile['_wake']) - float(profile['_bed'])) % 24.0
-    trajectory = Trajectory(replay(mask + forward, anchor, t_end,
-                                   anchor_state=habit_fixed_point(
-                                       24.0 - habit_sleep_hours, habit_sleep_hours)))
+    replay_context = ReplayContext(snapshot, observed_sleep, t0, t_end)
+    trajectory = replay_context.trajectory(blocks)
     phase_track = PhaseTrack(core['trace'])
 
     # --- strict validity gate ----------------------------------------------
@@ -172,11 +144,9 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
     if realized_sensitivity:
         realized_blocks = []
         realized_diagnostics = []
-        initial_state = habit_fixed_point(24.0 - habit_sleep_hours, habit_sleep_hours)
         for block in sorted(blocks, key=lambda item: interval(item)[0]):
             start, end = interval(block)
-            current = Trajectory(replay(mask + [interval(item) for item in realized_blocks],
-                                        anchor, t_end, anchor_state=initial_state))
+            current = replay_context.trajectory(realized_blocks)
             phase_core = api.compute(deepcopy(timeline_snapshot), deepcopy(realized_blocks),
                                      start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
                                      config=physiology_config)
@@ -185,12 +155,13 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
             state = current.state_at(start)
             sol = sleep_latency_minutes(state, clock_hours=clock, phase_offset_hours=phase.at(start))
             planned = (end - start).total_seconds() / 3600.0
-            natural = spontaneous_sleep_duration_hours(state, onset_clock_hours=clock,
-                                                       phase_offset_hours=phase.at(start), mode=MODE_BPRIME,
-                                                       max_hours=max(18.0, planned))
-            amount = max(0.0, min(planned - sol / 60.0,
-                                  natural if natural is not None else planned))
             actual_start = start + timedelta(minutes=sol)
+            onset_state = advance_ump(state, sol / 60.0, asleep=False, mode=MODE_BPRIME)
+            onset_clock = local_clock_hours(actual_start, home_timezone=home_timezone)
+            natural = spontaneous_sleep_duration_hours(onset_state, onset_clock_hours=onset_clock,
+                                                       phase_offset_hours=phase.at(actual_start), mode=MODE_BPRIME,
+                                                       max_hours=max(NATURAL_SEARCH_MIN_HOURS, planned))
+            amount = realized_sleep_hours(planned, sol, natural)
             actual_end = actual_start + timedelta(hours=amount)
             if amount > 0:
                 realized_blocks.append({'id': block['id'], 'start_utc': stamp(actual_start),
@@ -205,8 +176,7 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
                                     start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
                                     config=physiology_config)
         realized_phase = PhaseTrack(realized_core['trace'])
-        realized_trajectory = Trajectory(replay(mask + [interval(item) for item in realized_blocks],
-                                                anchor, t_end, anchor_state=initial_state))
+        realized_trajectory = replay_context.trajectory(realized_blocks)
         view = RealizedSensitivity(
             per_block_diagnostics=realized_diagnostics,
             recovery_curve=_recovery_curve(realized_trajectory, t0, t_end, grid_step_hours),
@@ -223,16 +193,6 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
         circadian_alignment=alignment, waking_quality=quality,
         kernel=EVALUATOR_API_VERSION, api_version=core['api_version'],
         physiology_kernel=core['physiology_kernel'], realized_sensitivity=view)
-
-
-def _last_habit_wake(profile, home_timezone, anchor):
-    """The last habitual wake boundary at or before ``anchor`` (replay anchor)."""
-    spans = habit_sleep_spans(profile, home_timezone,
-                              anchor - timedelta(days=2), anchor + timedelta(days=1))
-    wakes = [b for a, b in spans if b <= anchor]
-    if not wakes:
-        return anchor
-    return max(wakes)
 
 
 def _recovery_curve(trajectory, t0, t_end, step_hours):

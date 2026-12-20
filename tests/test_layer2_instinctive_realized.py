@@ -8,6 +8,32 @@ from app.evaluation import compare_sleep_plans, evaluate_sleep_plan, simulate_in
 from tests.test_layer2_evaluation import T0, habit_snapshot, iso, night_blocks
 
 
+@pytest.mark.parametrize('threshold', [15.0, 30.0])
+def test_instinctive_habitual_schedule_is_feasible(threshold):
+    snapshot = habit_snapshot()
+    result = simulate_instinctive_schedule(snapshot, reference_time_utc=iso(T0),
+                                           horizon_hours=48, sol_trigger_minutes=threshold)
+    report = evaluate_sleep_plan(snapshot, result.sleep_blocks, reference_time_utc=iso(T0), horizon_hours=48)
+    assert result.is_feasible and not result.re_failed and report.validity_gate.passed
+    assert 1 <= len(result.sleep_blocks) <= 3
+    assert max(block.planned_hours for block in report.per_block_diagnostics) >= 6
+    assert all(block.passed for block in report.per_block_diagnostics)
+
+
+def test_instinctive_threshold_sensitivity_on_late_habit():
+    t0 = T0 + timedelta(hours=5)
+    snapshot = habit_snapshot(t0=t0)
+    snapshot['profile'].update(habit_bed_local='04:00', habit_wake_local='12:00')
+    early = simulate_instinctive_schedule(snapshot, reference_time_utc=iso(t0),
+                                          horizon_hours=48, sol_trigger_minutes=30)
+    later = simulate_instinctive_schedule(snapshot, reference_time_utc=iso(t0),
+                                          horizon_hours=48, sol_trigger_minutes=15)
+    assert early.is_feasible and later.is_feasible
+    assert dt(early.sleep_blocks[0]['start_utc']) < dt(later.sleep_blocks[0]['start_utc'])
+    first = evaluate_sleep_plan(snapshot, early.sleep_blocks, reference_time_utc=iso(t0), horizon_hours=48)
+    assert 15 < first.per_block_diagnostics[0].sol_minutes <= 30
+
+
 def test_realized_view_preserves_default_and_propagates_unachieved_sleep():
     snapshot = habit_snapshot()
     blocks = night_blocks(count=1, duration=12)
@@ -21,6 +47,7 @@ def test_realized_view_preserves_default_and_propagates_unachieved_sleep():
     assert block.realized_sleep_hours == pytest.approx(max(0, min(
         block.planned_hours - block.sol_minutes / 60, block.spontaneous_duration_hours)))
     assert block.unachieved_hours == pytest.approx(block.planned_hours - block.realized_sleep_hours)
+    assert dt(block.realized_end_utc) <= dt(block.realized_start_utc) + timedelta(hours=block.spontaneous_duration_hours, microseconds=1)
     assert view.waking_quality.non_duty_awake_hours > default.waking_quality.non_duty_awake_hours
     assert view.recovery_curve.d_instant_end > default.recovery_curve.d_instant_end
     assert view.recovery_curve.d_bar_end > default.recovery_curve.d_bar_end
@@ -45,13 +72,13 @@ def test_instinctive_reproducible_respects_constraints_and_integrates():
     assert random.getstate() == state
     assert generate(7).sleep_blocks != generate(8).sleep_blocks
     stricter = generate(threshold=15)
-    assert stricter.sleep_blocks != a.sleep_blocks
-    assert dt(stricter.sleep_blocks[0]['start_utc']) >= dt(a.sleep_blocks[0]['start_utc'])
     for result in (a, generate(7), generate(8)):
         for block in result.sleep_blocks:
             assert dt(block['end_utc']) <= dt(busy['start_utc']) or dt(block['start_utc']) >= dt(busy['end_utc'])
         report = evaluate_sleep_plan(snapshot, result.sleep_blocks, reference_time_utc=iso(T0), horizon_hours=48)
-        assert compare_sleep_plans(report, report).delta_w_eff == 0
+        candidate = evaluate_sleep_plan(snapshot, night_blocks(count=1), reference_time_utc=iso(T0), horizon_hours=48)
+        comparison = compare_sleep_plans(report, candidate)
+        assert comparison.delta_w_eff == pytest.approx(candidate.waking_quality.w_eff - report.waking_quality.w_eff)
 
 
 def test_instinctive_full_duty_reports_failure():
@@ -61,7 +88,7 @@ def test_instinctive_full_duty_reports_failure():
                                            reference_time_utc=iso(T0), horizon_hours=48)
     assert result.re_failed and not result.is_feasible
     assert result.sleep_blocks == []
-    assert result.failure_reasons
+    assert result.failure_reasons == ['no_valid_sleep_placement']
 
 
 @pytest.mark.parametrize('home,spans', [

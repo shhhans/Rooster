@@ -15,7 +15,7 @@ from .constants import (D0, D_4H, DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOUR
                         SOL_HARD_GATE_MINUTES, SOL_OPTIMAL_BAND_MINUTES,
                         SLEEP_EFFICIENCY_MIN, W_LOCAL_DAY_END_HOUR,
                         W_LOCAL_DAY_START_HOUR, WARMUP_REQUIREMENT_HOURS)
-from .report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation,
+from .report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation, RealizedBlock, RealizedSensitivity,
                      GateFailure, PlanComparison, RecoveryCurve, SleepPlanReport,
                      ValidityGate, WakingQuality, WakingQualitySample)
 from .facade import EVALUATOR_API_VERSION, compare_sleep_plans, evaluate_sleep_plan
@@ -28,7 +28,7 @@ __all__ = [
     'InstinctiveScheduleResult',
     # report structures
     'SleepPlanReport', 'PlanComparison', 'ValidityGate', 'GateFailure',
-    'BlockDiagnostics', 'RecoveryCurve', 'CircadianAlignment',
+    'BlockDiagnostics', 'RealizedBlock', 'RealizedSensitivity', 'RecoveryCurve', 'CircadianAlignment',
     'CircadianDayDeviation', 'WakingQuality', 'WakingQualitySample',
     # auditable constants (ADR-0002: primary-source vs display engineering)
     'PVT_IMPAIRMENT_RT_MS', 'SOL_HARD_GATE_MINUTES', 'SOL_OPTIMAL_BAND_MINUTES',

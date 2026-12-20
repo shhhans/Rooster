@@ -91,6 +91,18 @@ RT_RESTED_MS = 261.14
 #: constant; the slow-debt curve itself is integrated exactly per segment.
 GRID_STEP_HOURS = 0.25
 
+#: Instinctive policy decision resolution and maximum seeded timing jitter.
+INSTINCTIVE_STEP_MINUTES = 5.0
+INSTINCTIVE_JITTER_MINUTES = 5.0
+
+#: Replay anchoring horizon: one ``tau_la`` (7 d) before the reference time,
+#: the memory horizon of the UMP slow-debt state (ADR-0002).
+REPLAY_HISTORY_HOURS = 7.0 * 24.0
+
+#: Lower bound for the spontaneous-duration search in the realized-sleep view
+#: and the Instinctive Sleeper, so a very sleep-deprived state still resolves.
+NATURAL_SEARCH_MIN_HOURS = 18.0
+
 #: Pre-t0 history shown by the recovery curve (hours): the grid spans
 #: ``[t0 - CURVE_HISTORY_HOURS, t0 + horizon]``.
 CURVE_HISTORY_HOURS = 48.0

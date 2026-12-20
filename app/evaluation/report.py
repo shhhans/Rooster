@@ -203,6 +203,7 @@ class WakingQuality:
 
 @dataclass(frozen=True)
 class RealizedBlock:
+    """Planned opportunity and realized sleep; natural duration starts at realized onset."""
     block_id: str
     planned_hours: float
     sol_minutes: float
@@ -215,12 +216,13 @@ class RealizedBlock:
 
 @dataclass(frozen=True)
 class RealizedSensitivity:
+    """Separate sensitivity outputs propagated from realized sleep intervals."""
     per_block_diagnostics: List[RealizedBlock]
     recovery_curve: RecoveryCurve
     circadian_alignment: CircadianAlignment
     waking_quality: WakingQuality
 
-    def to_dict(self):
+    def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
 
