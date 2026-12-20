@@ -6,8 +6,8 @@ slow-debt recovery curve with its ReserveScore display mapping, the
 internal-phase circadian alignment (CPD), and the off-duty waking quality
 with its ``W_eff`` display wrapper -- plus the pairwise
 ``compare_sleep_plans`` seam. Zero blast radius into the legacy
-``app.planning`` scoring paths; Ticket B (Instinctive Sleeper, realized-
-sleep sensitivity) extends this surface without reshaping it.
+``app.planning`` scoring paths, with an Instinctive Sleeper and an optional
+realized-sleep sensitivity view.
 """
 from .constants import (D0, D_4H, DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS, EQ18_MIN_PLAN_HOURS,
                         EQ18_SOL_MINUTES, GRID_STEP_HOURS, INERTIA_BUFFER_HOURS,
@@ -19,11 +19,13 @@ from .report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation
                      GateFailure, PlanComparison, RecoveryCurve, SleepPlanReport,
                      ValidityGate, WakingQuality, WakingQualitySample)
 from .facade import EVALUATOR_API_VERSION, compare_sleep_plans, evaluate_sleep_plan
+from .instinctive import InstinctiveScheduleResult, simulate_instinctive_schedule
 
 __all__ = [
     'EVALUATOR_API_VERSION',
     # public facade
-    'evaluate_sleep_plan', 'compare_sleep_plans',
+    'evaluate_sleep_plan', 'compare_sleep_plans', 'simulate_instinctive_schedule',
+    'InstinctiveScheduleResult',
     # report structures
     'SleepPlanReport', 'PlanComparison', 'ValidityGate', 'GateFailure',
     'BlockDiagnostics', 'RecoveryCurve', 'CircadianAlignment',

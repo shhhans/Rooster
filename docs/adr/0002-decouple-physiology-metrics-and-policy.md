@@ -41,6 +41,18 @@ Overlapping candidate sleep blocks are rejected upfront with `ValueError` before
 
 ### Layer 2 primary-source physiological constants
 
+The Instinctive Sleeper uses the 30 minute SOL hard gate as its default trigger;
+15 minutes is available for sensitivity analysis. It checks onset on a five-minute
+grid and requires a free sleep window of at least one hour. Seeded runs use a
+local random generator: onset is delayed by 0-5 minutes and wake advanced by
+0-5 minutes, bounded by the free window and natural wake. A schedule re-fails
+when it contains no sleep blocks or its strict validity gate fails.
+
+The optional realized-sleep view preserves the planned report and propagates
+only sleep actually achieved after one SOL deduction and the spontaneous-duration
+cap. It recalculates the subsequent phase track and waking mask from those
+realized intervals; its outputs are sensitivity estimates, not observed sleep.
+
 | Constant | Value | Source |
 |---|---|---|
 | PVT mean RT impairment threshold (0.06% BAC) | `340 ms` (about 19 h continuous wake; 2x crash risk) | Vital-Lopez, Balkin & Reifman 2021b, *Sleep* 44(11):zsab144 (UMP lineage: Ramakrishnan et al. 2016b, *Sleep* 39(1)) |

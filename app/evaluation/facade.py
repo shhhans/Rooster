@@ -4,9 +4,7 @@ The facade is the single public seam of the decoupled Layer 2 core evaluator
 (ADR-0002): it consumes a Timeline snapshot and a candidate plan through
 Layer 1's public APIs verbatim (``MODE_BPRIME``), never touching the legacy
 ``app.planning`` scoring paths, and returns the structured
-``SleepPlanReport`` / ``PlanComparison`` dataclasses. Out of scope here and
-left to Ticket B by design: the Instinctive Sleeper generator and the
-realized-sleep sensitivity view.
+``SleepPlanReport`` / ``PlanComparison`` dataclasses.
 """
 from copy import deepcopy
 import math
@@ -15,12 +13,14 @@ from datetime import timedelta
 from app.contracts.time import dt, interval, merge, stamp
 from app.sleep_model import api
 from app.sleep_model.contracts import digest
+from app.sleep_model.literature import (MODE_BPRIME, local_clock_hours, sleep_latency_minutes,
+                                        spontaneous_sleep_duration_hours)
 
 from .constants import (CURVE_HISTORY_HOURS, D_4H, D0, GRID_STEP_HOURS,
                         WARMUP_REQUIREMENT_HOURS)
 from .gate import assess_validity, duty_spans, flexible_commitment_spans, fixed_commitment_spans
 from .report import (CircadianAlignment, CircadianDayDeviation, PlanComparison,
-                     RecoveryCurve, SleepPlanReport)
+                     RealizedBlock, RealizedSensitivity, RecoveryCurve, SleepPlanReport)
 from .trajectory import (PhaseTrack, Trajectory, composite_phase_deviation,
                          habit_fixed_point, habit_sleep_spans, history_sleep_mask,
                          replay, reserve_score)
@@ -65,7 +65,7 @@ def _validate_blocks(sleep_blocks, t0, t_end):
 
 def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
                         horizon_hours=120.0, grid_step_hours=GRID_STEP_HOURS,
-                        physiology_config=None):
+                        physiology_config=None, realized_sensitivity=False):
     """Evaluate a candidate sleep plan on a Timeline snapshot (Layer 2).
 
     Consumes the candidate ``sleep_blocks`` together with the snapshot's
@@ -90,6 +90,8 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
       Layer 1's ``delta_phi(t)``;
     - ``waking_quality``: the four raw primary-source metric groups and the
       ``W_eff`` display wrapper over the non-duty awake set.
+    - ``realized_sensitivity``: optional separate report using sequentially
+      realized sleep intervals, with SOL deducted once per planned block.
 
     Validation contract:
 
@@ -166,13 +168,61 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
                              sleep_blocks=blocks, habit_profile=profile, duty=duty,
                              flexible_commitments=flexible, step_hours=grid_step_hours)
 
+    view = None
+    if realized_sensitivity:
+        realized_blocks = []
+        realized_diagnostics = []
+        initial_state = habit_fixed_point(24.0 - habit_sleep_hours, habit_sleep_hours)
+        for block in sorted(blocks, key=lambda item: interval(item)[0]):
+            start, end = interval(block)
+            current = Trajectory(replay(mask + [interval(item) for item in realized_blocks],
+                                        anchor, t_end, anchor_state=initial_state))
+            phase_core = api.compute(deepcopy(timeline_snapshot), deepcopy(realized_blocks),
+                                     start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
+                                     config=physiology_config)
+            phase = PhaseTrack(phase_core['trace'])
+            clock = local_clock_hours(start, home_timezone=home_timezone)
+            state = current.state_at(start)
+            sol = sleep_latency_minutes(state, clock_hours=clock, phase_offset_hours=phase.at(start))
+            planned = (end - start).total_seconds() / 3600.0
+            natural = spontaneous_sleep_duration_hours(state, onset_clock_hours=clock,
+                                                       phase_offset_hours=phase.at(start), mode=MODE_BPRIME,
+                                                       max_hours=max(18.0, planned))
+            amount = max(0.0, min(planned - sol / 60.0,
+                                  natural if natural is not None else planned))
+            actual_start = start + timedelta(minutes=sol)
+            actual_end = actual_start + timedelta(hours=amount)
+            if amount > 0:
+                realized_blocks.append({'id': block['id'], 'start_utc': stamp(actual_start),
+                                        'end_utc': stamp(actual_end)})
+            realized_diagnostics.append(RealizedBlock(
+                block_id=block['id'], planned_hours=planned, sol_minutes=sol,
+                spontaneous_duration_hours=natural, realized_sleep_hours=amount,
+                unachieved_hours=planned - amount,
+                realized_start_utc=stamp(actual_start) if amount > 0 else None,
+                realized_end_utc=stamp(actual_end) if amount > 0 else None))
+        realized_core = api.compute(deepcopy(timeline_snapshot), deepcopy(realized_blocks),
+                                    start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
+                                    config=physiology_config)
+        realized_phase = PhaseTrack(realized_core['trace'])
+        realized_trajectory = Trajectory(replay(mask + [interval(item) for item in realized_blocks],
+                                                anchor, t_end, anchor_state=initial_state))
+        view = RealizedSensitivity(
+            per_block_diagnostics=realized_diagnostics,
+            recovery_curve=_recovery_curve(realized_trajectory, t0, t_end, grid_step_hours),
+            circadian_alignment=_circadian_alignment(realized_phase, t0, horizon_hours),
+            waking_quality=waking_quality(realized_trajectory, realized_phase, start=t0, end=t_end,
+                home_timezone=home_timezone, events=snapshot['events'], sleep_blocks=realized_blocks,
+                habit_profile=profile, duty=duty, flexible_commitments=flexible,
+                step_hours=grid_step_hours))
+
     return SleepPlanReport(
         reference_time_utc=stamp(t0), horizon_hours=float(horizon_hours),
         horizon_end_utc=stamp(t_end), timeline_identity=digest(snapshot),
         validity_gate=gate, per_block_diagnostics=diagnostics, recovery_curve=curve,
         circadian_alignment=alignment, waking_quality=quality,
         kernel=EVALUATOR_API_VERSION, api_version=core['api_version'],
-        physiology_kernel=core['physiology_kernel'])
+        physiology_kernel=core['physiology_kernel'], realized_sensitivity=view)
 
 
 def _last_habit_wake(profile, home_timezone, anchor):

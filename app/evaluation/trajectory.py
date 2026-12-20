@@ -11,9 +11,9 @@ The evaluator consumes Layer 1's public surfaces verbatim:
   replayed kernel state and the same-row phase offset -- the exact
   combination convention of Layer 1's own per-row annotation.
 
-Replay convention (documented in ADR-0002): planned sleep occurs in full
-(Layer 1's planning assumption; the realized-sleep sensitivity view is
-Ticket B). The history mask fills unobserved spans with the profile's
+Replay convention (documented in ADR-0002): the default view assumes planned
+sleep occurs in full; the sensitivity view replays realized intervals. The
+history mask fills unobserved spans with the profile's
 habitual schedule -- the UMP analogue of Layer 1's habit prior -- anchored
 on the habit-cycle fixed point one ``tau_la`` (7 d) before the reference
 time, with observed sleep overlaid and explicit observed-wake reports
