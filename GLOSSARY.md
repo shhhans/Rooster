@@ -36,9 +36,9 @@ _Avoid_: Preference, soft event
 Recorded past sleep that has already occurred; read-only historical fact that scheduling cannot alter.
 _Avoid_: Historical sleep, occurred sleep
 
-**Baseline**:
-The default sleep pattern representing what a user would naturally follow without Rooster's intervention, inferred from **Actual Sleep** or seeded from user-provided defaults when history is sparse.
-_Avoid_: Default plan, routine schedule
+**Habitual Schedule**:
+The user's unadjusted default routine sleep pattern -- the recurring sleep-wake rhythm they would follow without Rooster's intervention -- inferred from **Actual Sleep** or seeded from user-provided defaults when history is sparse. It anchors Layer 1's entrained baseline (zero `delta_phi`) and Layer 2's well-rested reference state: a reference frame for physiology and evaluation, never an evaluation control group.
+_Avoid_: Baseline, default plan, routine schedule
 
 **Sleep Plan**:
 A user's active, forward-looking set of **Sleep Block**s maintained within the feasible space left by **Duty** and fixed **Commitment**s.
@@ -48,12 +48,16 @@ _Avoid_: Sleep event, suggested sleep
 A single planned sleep interval within a **Sleep Plan** that a user can follow (becoming **Actual Sleep**), defer, or skip as **Reference Time** approaches.
 _Avoid_: Sleep slot, sleep item
 
+**Strategic Nap**:
+A short planned sleep of at most 40 min -- the NASA controlled-rest bound (Rosekind et al. 1994/1995) -- evaluated on its own track with the 15 min post-wake sleep-inertia buffer before **Duty** or fixed **Commitment**s, and never judged by the main-sleep duration rules or the short-nap bifurcation cliff side, so valid prophylactic naps are not falsely rejected.
+_Avoid_: Power nap, long nap
+
 **Proposal**:
 A candidate batch of changes to a **Sleep Plan** submitted by Rooster for user review; it does not take effect until accepted.
 _Avoid_: Suggestion, plan diff
 
 **Issue**:
-A detected conflict or physiological risk on the active **Sleep Plan** or **Baseline** (such as an overlap, low sleep pressure, or sleep deficit) that may trigger a **Proposal**.
+A detected conflict or physiological risk on the active **Sleep Plan** or **Habitual Schedule** (such as an overlap, low sleep pressure, or sleep deficit) that may trigger a **Proposal**.
 _Avoid_: Bug, warning, alert
 
 **UMP Kernel**:
@@ -95,9 +99,29 @@ Whether a user can physiologically fall asleep and stay asleep during a **Sleep 
 _Avoid_: Sleepability, sleep pressure check
 
 **Validity**:
-Whether a **Sleep Plan** meets baseline feasibility—no intrusion into **Duty** or fixed **Commitment**s, and passing **Sleep Feasibility**.
+Whether a **Sleep Plan** passes the strict validity gate: zero intrusion into **Duty** or fixed **Commitment**s, plus the literature-anchored physiological limits (SOL hard gate and optimal band, Vital-Lopez 2021b Eqs 17-18, NSF adult sleep efficiency, **Strategic Nap** track rules with the post-wake inertia buffer).
 _Avoid_: Correctness, legality
 
+**Baseline**:
+Reserved exclusively for offline evaluation control groups: a reference plan that a candidate **Sleep Plan** is compared against pairwise (such as a deterministic no-proactive-planning schedule or a deferred **Proposal**), never the user's routine pattern (the **Habitual Schedule**).
+_Avoid_: Habitual Schedule, default plan, routine schedule
+
+**Slow-Debt Recovery Curve**:
+The strictly causal 24 h moving average of the UMP **Sleep Debt** deviation from the calibrated 16w/8s habitual cycle mean, evaluated on a 15 min grid over [**Reference Time** - 48 h, **Reference Time** + **Planning Horizon**] with exact per-segment integration -- history and forked forward proposals meet at **Reference Time** with zero jump and zero future leakage.
+_Avoid_: Sleep debt score, fatigue curve
+
+**ReserveScore**:
+The 0-100 display mapping of the **Slow-Debt Recovery Curve**, `100 * exp(-max(0, deviation) / D_4h)` with the analytic 4 h/night steady-state deviation `D_4h = (1 - d_sleep) / 6` (about 0.342712), where `d_sleep` (about -1.0563) is the calibrated MODE_BPRIME sleep-debt asymptote. It reaches 100 under a well-rested **Habitual Schedule** and is an explicit display engineering boundary, not a clinical measure.
+_Avoid_: Fitness score, readiness score
+
+**Composite Phase Deviation**:
+The internal-phase circadian misalignment summary (Fischer et al. 2016, CPD) computed directly on Layer 1's circadian phase shift: each internal day contributes one vector length combining the displacement from the entrained reference and the day-to-day phase jump. Internal-phase anchoring eliminates wall-clock timezone-switch artifacts.
+_Avoid_: Jet lag score, social jetlag
+
+**Off-Duty Waking Quality**:
+The objective measurement of waking life outside **Duty** and planned sleep: primary-source metrics (non-duty awake hours; supra-340 ms 0.06% BAC exceedance hours and AUC; PVT mean/P95/peak RT with the Basner & Dinges 2011 response speed `1000/RT`; and flexible **Commitment** / **Habit** / local-daytime compatibility) plus the `W_eff` display integral anchored to the 340 ms threshold and a pre-fixed local daytime window, never body CBT.
+_Avoid_: Alertness score, duty performance
+
 **Efficacy**:
-The demonstrable improvement of a **Sleep Plan** over the user's **Baseline** across off-duty recovery quality (awake energy/duration, sleep integrity, circadian recovery speed) and life compatibility (**Habit** and **Commitment**s).
+The demonstrable improvement of a **Sleep Plan** over a **Baseline** across the decoupled Layer 2 dimensions -- strict **Validity** gate passage, the causal **Slow-Debt Recovery Curve** and **ReserveScore**, internal-phase **Composite Phase Deviation**, and **Off-Duty Waking Quality** -- reported as transparent per-dimension deltas rather than a single duty-coupled scalar utility.
 _Avoid_: Optimality, duty alertness score, single utility score
