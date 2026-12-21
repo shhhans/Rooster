@@ -49,7 +49,12 @@ class ArmRequest:
 
 @dataclass
 class RoundRecord:
-    """One round of one arm run, trace-ready (arms attach tool results in-place)."""
+    """One round of one arm run, trace-ready (arms attach tool results in-place).
+
+    ``attempts`` honestly records how many transport attempts the provider
+    made for this round's completion (1 when no retry was needed; legacy
+    traces without the field are read as 1 via :func:`round_attempts`).
+    """
     round_index: int
     kind: str                             # 'llm' | 'generator'
     messages: list | None
@@ -61,6 +66,7 @@ class RoundRecord:
     latency_ms: int | None
     model: str | None
     finish_reason: str | None = None
+    attempts: int = 1
 
     def to_dict(self) -> dict:
         return {'round_index': self.round_index, 'kind': self.kind,
@@ -68,7 +74,21 @@ class RoundRecord:
                 'parsed_blocks': self.parsed_blocks, 'parse_error': self.parse_error,
                 'tool_calls': self.tool_calls, 'usage': self.usage,
                 'latency_ms': self.latency_ms, 'model': self.model,
-                'finish_reason': self.finish_reason}
+                'finish_reason': self.finish_reason, 'attempts': self.attempts}
+
+
+def round_attempts(round_record) -> int:
+    """Honest attempt count of one round record (dict or RoundRecord).
+
+    Legacy trace rounds written before Issue #27 carry no ``attempts`` field;
+    they are read as exactly one attempt. Invalid values (non-int, < 1) are
+    also normalized to 1 rather than silently fabricated upward.
+    """
+    if isinstance(round_record, dict):
+        value = round_record.get('attempts')
+    else:
+        value = getattr(round_record, 'attempts', None)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 1
 
 
 @dataclass
@@ -146,7 +166,8 @@ def _llm_round(request: ArmRequest, arm_name: str, messages, round_index: int):
     except ProviderError as exc:
         return RoundRecord(round_index=round_index, kind='llm', messages=list(messages),
                            raw_output=None, parsed_blocks=None, parse_error=str(exc),
-                           tool_calls=None, usage=None, latency_ms=None, model=None), exc
+                           tool_calls=None, usage=None, latency_ms=None, model=None,
+                           attempts=round_attempts(exc)), exc
     raw_output = response.content
     parsed, parse_error = None, None
     try:
@@ -157,7 +178,8 @@ def _llm_round(request: ArmRequest, arm_name: str, messages, round_index: int):
                        raw_output=raw_output, parsed_blocks=parsed,
                        parse_error=parse_error, tool_calls=None, usage=response.usage,
                        latency_ms=response.latency_ms, model=response.model,
-                       finish_reason=response.finish_reason), None
+                       finish_reason=response.finish_reason,
+                       attempts=round_attempts(response)), None
 
 
 class InstinctiveArm:

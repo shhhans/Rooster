@@ -23,29 +23,67 @@ Every sample run is appended to the JSONL trace with prompts, raw outputs,
 per-round tool calls and gate diagnostics, provider usage/latency (unknown
 fields preserved as ``None``), the full Layer 2 evaluation outputs and
 git/code/fixture fingerprints.
+
+Issue #27 resilience semantics (when ``RunConfig.output_dir`` is set):
+
+- every completed ``(scenario, arm, sample)`` unit is appended atomically to
+  ``traces.jsonl`` under a lock with ``flush()`` + ``os.fsync()`` (no
+  round-level half-done checkpoints), so an interrupted run keeps every
+  completed sample;
+- a non-empty existing ``traces.jsonl`` is never clobbered silently: pass
+  ``--resume`` (skip finished samples, re-run ``provider_error`` ones,
+  append new results) or ``--overwrite`` (erase the four artifacts and
+  start over); the two flags are mutually exclusive;
+- ``progress.json`` is atomically rewritten (temp file + ``os.replace``)
+  after every completed sample and after resume initialization, and a
+  progress line is printed to stderr per sample;
+- the final ``report.json`` / ``report.md`` are built from ALL trace lines
+  (deduplicated to the last record per ``(scenario_id, arm, sample_index)``
+  and stably sorted), honestly recording ``resumed`` and
+  ``total_trace_lines``;
+- ``--concurrency`` (CLI default 3) dispatches independent
+  ``(scenario, arm, sample)`` units over a bounded ``ThreadPoolExecutor``;
+  the deterministic ``instinctive`` baseline is computed once per scenario
+  up front and reused, and in-rooster_full round order stays strictly
+  serial.
 """
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from app.contracts.time import dt, stamp
 from app.evaluation import evaluate_sleep_plan, simulate_instinctive_schedule
 
 from .version import HARNESS_VERSION
-from .arms import (FAILURE_GATE, GLOBAL_REGISTRY, ArmRegistry, ArmRequest,
-                   InstinctiveArm, default_registry)
+from .arms import (FAILURE_GATE, FAILURE_PROVIDER_ERROR, GLOBAL_REGISTRY, ArmRegistry,
+                   ArmRequest, InstinctiveArm, default_registry, round_attempts)
 from .extractor import canonical_bytes
 from .fixtures import Scenario, load_scenarios
 from .provider import MockLLMProvider, MiniMaxChatProvider, ProviderError
 
 TRACE_SCHEMA_VERSION = 'rooster-eval-trace-v1'
 REPORT_SCHEMA_VERSION = 'rooster-eval-ablation-report-v1'
+PROGRESS_SCHEMA_VERSION = 'rooster-eval-progress-v1'
 
 DEFAULT_ARMS = ('instinctive', 'vanilla_llm', 'rooster_full')
 DEFAULT_SAMPLES = 3
+
+#: Artifacts erased by ``--overwrite`` (Issue #27 output-directory protection).
+TRACE_OUTPUT_FILES = ('traces.jsonl', 'progress.json', 'report.json', 'report.md')
+
+#: The experiment fingerprint fields validated against historical traces on
+#: ``--resume`` (persisted per line under ``run`` / ``run.config`` /
+#: ``run.fingerprints``). A mismatch refuses to mix incompatible runs.
+RESUME_FINGERPRINT_FIELDS = ('mode', 'provider', 'model', 'max_rounds',
+                             'tail_trigger_minutes', 'fixture_sha256')
 
 #: Duty kinds considered by the Issue #24 fragment counter (matches the
 #: Layer 2 ``DUTY_EVENT_KINDS`` vocabulary; diagnostic only).
@@ -56,12 +94,17 @@ FRAGMENT_GAP_MINUTES = 15.0
 
 
 class EvaluationCache:
-    """Deterministic Layer 2 evaluations keyed by plan content + view."""
+    """Deterministic Layer 2 evaluations keyed by plan content + view.
+
+    Thread-safe: concurrent ``(scenario, arm, sample)`` units may share one
+    cache, so the check-then-compute path is guarded by a lock (Issue #27).
+    """
 
     def __init__(self, snapshot, reference_time_utc):
         self._snapshot = snapshot
         self._t0 = reference_time_utc
         self._cache = {}
+        self._lock = threading.Lock()
 
     @staticmethod
     def _key(blocks, horizon_hours, realized):
@@ -69,11 +112,12 @@ class EvaluationCache:
 
     def evaluate(self, blocks, *, horizon_hours, realized=False):
         key = self._key(blocks, horizon_hours, realized)
-        if key not in self._cache:
-            self._cache[key] = evaluate_sleep_plan(
-                deepcopy(self._snapshot), deepcopy(blocks), reference_time_utc=self._t0,
-                horizon_hours=horizon_hours, realized_sensitivity=realized)
-        return self._cache[key]
+        with self._lock:
+            if key not in self._cache:
+                self._cache[key] = evaluate_sleep_plan(
+                    deepcopy(self._snapshot), deepcopy(blocks), reference_time_utc=self._t0,
+                    horizon_hours=horizon_hours, realized_sensitivity=realized)
+            return self._cache[key]
 
 
 class HarnessTools:
@@ -199,6 +243,17 @@ class RunConfig:
     scenario_ids: tuple | None = None
     tail_trigger_minutes: float = 30.0
     registry: ArmRegistry | None = None
+    # Issue #27 resilience knobs. ``output_dir`` switches the runner into the
+    # streaming mode described in the module docstring; the CLI ``run``
+    # subcommand always sets it. ``concurrency`` defaults to 1 (strictly
+    # serial) for the in-memory API; the CLI ``--concurrency`` flag defaults
+    # to 3 per the Issue #27 spec.
+    output_dir: str | None = None
+    resume: bool = False
+    overwrite: bool = False
+    skip_provider_errors: bool = False
+    concurrency: int = 1
+    allow_commit_mismatch: bool = False
 
 
 def git_fingerprint() -> dict:
@@ -254,25 +309,369 @@ def _totals(records_rounds):
     return usage, (latency if seen_latency else None)
 
 
+# ---------------------------------------------------------------------------
+# Issue #27: streaming output sink (traces.jsonl + progress.json + stderr)
+# ---------------------------------------------------------------------------
+
+def _record_status(record) -> str:
+    """Progress status of one sample record: the real model outcome, never a retry label."""
+    if record.native_valid:
+        return 'passed'
+    return record.failure_kind or FAILURE_GATE
+
+
+def _line_status(line: dict) -> str:
+    final = line.get('final') or {}
+    if final.get('native_valid'):
+        return 'passed'
+    return final.get('failure_kind') or FAILURE_GATE
+
+
+def _format_duration(seconds: float) -> str:
+    return f'{max(0.0, seconds):.1f}s'
+
+
+def _format_elapsed(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f'{hours}h{minutes:02d}m{secs:02d}s'
+    return f'{minutes}m{secs:02d}s'
+
+
+def _progress_message(index: int, total: int, record, duration_seconds: float,
+                      elapsed_seconds: float) -> str:
+    result = 'pass' if record.native_valid else (record.failure_kind or FAILURE_GATE)
+    return (f'[{index}/{total}] {record.scenario_id} | {record.arm} | '
+            f's={record.sample_index} | {result} '
+            f'(rounds={len(record.rounds)}, {_format_duration(duration_seconds)}) | '
+            f'elapsed={_format_elapsed(elapsed_seconds)}')
+
+
+class _OutputSink:
+    """Locked streaming outputs for one run directory.
+
+    - ``traces.jsonl``: one atomic append per completed sample (thread lock,
+      ``flush()`` + ``os.fsync()``), never rewritten;
+    - ``progress.json``: atomically rewritten (temp file + ``flush()`` +
+      ``os.fsync()`` + ``os.replace``) after every completed sample and once
+      after resume initialization;
+    - stderr: one flushed progress line per completed sample, lock-guarded
+      against interleaving.
+    """
+
+    def __init__(self, out_dir: Path, *, total: int, resumed: bool,
+                 preload: dict, start_monotonic: float):
+        self._out_dir = out_dir
+        self._total = total
+        self._resumed = resumed
+        self._start = start_monotonic
+        self._trace_lock = threading.Lock()
+        self._progress_lock = threading.Lock()
+        self._stderr_lock = threading.Lock()
+        self._status: dict = dict(preload)
+        self._trace_path = out_dir / 'traces.jsonl'
+        self._handle = self._trace_path.open('a', encoding='utf-8', newline='\n')
+        self._write_progress_locked()
+
+    def append_trace(self, line: dict) -> None:
+        payload = json.dumps(line, sort_keys=True, separators=(',', ':'),
+                             ensure_ascii=False) + '\n'
+        with self._trace_lock:
+            self._handle.write(payload)
+            self._handle.flush()
+            os.fsync(self._handle.fileno())
+
+    def complete(self, record, line: dict, duration_seconds: float) -> None:
+        self.append_trace(line)
+        unit = (record.scenario_id, record.arm, record.sample_index)
+        with self._progress_lock:
+            self._status[unit] = _record_status(record)
+            self._write_progress_locked()
+        message = _progress_message(len(self._status), self._total, record,
+                                    duration_seconds, time.monotonic() - self._start)
+        with self._stderr_lock:
+            print(message, file=sys.stderr, flush=True)
+
+    def _write_progress_locked(self) -> None:
+        by_arm: dict = {}
+        by_scenario: dict = {}
+        counts = {'passed': 0, 'gate_failure': 0, 'schema_error': 0, 'provider_error': 0}
+        for (scenario_id, arm, _sample), status in self._status.items():
+            by_arm[arm] = by_arm.get(arm, 0) + 1
+            by_scenario[scenario_id] = by_scenario.get(scenario_id, 0) + 1
+            counts[status] = counts.get(status, 0) + 1
+        payload = {
+            'schema_version': PROGRESS_SCHEMA_VERSION,
+            'completed': len(self._status),
+            'total': self._total,
+            'by_arm': by_arm,
+            'by_scenario': by_scenario,
+            'status_counts': counts,
+            'elapsed_seconds': round(max(0.0, time.monotonic() - self._start), 3),
+            'resumed': self._resumed,
+            'updated_at': stamp(datetime.now(timezone.utc)),
+        }
+        tmp_path = self._out_dir / 'progress.json.tmp'
+        with tmp_path.open('wb') as handle:
+            handle.write(canonical_bytes(payload) + b'\n')
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, self._out_dir / 'progress.json')
+
+    def close(self) -> None:
+        with self._trace_lock:
+            try:
+                self._handle.flush()
+                os.fsync(self._handle.fileno())
+            finally:
+                self._handle.close()
+
+
+# ---------------------------------------------------------------------------
+# Issue #27: output-directory protection, resume state and fingerprint checks
+# ---------------------------------------------------------------------------
+
+def _prepare_output_dir(out_dir: Path, *, resume: bool, overwrite: bool) -> bool:
+    """Enforce the output-directory protection contract; returns True to resume.
+
+    - ``--overwrite`` erases ``traces.jsonl`` / ``progress.json`` /
+      ``report.json`` / ``report.md`` and starts over;
+    - resuming over an absent/empty ``traces.jsonl`` is a fresh start;
+    - anything else refuses to clobber a non-empty ``traces.jsonl``.
+    """
+    trace_path = out_dir / 'traces.jsonl'
+    if overwrite:
+        for name in TRACE_OUTPUT_FILES:
+            artifact = out_dir / name
+            if artifact.exists():
+                artifact.unlink()
+        return False
+    has_records = trace_path.exists() and trace_path.stat().st_size > 0
+    if resume:
+        return has_records                 # nothing recorded yet: behave as a fresh start
+    if has_records:
+        raise ValueError(
+            f'refusing to overwrite existing non-empty {trace_path}: pass --resume to '
+            'continue this experiment or --overwrite to erase it and start over')
+    return False
+
+
+def read_trace_lines(path) -> list[dict]:
+    """Read a ``traces.jsonl`` into record dicts.
+
+    Pure blank lines carry no records and are skipped; any other line that is
+    not a JSON object is an error carrying its 1-based line number -- silent
+    data loss is never acceptable (Issue #27).
+    """
+    path = Path(path)
+    lines = []
+    with path.open('r', encoding='utf-8') as handle:
+        for number, raw in enumerate(handle, start=1):
+            if not raw.strip():
+                continue
+            try:
+                line = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f'{path.name}:{number}: corrupt trace line '
+                                 f'(invalid JSON: {exc}); refusing silent data loss') from None
+            if not isinstance(line, dict):
+                raise ValueError(f'{path.name}:{number}: trace line must be a JSON object, '
+                                 f'found {type(line).__name__}')
+            lines.append(line)
+    return lines
+
+
+def _record_from_trace(line: dict) -> SampleRecord:
+    """Rebuild a report-ready SampleRecord from one persisted trace line.
+
+    Restores exactly the fields the report views consume (plus their full-
+    outputs passthroughs). Missing/unknown fields fall back to the same
+    defaults as fresh records, so baseline traces without the new optional
+    fields read without error and without losing any recorded field.
+    """
+    final = line.get('final') or {}
+    tail = line.get('tail') or {}
+    return SampleRecord(
+        scenario_id=line.get('scenario_id', ''), arm=line.get('arm', ''),
+        sample_index=line.get('sample_index', 0),
+        reference_time_utc=line.get('reference_time_utc', ''),
+        rounds=list(line.get('rounds') or []),
+        native_blocks=list(final.get('native_blocks') or []),
+        native_valid=bool(final.get('native_valid')),
+        failure_kind=final.get('failure_kind'),
+        failure_reasons=list(final.get('failure_reasons') or []),
+        used_fallback=bool(final.get('used_fallback')),
+        evaluated_blocks=list(final.get('evaluated_blocks') or []),
+        metrics_120=line.get('evaluation_120h_metrics') or {},
+        report_120_full=line.get('evaluation_120h'),
+        realized_metrics_120=line.get('realized_120h_metrics'),
+        realized_120_full=line.get('realized_120h'),
+        tail_blocks=list(tail.get('blocks') or []),
+        tail_failure_kind=tail.get('failure_kind'),
+        report_144_gate_passed=line.get('evaluation_144h_gate_passed'),
+        metrics_144=line.get('evaluation_144h_metrics'),
+        report_144_full=line.get('evaluation_144h'),
+        fragment_events=list(line.get('fragments') or []),
+        usage_totals=line.get('usage_totals'),
+        latency_totals_ms=line.get('latency_totals_ms'))
+
+
+def _expected_resume_fingerprint(config: RunConfig, provider, fingerprints: dict,
+                                 scenario_id: str) -> dict:
+    return {'mode': config.mode,
+            'provider': provider.name,
+            'model': getattr(provider, 'model', None),
+            'max_rounds': config.max_rounds,
+            'tail_trigger_minutes': config.tail_trigger_minutes,
+            'fixture_sha256': fingerprints['fixture_sha256'].get(scenario_id)}
+
+
+def _line_resume_fingerprint(line: dict, scenario_id: str) -> dict:
+    run = line.get('run') or {}
+    run_config = run.get('config') or {}
+    run_fingerprints = run.get('fingerprints') or {}
+    fixture_sha = run_fingerprints.get('fixture_sha256')
+    if isinstance(fixture_sha, dict):
+        fixture_sha = fixture_sha.get(scenario_id)
+    return {'mode': run.get('mode'), 'provider': run.get('provider'),
+            'model': run.get('model'), 'max_rounds': run_config.get('max_rounds'),
+            'tail_trigger_minutes': run_config.get('tail_trigger_minutes'),
+            'fixture_sha256': fixture_sha}
+
+
+def _validate_resume(config: RunConfig, provider, fingerprints: dict, units: list,
+                     historical_lines: list[dict], trace_path: Path) -> dict:
+    """Validate historical traces against this run and classify finished units.
+
+    Fingerprint fields (mode, provider, model, max_rounds,
+    tail_trigger_minutes, fixture_sha256) must match on every historical line
+    of a planned unit. ``git_commit`` must match too unless
+    ``--allow-commit-mismatch`` was passed (a stderr warning plus a
+    ``commit_mismatch_allowed`` marker in the report then document the
+    mismatch). Units whose latest record is a real model output
+    (``gate_passed`` / ``gate_failure`` / ``schema_error`` / ...) are skipped;
+    units whose latest record is ``provider_error`` are re-run by default,
+    or skipped with ``--skip-provider-errors``.
+    """
+    planned = set(units)
+    latest: dict = {}
+    observed_commits = {fingerprints['git_commit']}
+    mismatched_commits = set()
+    trace_name = trace_path.name
+    for number, line in enumerate(historical_lines, start=1):
+        if not all(key in line for key in ('scenario_id', 'arm', 'sample_index')):
+            raise ValueError(f'{trace_name}:{number}: trace line is missing the '
+                             'scenario_id/arm/sample_index identity fields')
+        unit = (line['scenario_id'], line['arm'], line['sample_index'])
+        if unit not in planned:
+            continue                        # outside this run's plan: not validated, not reported
+        final = line.get('final')
+        if not isinstance(final, dict) or not isinstance(final.get('native_valid'), bool):
+            raise ValueError(f'{trace_name}:{number}: trace line has no complete "final" '
+                             'record; refusing to treat it as a finished sample')
+        expected = _expected_resume_fingerprint(config, provider, fingerprints,
+                                                line['scenario_id'])
+        found = _line_resume_fingerprint(line, line['scenario_id'])
+        for field_name in RESUME_FINGERPRINT_FIELDS:
+            if found.get(field_name) != expected[field_name]:
+                raise ValueError(
+                    f'{trace_name}:{number}: resume fingerprint mismatch on field '
+                    f"'{field_name}': expected {expected[field_name]!r}, found "
+                    f'{found.get(field_name)!r}; refusing to mix incompatible experiment '
+                    'runs (--overwrite starts a fresh experiment)')
+        commit = (line.get('run') or {}).get('fingerprints', {}).get('git_commit')
+        observed_commits.add(commit)
+        if commit != fingerprints['git_commit']:
+            mismatched_commits.add(commit)
+        latest[unit] = line
+    if mismatched_commits:
+        if not config.allow_commit_mismatch:
+            raise ValueError(
+                f'{trace_name}: resume git commit mismatch: traces were written under '
+                f"{sorted(mismatched_commits)} while the current commit is "
+                f"{fingerprints['git_commit']!r}; pass --allow-commit-mismatch to proceed")
+        print(f'WARNING: --allow-commit-mismatch: resuming traces written under git '
+              f'commit(s) {sorted(mismatched_commits)} while the current commit is '
+              f"{fingerprints['git_commit']!r}; the mismatch is recorded in report.json",
+              file=sys.stderr, flush=True)
+    skip = {}
+    rerun = 0
+    for unit, line in latest.items():
+        kind = (line.get('final') or {}).get('failure_kind')
+        if kind == FAILURE_PROVIDER_ERROR and not config.skip_provider_errors:
+            rerun += 1                      # retry the transport failure, keep the audit line
+            continue
+        skip[unit] = line
+    return {'skip': skip, 'rerun_count': rerun, 'latest_count': len(latest),
+            'observed_git_commits': sorted(commit for commit in observed_commits
+                                           if isinstance(commit, str) and commit),
+            'commit_mismatch_allowed': bool(mismatched_commits
+                                            and config.allow_commit_mismatch)}
+
+
 def run_ablation(config: RunConfig) -> dict:
-    """Execute the full ablation; returns records + trace lines + metadata."""
+    """Execute the full ablation; returns records + trace lines + metadata.
+
+    With ``config.output_dir`` set, completed samples stream to
+    ``<output_dir>/traces.jsonl`` (atomic append + fsync), ``progress.json``
+    is atomically maintained, and the final ``report.json`` / ``report.md``
+    are written after all units finish, deduplicated to the last record per
+    ``(scenario_id, arm, sample_index)`` and stably sorted. Without
+    ``output_dir`` the legacy in-memory behaviour is kept (records + trace
+    lines returned, nothing written).
+    """
     if config.mode not in ('mock', 'live'):
         raise ValueError("config.mode must be 'mock' or 'live'")
+    if int(config.concurrency) < 1:
+        raise ValueError(f'--concurrency must be >= 1 (got {config.concurrency}); '
+                         '1 means strictly serial')
+    if config.resume and config.overwrite:
+        raise ValueError('--resume and --overwrite are mutually exclusive: --overwrite '
+                         'erases the previous run, --resume continues it')
+    out_dir = Path(config.output_dir) if config.output_dir else None
+    resume_requested = False
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        resume_requested = _prepare_output_dir(out_dir, resume=config.resume,
+                                               overwrite=config.overwrite)
     scenarios = load_scenarios(config.fixture_dir, config.scenario_ids)
     registry = config.registry if config.registry is not None else GLOBAL_REGISTRY
     for arm_name in config.arms:
         registry.create(arm_name)                    # fail fast on unknown arms
     provider = None
     if config.mode == 'mock':
-        provider = MockLLMProvider({scenario.scenario_id: scenario for scenario in scenarios})
+        provider = MockLLMProvider({scenario.scenario_id: scenario
+                                    for scenario in scenarios}, model=config.model)
     else:
         provider = MiniMaxChatProvider(model=config.model)
         if not getattr(provider, 'ready', True):
             raise ProviderError('MINIMAX_API_KEY is not set; refusing to start a live run')
-    records: list[SampleRecord] = []
-    trace_lines: list[dict] = []
+    fingerprints = git_fingerprint()
+    fingerprints['fixture_sha256'] = {scenario.scenario_id:
+                                      scenario.fixture['fixture_sha256']
+                                      for scenario in scenarios}
+
+    units: list[tuple[str, str, int]] = []
+    for scenario in scenarios:
+        for arm_name in config.arms:
+            for sample_index in range(config.samples):
+                units.append((scenario.scenario_id, arm_name, sample_index))
+
+    resume_state = None
+    resumed = False
+    if resume_requested:
+        historical_lines = read_trace_lines(out_dir / 'traces.jsonl')
+        resumed = bool(historical_lines)
+        if resumed:
+            resume_state = _validate_resume(config, provider, fingerprints, units,
+                                            historical_lines, out_dir / 'traces.jsonl')
+    skip: dict = (resume_state or {}).get('skip', {})
+
     scenario_meta = []
     sensitivity = {}
+    contexts: dict[str, dict] = {}
     for scenario in scenarios:
         planner_snapshot = scenario.planner_snapshot()
         full_snapshot = scenario.full_snapshot()
@@ -330,35 +729,128 @@ def run_ablation(config: RunConfig) -> dict:
             'tail_failure_kind': tail_failure,
         })
 
+        # Issue #27: the deterministic instinctive baseline is computed once per
+        # scenario, single-threaded, and its ArmRunResult is reused by every
+        # sample of every InstinctiveArm-class arm (never re-sampled under
+        # --resume: the replicated records are identical, so dedupe is stable).
+        shared_results: dict[str, object] = {}
         for arm_name in config.arms:
             arm = registry.create(arm_name)
             if isinstance(arm, InstinctiveArm):
                 request = ArmRequest(scenario=scenario, sample_index=0,
                                      max_rounds=config.max_rounds, provider=provider)
-                result = arm.plan(request, tools)
-                for sample_index in range(config.samples):
-                    records.append(_finalize(scenario, arm_name, sample_index, result,
-                                             cache_planned, cache_full, fallback_blocks,
-                                             fallback_failure, tail_blocks, tail_failure))
-            else:
-                for sample_index in range(config.samples):
-                    request = ArmRequest(scenario=scenario, sample_index=sample_index,
-                                         max_rounds=config.max_rounds, provider=provider)
-                    result = arm.plan(request, tools)
-                    records.append(_finalize(scenario, arm_name, sample_index, result,
-                                             cache_planned, cache_full, fallback_blocks,
-                                             fallback_failure, tail_blocks, tail_failure))
-    fingerprints = git_fingerprint()
-    fingerprints['fixture_sha256'] = {scenario.scenario_id:
-                                      scenario.fixture['fixture_sha256']
-                                      for scenario in scenarios}
-    for record in records:
-        trace_lines.append(_trace_line(record, config, provider, fingerprints))
-    return {'records': records, 'trace_lines': trace_lines, 'scenarios': scenario_meta,
-            'sensitivity': sensitivity, 'config': _config_dict(config),
-            'fingerprints': fingerprints, 'provider': provider.name,
-            'model': getattr(provider, 'model', None),
-            'harness_version': HARNESS_VERSION}
+                shared_results[arm_name] = arm.plan(request, tools)
+        contexts[scenario.scenario_id] = {
+            'scenario': scenario, 'tools': tools, 'cache_planned': cache_planned,
+            'cache_full': cache_full, 'fallback_blocks': fallback_blocks,
+            'fallback_failure': fallback_failure, 'tail_blocks': tail_blocks,
+            'tail_failure': tail_failure, 'shared_results': shared_results}
+
+    start_monotonic = time.monotonic()
+    sink = None
+    if out_dir is not None:
+        preload = {unit: _line_status(line) for unit, line in skip.items()}
+        sink = _OutputSink(out_dir, total=len(units), resumed=resumed, preload=preload,
+                           start_monotonic=start_monotonic)
+        if resumed:
+            pending = [unit for unit in units if unit not in skip]
+            print(f"resume: {len(preload)}/{len(units)} samples already complete "
+                  f"({len(pending)} pending, {resume_state['rerun_count']} provider_error "
+                  're-runs queued)', file=sys.stderr, flush=True)
+
+    def execute_unit(unit):
+        scenario_id, arm_name, sample_index = unit
+        context = contexts[scenario_id]
+        started = time.monotonic()
+        if arm_name in context['shared_results']:
+            result = context['shared_results'][arm_name]
+        else:
+            arm = registry.create(arm_name)
+            request = ArmRequest(scenario=context['scenario'], sample_index=sample_index,
+                                 max_rounds=config.max_rounds, provider=provider)
+            result = arm.plan(request, context['tools'])
+        record = _finalize(context['scenario'], arm_name, sample_index, result,
+                           context['cache_planned'], context['cache_full'],
+                           context['fallback_blocks'], context['fallback_failure'],
+                           context['tail_blocks'], context['tail_failure'])
+        line = _trace_line(record, config, provider, fingerprints)
+        if sink is not None:
+            sink.complete(record, line, time.monotonic() - started)
+        return unit, record, line
+
+    pending_units = [unit for unit in units if unit not in skip]
+    results_by_unit: dict = {}
+    try:
+        if int(config.concurrency) == 1:
+            for unit in pending_units:
+                results_by_unit[unit] = execute_unit(unit)
+        else:
+            with ThreadPoolExecutor(max_workers=int(config.concurrency)) as pool:
+                futures = [pool.submit(execute_unit, unit) for unit in pending_units]
+                first_error = None
+                for future in as_completed(futures):
+                    try:
+                        unit, record, line = future.result()
+                    except Exception as exc:            # noqa: BLE001 - re-raised below
+                        first_error = first_error or exc
+                        continue
+                    results_by_unit[unit] = (unit, record, line)
+                if first_error is not None:
+                    raise first_error
+    finally:
+        if sink is not None:
+            sink.close()
+
+    if out_dir is None:
+        # Legacy in-memory contract: one record and one trace line per unit,
+        # stably sorted by (scenario_id, arm, sample_index).
+        missing = [unit for unit in units if unit not in results_by_unit]
+        if missing:
+            raise RuntimeError(f'{len(missing)} planned units produced no record: '
+                               f'{missing[:3]}')
+        records = [results_by_unit[unit][1] for unit in sorted(units)]
+        trace_lines = [results_by_unit[unit][2] for unit in sorted(units)]
+        bundle = {'records': records, 'trace_lines': trace_lines,
+                  'scenarios': scenario_meta, 'sensitivity': sensitivity,
+                  'config': _config_dict(config), 'fingerprints': fingerprints,
+                  'provider': provider.name, 'model': getattr(provider, 'model', None),
+                  'harness_version': HARNESS_VERSION, 'resumed': False,
+                  'total_trace_lines': len(trace_lines), 'commit_mismatch_allowed': False,
+                  'observed_git_commits': None}
+        return bundle
+
+    # Streaming contract: rebuild report records from ALL trace lines
+    # (historical + this run), deduplicated to the LAST record per unit.
+    all_lines = read_trace_lines(out_dir / 'traces.jsonl')
+    latest: dict = {}
+    for line in all_lines:
+        latest[(line['scenario_id'], line['arm'], line['sample_index'])] = line
+    missing = [unit for unit in units if unit not in latest]
+    if missing:
+        raise RuntimeError(f'{len(missing)} planned units have no trace record after '
+                           f'the run (first missing: {missing[:3]})')
+    records = [_record_from_trace(latest[unit]) for unit in sorted(units)]
+    trace_lines = [results_by_unit[unit][2] for unit in pending_units
+                   if unit in results_by_unit]
+    from .reports import build_report, render_markdown
+    bundle = {'records': records, 'trace_lines': trace_lines,
+              'scenarios': scenario_meta, 'sensitivity': sensitivity,
+              'config': _config_dict(config), 'fingerprints': fingerprints,
+              'provider': provider.name, 'model': getattr(provider, 'model', None),
+              'harness_version': HARNESS_VERSION, 'streamed': True,
+              'resumed': resumed, 'total_trace_lines': len(all_lines),
+              'commit_mismatch_allowed': (resume_state or {}).get('commit_mismatch_allowed',
+                                                                  False),
+              'observed_git_commits': (resume_state or {}).get('observed_git_commits')}
+    report = build_report(bundle)
+    report_path = out_dir / 'report.json'
+    report_path.write_bytes(canonical_bytes(report) + b'\n')
+    markdown_path = out_dir / 'report.md'
+    markdown_path.write_text(render_markdown(report), encoding='utf-8', newline='\n')
+    bundle['report'] = report
+    bundle['output'] = {'trace_path': out_dir / 'traces.jsonl',
+                        'report_path': report_path, 'markdown_path': markdown_path}
+    return bundle
 
 
 def _finalize(scenario: Scenario, arm_name: str, sample_index: int, result,
@@ -432,7 +924,8 @@ def _config_dict(config: RunConfig) -> dict:
             'max_rounds': config.max_rounds, 'model': config.model,
             'fixture_dir': str(config.fixture_dir) if config.fixture_dir else None,
             'scenario_ids': list(config.scenario_ids) if config.scenario_ids else None,
-            'tail_trigger_minutes': config.tail_trigger_minutes}
+            'tail_trigger_minutes': config.tail_trigger_minutes,
+            'concurrency': int(config.concurrency)}
 
 
 def _trace_line(record: SampleRecord, config: RunConfig, provider, fingerprints) -> dict:
@@ -469,7 +962,16 @@ def _trace_line(record: SampleRecord, config: RunConfig, provider, fingerprints)
 
 
 def write_outputs(bundle: dict, output_dir) -> dict:
-    """Write ``traces.jsonl``, ``report.json`` and ``report.md``."""
+    """Write ``traces.jsonl``, ``report.json`` and ``report.md``.
+
+    Only for bundles produced by the legacy in-memory ``run_ablation``
+    (``output_dir=None``): streaming bundles already have their traces.jsonl
+    on disk as an append-only audit log and refuse a rewrite that would drop
+    historical lines (Issue #27).
+    """
+    if bundle.get('streamed'):
+        raise ValueError('refusing to rewrite traces.jsonl from a streaming/resumed run '
+                         'bundle: the append-only trace file is already on disk')
     from .reports import build_report, render_markdown
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)

@@ -259,7 +259,7 @@ def build_report(bundle: dict) -> dict:
     records = bundle['records']
     config = bundle['config']
     arms = list(config['arms'])
-    return {
+    report = {
         'schema_version': 'rooster-eval-ablation-report-v1',
         'harness_version': bundle.get('harness_version'),
         'mode': config['mode'],
@@ -267,6 +267,13 @@ def build_report(bundle: dict) -> dict:
         'config': config,
         'provider': bundle.get('provider'),
         'fingerprints': bundle.get('fingerprints'),
+        # Issue #27 resume metadata: honest provenance of the merged record set.
+        # ``total_trace_lines`` counts every record line in traces.jsonl,
+        # including the historical lines superseded by provider_error re-runs.
+        'resumed': bool(bundle.get('resumed', False)),
+        'total_trace_lines': int(bundle.get('total_trace_lines',
+                                            len(bundle.get('trace_lines') or []))),
+        'commit_mismatch_allowed': bool(bundle.get('commit_mismatch_allowed', False)),
         'scenario_summary': bundle['scenarios'],
         'instinctive_sensitivity_per_scenario': bundle['sensitivity'],
         'views': {
@@ -279,6 +286,9 @@ def build_report(bundle: dict) -> dict:
             'duty_adjacent_short_main_sleep_fragments': _fragment_view(records, arms),
         },
     }
+    if bundle.get('observed_git_commits') is not None:
+        report['observed_git_commits'] = list(bundle['observed_git_commits'])
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -316,9 +326,13 @@ def render_markdown(report: dict) -> str:
         f"- mode: `{report['mode']}`  provider: `{report.get('provider')}`  "
         f"model: `{report.get('model')}`",
         f"- arms: `{', '.join(config['arms'])}`  samples/scenario: {config['samples']}  "
-        f"max_rounds (rooster_full): {config['max_rounds']}",
+        f"max_rounds (rooster_full): {config['max_rounds']}  "
+        f"concurrency: {config.get('concurrency', 1)}",
         f"- harness: `{report.get('harness_version')}`  "
         f"git: `{(report.get('fingerprints') or {}).get('git_commit', 'unknown')}`",
+        f"- resumed: `{report.get('resumed', False)}`  "
+        f"total trace lines: {report.get('total_trace_lines', 0)}"
+        + ("  (commit mismatch allowed)" if report.get('commit_mismatch_allowed') else ''),
         '',
         '## Scenario fixtures (Eva real frozen-roster 120 h windows)',
         '',
