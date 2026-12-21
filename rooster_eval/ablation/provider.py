@@ -9,16 +9,21 @@ first-round-invalid -> tool-repaired-valid closed loop.
 completion per call against the MiniMax endpoint (repo convention:
 ``https://api.minimax.cn/v1/chat/completions`` as in ``app/planning/provider.py``,
 model ``MiniMax-M3.1-Flash`` via ``MINIMAX_API_KEY``; ``MINIMAX_BASE_URL``
-overrides the endpoint). The API key is only read from the
-environment, never logged, never persisted, and redacted from errors.
-Provider usage counters are preserved verbatim: unknown fields stay ``None``
-and are never fabricated as 0.
+overrides the endpoint). Transient transport failures (timeouts, SSL EOF,
+connection resets) and transient HTTP statuses (429/500/502/503/504) retry
+with bounded exponential backoff; non-transient client errors fail
+immediately. The API key is only read from the environment, never logged,
+never persisted, and redacted from errors. Provider usage counters are
+preserved verbatim: unknown fields stay ``None`` and are never fabricated
+as 0, and every response honestly records its transport ``attempts`` count.
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import random
 import re
+import ssl
 import time
 from typing import Any
 
@@ -30,8 +35,23 @@ DEFAULT_ABLATION_MODEL = 'MiniMax-M3.1-Flash'
 #: (``app/planning/provider.py`` posts to ``https://api.minimax.cn/v1/chat/completions``);
 #: ``MINIMAX_BASE_URL`` keeps an explicit override.
 DEFAULT_BASE_URL = 'https://api.minimax.cn/v1'
-DEFAULT_TIMEOUT_SECONDS = 60.0
+#: Issue #27: MiniMax M3.1 Flash long-reasoning rounds regularly exceed the old
+#: 60 s default; the transport default is now 240 s (env/constructor overrideable).
+DEFAULT_TIMEOUT_SECONDS = 240.0
 DEFAULT_MAX_COMPLETION_TOKENS = 16384
+
+#: Issue #27 transport retry budget: up to 2 retries (3 attempts per round) with
+#: exponential backoff ``2s -> 6s`` plus a small jitter band, all overridable via
+#: environment variables or constructor arguments (tests pass 0 to stay fast).
+DEFAULT_MAX_RETRIES = 2
+DEFAULT_RETRY_BACKOFF_SECONDS = 2.0
+DEFAULT_RETRY_BACKOFF_JITTER_SECONDS = 0.5
+#: Backoff growth factor: base * 3^(k-1) gives the agreed ``2s -> 6s`` sequence.
+RETRY_BACKOFF_GROWTH = 3
+#: HTTP statuses retried as transient server-side failures (Issue #27); all other
+#: statuses -- notably 400/401/403 and every non-transient 4xx client error --
+#: fail on the first attempt.
+TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 MOCK_MODEL_NAME = 'mock-scheduler-deterministic-v1'
 
@@ -45,18 +65,32 @@ _MOCK_OVERLONG_EXTRA_HOURS = 2.5
 
 
 class ProviderError(RuntimeError):
-    """Provider/workflow failure that is safe to record in traces."""
+    """Provider/workflow failure that is safe to record in traces.
+
+    ``attempts`` is the number of transport attempts actually made when the
+    error surfaced from the retry loop (``None`` for non-transport errors;
+    readers default it to 1 for legacy compatibility).
+    """
+
+    def __init__(self, message, *, attempts: int | None = None):
+        super().__init__(message)
+        self.attempts = attempts
 
 
 @dataclass(frozen=True)
 class ProviderResponse:
-    """One completion. Unknown provider facts are ``None``, never 0."""
+    """One completion. Unknown provider facts are ``None``, never 0.
+
+    ``attempts`` is the honest transport attempt count behind this response
+    (1 when no retry was needed).
+    """
     content: str | None
     finish_reason: str | None
     model: str | None
     usage: dict | None
     latency_ms: int | None
     raw: dict | None
+    attempts: int = 1
 
 
 def _redact(text, secret):
@@ -71,9 +105,9 @@ class MockLLMProvider:
 
     name = 'mock'
 
-    def __init__(self, scenarios: dict[str, Scenario], model: str = MOCK_MODEL_NAME):
+    def __init__(self, scenarios: dict[str, Scenario], model: str | None = None):
         self._scenarios = dict(scenarios)
-        self.model = model
+        self.model = model or MOCK_MODEL_NAME
 
     def complete(self, messages, *, key) -> ProviderResponse:
         scenario_id, arm, sample_index, round_index = key
@@ -85,7 +119,7 @@ class MockLLMProvider:
                              separators=(',', ':'), ensure_ascii=False)
         usage = {'prompt_tokens': None, 'completion_tokens': None, 'total_tokens': None}
         return ProviderResponse(content=content, finish_reason='stop', model=self.model,
-                                usage=usage, latency_ms=None, raw=None)
+                                usage=usage, latency_ms=None, raw=None, attempts=1)
 
 
 # ---------------------------------------------------------------------------
@@ -282,13 +316,24 @@ def mock_blocks(scenario: Scenario, arm: str, sample_index: int, round_index: in
 
 
 class MiniMaxChatProvider:
-    """Synchronous MiniMax chat-completion client (one HTTP attempt per call)."""
+    """Synchronous MiniMax chat-completion client with bounded transport retries.
+
+    One logical completion may make up to ``max_retries + 1`` HTTP attempts.
+    Only transient failures are retried: read/connect timeouts, SSL EOF /
+    handshake failures, connection resets / broken pipes, and HTTP
+    429/500/502/503/504. Non-transient client errors (400/401/403 and every
+    other non-transient 4xx) fail on the first attempt. ``latency_ms`` of the
+    returned response covers the whole attempt sequence including backoff
+    waits, so retries are never hidden; ``attempts`` records the count.
+    """
 
     name = 'minimax'
 
     def __init__(self, *, model: str | None = None, api_key: str | None = None,
                  base_url: str | None = None, timeout_seconds: float | None = None,
-                 max_completion_tokens: int | None = None, transport=None):
+                 max_completion_tokens: int | None = None, transport=None,
+                 max_retries: int | None = None, retry_backoff_seconds: float | None = None,
+                 retry_jitter_seconds: float | None = None):
         self.model = model or os.environ.get('MINIMAX_MODEL') or DEFAULT_ABLATION_MODEL
         self.api_key = api_key if api_key is not None else os.environ.get('MINIMAX_API_KEY')
         self.base_url = (base_url or os.environ.get('MINIMAX_BASE_URL')
@@ -299,12 +344,33 @@ class MiniMaxChatProvider:
         self.max_completion_tokens = (max_completion_tokens
                                       or int(os.environ.get('MINIMAX_MAX_COMPLETION_TOKENS',
                                                             DEFAULT_MAX_COMPLETION_TOKENS)))
+        self.max_retries = (max_retries if max_retries is not None
+                            else int(os.environ.get('MINIMAX_MAX_RETRIES', DEFAULT_MAX_RETRIES)))
+        self.retry_backoff_seconds = (retry_backoff_seconds
+                                      if retry_backoff_seconds is not None
+                                      else float(os.environ.get('MINIMAX_RETRY_BACKOFF_SECONDS',
+                                                                DEFAULT_RETRY_BACKOFF_SECONDS)))
+        self.retry_jitter_seconds = (retry_jitter_seconds
+                                     if retry_jitter_seconds is not None
+                                     else float(os.environ.get('MINIMAX_RETRY_JITTER_SECONDS',
+                                                               DEFAULT_RETRY_BACKOFF_JITTER_SECONDS)))
         self._transport = transport
 
     @property
     def ready(self) -> bool:
         """Whether a live run may start (API key present)."""
         return bool(self.api_key)
+
+    def _retry_delay(self, failed_attempt: int) -> float:
+        """Backoff before the retry following ``failed_attempt`` (1-based).
+
+        Sequence: ``base * 3^(k-1)`` -> 2s, 6s, 18s, ... plus a uniform jitter
+        band of ``[0, retry_jitter_seconds)``.
+        """
+        base = max(0.0, self.retry_backoff_seconds) * (RETRY_BACKOFF_GROWTH
+                                                       ** (failed_attempt - 1))
+        jitter = max(0.0, self.retry_jitter_seconds)
+        return base + (random.uniform(0.0, jitter) if jitter > 0 else 0.0)
 
     def complete(self, messages, *, key) -> ProviderResponse:
         import httpx
@@ -317,37 +383,51 @@ class MiniMaxChatProvider:
                                 headers={'Authorization': f'Bearer {self.api_key}',
                                          'Content-Type': 'application/json'})
         started = time.monotonic()
-        try:
-            with httpx.Client(timeout=self.timeout_seconds,
-                              transport=self._transport) as client:
-                response = client.send(request)
-        except httpx.HTTPError as exc:
-            raise ProviderError(_redact(f'provider transport failure: {exc}',
-                                        self.api_key)) from None
-        latency_ms = int((time.monotonic() - started) * 1000)
-        if response.status_code != 200:
-            raise ProviderError(_redact(f'provider HTTP {response.status_code}: '
-                                        f'{response.text[:500]}', self.api_key))
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise ProviderError(_redact(f'provider returned invalid JSON: {exc}',
-                                        self.api_key)) from None
-        choices = body.get('choices') or []
-        content = None
-        finish_reason = None
-        if choices:
-            message = choices[0].get('message') or {}
-            content = message.get('content')
-            finish_reason = choices[0].get('finish_reason')
-        usage_raw = body.get('usage')
-        usage = None
-        if isinstance(usage_raw, dict):
-            # Unknown usage fields are preserved as None -- never fabricated as 0.
-            usage = {'prompt_tokens': usage_raw.get('prompt_tokens'),
-                     'completion_tokens': usage_raw.get('completion_tokens'),
-                     'total_tokens': usage_raw.get('total_tokens')}
-        model_name = body.get('model') or self.model
-        return ProviderResponse(content=content, finish_reason=finish_reason,
-                                model=model_name, usage=usage, latency_ms=latency_ms,
-                                raw=body)
+        attempts = 0
+        while True:
+            attempts += 1
+            try:
+                with httpx.Client(timeout=self.timeout_seconds,
+                                  transport=self._transport) as client:
+                    response = client.send(request)
+            except (httpx.TransportError, ConnectionError, TimeoutError, ssl.SSLError) as exc:
+                # Transient transport failure (timeout / SSL EOF / reset / broken pipe):
+                # retry with bounded backoff, then surface an honest attempt count.
+                if attempts <= self.max_retries:
+                    time.sleep(self._retry_delay(attempts))
+                    continue
+                raise ProviderError(_redact(f'provider transport failure after {attempts} '
+                                            f'attempt(s): {exc}', self.api_key),
+                                    attempts=attempts) from None
+            latency_ms = int((time.monotonic() - started) * 1000)
+            if response.status_code != 200:
+                if (response.status_code in TRANSIENT_HTTP_STATUSES
+                        and attempts <= self.max_retries):
+                    time.sleep(self._retry_delay(attempts))
+                    continue
+                raise ProviderError(_redact(f'provider HTTP {response.status_code}: '
+                                            f'{response.text[:500]}', self.api_key),
+                                    attempts=attempts)
+            try:
+                body = response.json()
+            except ValueError as exc:
+                raise ProviderError(_redact(f'provider returned invalid JSON: {exc}',
+                                            self.api_key), attempts=attempts) from None
+            choices = body.get('choices') or []
+            content = None
+            finish_reason = None
+            if choices:
+                message = choices[0].get('message') or {}
+                content = message.get('content')
+                finish_reason = choices[0].get('finish_reason')
+            usage_raw = body.get('usage')
+            usage = None
+            if isinstance(usage_raw, dict):
+                # Unknown usage fields are preserved as None -- never fabricated as 0.
+                usage = {'prompt_tokens': usage_raw.get('prompt_tokens'),
+                         'completion_tokens': usage_raw.get('completion_tokens'),
+                         'total_tokens': usage_raw.get('total_tokens')}
+            model_name = body.get('model') or self.model
+            return ProviderResponse(content=content, finish_reason=finish_reason,
+                                    model=model_name, usage=usage, latency_ms=latency_ms,
+                                    raw=body, attempts=attempts)

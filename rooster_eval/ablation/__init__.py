@@ -21,8 +21,8 @@ from .fixtures import (DEFAULT_FIXTURE_DIR, FixtureError, Scenario, load_scenari
                        load_scenarios, validate_scenario)
 from .arms import (ArmRegistry, ArmRequest, ArmRunResult, InstinctiveArm, PlannerArm,
                    RoosterFullArm, ToolSeam, VanillaLLMArm, default_registry,
-                   parse_blocks_payload, register_arm_in)
-from .runner import RunConfig, run_ablation, write_outputs
+                   parse_blocks_payload, register_arm_in, round_attempts)
+from .runner import RunConfig, read_trace_lines, run_ablation, write_outputs
 
 __all__ = [
     'HARNESS_VERSION',
@@ -34,7 +34,7 @@ __all__ = [
     # arms
     'PlannerArm', 'ArmRegistry', 'ArmRequest', 'ArmRunResult', 'ToolSeam',
     'InstinctiveArm', 'VanillaLLMArm', 'RoosterFullArm', 'default_registry',
-    'parse_blocks_payload', 'register_arm_in',
+    'parse_blocks_payload', 'register_arm_in', 'round_attempts',
     # runner
-    'RunConfig', 'run_ablation', 'write_outputs',
+    'RunConfig', 'run_ablation', 'write_outputs', 'read_trace_lines',
 ]

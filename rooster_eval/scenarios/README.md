@@ -48,3 +48,13 @@ python -m rooster_eval.ablation extract `
 - 源库无 location 轨道事件：waking-quality 的本地白天窗口（w_local）按档案 home_timezone（Asia/Shanghai）计算，跨时区航段不做位置推断（不合成任何事件）。该约束对所有臂一致，不影响臂间对比的有效性。
 - 库内 76 条 baseline 睡眠建议（proposed/planned）不进入 fixture：臂自产睡眠方案，建议不是不可移动承诺。
 - 睡眠模型输出是模型计算结果，不是临床疲劳或适任判断。
+
+## 运行韧性契约（Issue #27）
+
+基于本目录 fixtures 的 `run` 子命令具备以下运行韧性（完整契约见仓库 `README.md` 的"离线消融测评"一节与 `rooster_eval/ablation/runner.py` 模块文档）：
+
+- `traces.jsonl` 逐样本原子追加（线程锁 + `flush()` + `os.fsync()`），中断不丢已完成样本；目录防误覆盖（非空 `traces.jsonl` 拒绝启动，`--resume` / `--overwrite` 显式选择，二者互斥）。
+- `--resume` 跳过最新记录非 `provider_error` 的样本（真实模型输出绝不重抽），默认重跑 `provider_error` 并把新结果追加至文件末尾；`--skip-provider-errors` 严格全跳过。
+- `--resume` 按行强校验实验指纹（`mode`/`provider`/`model`/`max_rounds`/`tail_trigger_minutes`/`fixture_sha256`，即每行 `run`、`run.config`、`run.fingerprints` 中的持久化字段）与 `git_commit`（`--allow-commit-mismatch` 显式放行并留痕）。
+- `--concurrency`（默认 3）有界并发执行 LLM 单元，`instinctive` 基准逐场景单线程预计算复用；报告按 `(scenario_id, arm, sample_index)` 取最后一条去重、稳定排序，并发与串行同数据产出一致。
+- `progress.json` 原子覆写实时进度；stderr 逐样本进度行；MiniMax 默认超时 240s，瞬态错误有限次退避重试，单轮诚实记录 `attempts`。

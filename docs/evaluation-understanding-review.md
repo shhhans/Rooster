@@ -232,3 +232,25 @@ UTC 为 2026-11-30T05:00:00Z。考查长期观察缺口、相邻航班和窗口�
 本版覆盖事实检索、区间累计、时区换算、计划与实际、确认状态、缺失信息、未来信息隔离、跨轨道重叠、相邻事件和窗口边界。固定备份只含班表与睡眠事件，environment、intake 等轨道的丰富情境需要另行构造数据。
 
 观察适配器目前没有完整保留 confirmation/realization 语义，需要在运行测评前确保工具可区分 proposed、accepted、planned、actual。尤其 Q11 的未接受状态必须作为工具可见字段呈现。以上是测评入口的实现依赖。
+
+## 3-Arm 消融实跑韧性契约（Issue #27）
+
+首轮 Live 3-Arm 实跑（PR #25）暴露的四项工程瓶颈（60s 超时且无重试、全串行过慢、无持续落盘、无进度可观测）已由 `rooster_eval/ablation` runner 的韧性改造解决，运行契约如下，实跑前应核对：
+
+### 持续落盘与防覆盖
+
+- 逐样本原子追加：每完成一个 `(scenario, arm, sample)` 单元，线程锁保护下向 `traces.jsonl` 追加一行完整 TraceRecord 并 `flush()` + `os.fsync()`；不做 round 级半成品 checkpoint。`traces.jsonl` 是 append-only 审计日志：断点续跑的新结果追加至末尾，旧行永不原地改写。
+- 未传 `--resume` 且目录内已有非空 `traces.jsonl` 时拒绝启动；`--overwrite` 清空 `traces.jsonl` / `progress.json` / `report.json` / `report.md`；`--resume` 与 `--overwrite` 互斥。
+- trace 单行 schema 向后兼容：新增字段（单轮 `attempts`）带默认值，读取 PR #25 基线 `967e3f48` 的旧 `traces.jsonl` 不报错、不丢字段。
+
+### 断点续跑与指纹
+
+- 跳过策略：最新记录非 `provider_error` 的样本一律跳过（`gate_passed` / `gate_failure` / `schema_error` 是真实模型输出，绝不重抽以防选择偏差）；最新记录为 `provider_error` 的样本默认重跑并追加新行；`--skip-provider-errors` 时严格全部跳过。
+- 指纹强校验：`mode`、`provider`、`model`、`max_rounds`、`tail_trigger_minutes`、`fixture_sha256` 逐行与当前运行比对，任一不一致报错拒绝混拼（这些字段持久化在每行的 `run`、`run.config`、`run.fingerprints` 中）；`git_commit` 默认同样强校验，`--allow-commit-mismatch` 放行时 stderr 告警并在 `report.json` 记录 `commit_mismatch_allowed: true` 与 `observed_git_commits`。
+- 汇总：全部单元完成后合并全部 trace 行，按 `(scenario_id, arm, sample_index)` 取最后一条去重、稳定排序后生成最终 `report.json` / `report.md`；`report.json` 诚实记录 `resumed` 与 `total_trace_lines`（含历史重跑行）。报告只在 `run` 全部完成后生成，无独立 `report` 子命令。
+
+### 并发、进度与传输韧性
+
+- `--concurrency` 默认 3（`>= 1`，1 为严格串行）：先单线程计算各场景确定性 `instinctive` 基准并复用，再按 `(scenario, arm, sample)` 单元并发执行 LLM 任务；`rooster_full` 样本内部 Round 顺序严格串行；汇总前稳定排序，并发与串行同数据产出一致报告。
+- stderr 逐样本实时进度行（如 `[12/54] eva-b-... | rooster_full | s=1 | pass (rounds=2, 87.4s) | elapsed=14m12s`）；`progress.json` 经临时文件 + `os.replace` 原子覆写，含 `completed`/`total`、`by_arm`、`by_scenario`、`status_counts`、`elapsed_seconds`、`resumed`、`updated_at`，重跑替换的 `provider_error` 不重复计数。
+- MiniMax 超时默认 240s；瞬态错误（超时 / SSL EOF / 连接重置 / HTTP 429/500/502/503/504）有限次退避重试（默认 2 次，退避 2s → 6s + 抖动，可用 `MINIMAX_MAX_RETRIES` / `MINIMAX_RETRY_BACKOFF_SECONDS` / `MINIMAX_RETRY_JITTER_SECONDS` 覆盖）；`400`/`401`/`403` 立即失败。单轮记录诚实记录 `attempts`，重试耗时计入 `latency_ms`，不虚报失败轮 token。
