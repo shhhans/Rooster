@@ -8,6 +8,17 @@
  * mode failing blocks get coral borders + FAIL badges), over local daytime
  * window shading and dual-gate eligible shading. Narrow blocks degrade
  * gracefully: inline text only when it fits, <title> tooltips always.
+ *
+ * Paint-order invariant (Standards fix B1, PR #33 R1 review): the SVG is
+ * composed of strictly ordered layers —
+ *   1. `layer-lane-bases`  opaque white lane frames (painted FIRST),
+ *   2. `layer-zone-shading` semi-transparent history / 144 h tail /
+ *      local-daytime / dual-gate shading on top of the frames,
+ *   3. `layer-reference`   Reference Time + horizon-end lines,
+ *   4. `layer-bars`        Duty / Commitment / sleep blocks,
+ *   5. `layer-axis`        time ticks.
+ * The layer groups carry stable testids so the DOM order is asserted in
+ * tests — shading must never regress behind the opaque lane frames again.
  */
 import type { PanelData, PanelScenario, PanelView, SleepBlockDiagnostics, TimezoneFrame } from '../types'
 import type { TFunc } from '../i18n'
@@ -124,183 +135,196 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
         data-testid="track1-svg"
         data-frame={frame}
       >
-        {/* zone shading behind the lanes */}
-        <rect x={x(domainStart)} y={0} width={x(0) - x(domainStart)}
-          height={plotHeight} fill={COLORS.historyFill} data-testid="zone-history" />
-        {tailOn && (
-          <rect x={x(gridMeta.horizon_end_offset_hours)} y={0}
-            width={x(domainEnd) - x(gridMeta.horizon_end_offset_hours)}
-            height={plotHeight} fill={COLORS.tailFill} strokeDasharray="6 4"
-            stroke={COLORS.axis} data-testid="zone-tail" />
-        )}
-        {scenario.local_daytime_windows.map((window_, index) => {
-          const start = Math.max(window_.start_offset_hours, domainStart)
-          const end = Math.min(window_.end_offset_hours, domainEnd)
-          return end <= start ? null : (
-            <rect key={`day-${index}`} x={x(start)} y={0} width={(end - start) * pxPerHour}
-              height={plotHeight} fill={COLORS.daytimeFill} opacity={0.55}
-              data-testid="shading-daytime" />
-          )
-        })}
-        {(viewGrid?.dual_gate_windows ?? []).map((window_, index) => {
-          const start = Math.max(window_.start_offset_hours, domainStart)
-          const end = Math.min(window_.end_offset_hours, domainEnd)
-          return end <= start ? null : (
-            <rect key={`gate-${index}`} x={x(start)} y={0} width={(end - start) * pxPerHour}
-              height={plotHeight} fill={COLORS.dualGateFill} opacity={0.6}
-              data-testid="shading-dual-gate" />
-          )
-        })}
+        {/* Layer 1 — opaque white lane frames, painted first so the
+            semi-transparent zone shading above them stays visible. */}
+        <g data-testid="layer-lane-bases">
+          {lanes.map((lane, index) => {
+            const top = laneTop(index)
+            return (
+              <g key={lane.key} data-testid={`lane-${lane.key}`}>
+                <text x={4} y={top + lane.height / 2 + 4} fontSize={11}
+                  fill={COLORS.axis}>{lane.label}</text>
+                <rect x={LABEL_W} y={top} width={PLOT_W} height={lane.height}
+                  fill="#FFFFFF" stroke={COLORS.grid} rx={6} />
+              </g>
+            )
+          })}
+        </g>
 
-        {/* Reference Time line + horizon end line */}
-        <line x1={x(0)} x2={x(0)} y1={0} y2={plotHeight} stroke={COLORS.reference}
-          strokeDasharray="4 4" strokeWidth={1.5} data-testid="reference-line" />
-        <text x={x(0) + 4} y={12} fontSize={11} fill={COLORS.reference}
-          fontWeight={600}>{t('legendReference')}</text>
-        {tailOn && (
-          <line x1={x(gridMeta.horizon_end_offset_hours)}
-            x2={x(gridMeta.horizon_end_offset_hours)} y1={0} y2={plotHeight}
-            stroke={COLORS.axis} strokeDasharray="4 4" />
-        )}
+        {/* Layer 2 — semi-transparent zone shading spanning the lane area:
+            history zone, optional 144 h tail, local daytime windows and the
+            dual-gate eligible windows. Painted AFTER the lane frames and
+            BEFORE any bar or reference line. */}
+        <g data-testid="layer-zone-shading">
+          <rect x={x(domainStart)} y={0} width={x(0) - x(domainStart)}
+            height={plotHeight} fill={COLORS.historyFill} data-testid="zone-history" />
+          {tailOn && (
+            <rect x={x(gridMeta.horizon_end_offset_hours)} y={0}
+              width={x(domainEnd) - x(gridMeta.horizon_end_offset_hours)}
+              height={plotHeight} fill={COLORS.tailFill} strokeDasharray="6 4"
+              stroke={COLORS.axis} data-testid="zone-tail" />
+          )}
+          {scenario.local_daytime_windows.map((window_, index) => {
+            const start = Math.max(window_.start_offset_hours, domainStart)
+            const end = Math.min(window_.end_offset_hours, domainEnd)
+            return end <= start ? null : (
+              <rect key={`day-${index}`} x={x(start)} y={0} width={(end - start) * pxPerHour}
+                height={plotHeight} fill={COLORS.daytimeFill} opacity={0.4}
+                data-testid="shading-daytime" />
+            )
+          })}
+          {(viewGrid?.dual_gate_windows ?? []).map((window_, index) => {
+            const start = Math.max(window_.start_offset_hours, domainStart)
+            const end = Math.min(window_.end_offset_hours, domainEnd)
+            return end <= start ? null : (
+              <rect key={`gate-${index}`} x={x(start)} y={0} width={(end - start) * pxPerHour}
+                height={plotHeight} fill={COLORS.dualGateFill} opacity={0.6}
+                data-testid="shading-dual-gate" />
+            )
+          })}
+        </g>
 
-        {/* lane frames */}
-        {lanes.map((lane, index) => {
-          const top = laneTop(index)
-          return (
-            <g key={lane.key} data-testid={`lane-${lane.key}`}>
-              <text x={4} y={top + lane.height / 2 + 4} fontSize={11}
-                fill={COLORS.axis}>{lane.label}</text>
-              <rect x={LABEL_W} y={top} width={PLOT_W} height={lane.height}
-                fill="#FFFFFF" stroke={COLORS.grid} rx={6} />
-            </g>
-          )
-        })}
+        {/* Layer 3 — Reference Time line + horizon end line. */}
+        <g data-testid="layer-reference">
+          <line x1={x(0)} x2={x(0)} y1={0} y2={plotHeight} stroke={COLORS.reference}
+            strokeDasharray="4 4" strokeWidth={1.5} data-testid="reference-line" />
+          <text x={x(0) - 5} y={12} fontSize={11} fill={COLORS.reference}
+            fontWeight={600} textAnchor="end">{t('legendReference')}</text>
+          {tailOn && (
+            <line x1={x(gridMeta.horizon_end_offset_hours)}
+              x2={x(gridMeta.horizon_end_offset_hours)} y1={0} y2={plotHeight}
+              stroke={COLORS.axis} strokeDasharray="4 4" />
+          )}
+        </g>
 
-        {/* duty lane */}
-        {dutyBlocks.map((duty, index) => {
-          const top = laneTop(0)
-          const width = (duty.end_offset_hours - duty.start_offset_hours) * pxPerHour
-          const wide = width >= 92
-          const text = wide
-            ? (duty.flight_id ? `${duty.label} ${duty.flight_id}` : duty.label)
-            : (width >= 52 ? duty.label.replace(/ → /g, '→') : '')
-          return (
-            <g key={duty.id} data-testid={`duty-block-${index}`}>
-              <title>{`${duty.label}${duty.flight_id ? ` ${duty.flight_id}` : ''} · ${duty.start_utc} → ${duty.end_utc} (Duty)`}</title>
-              <rect x={x(duty.start_offset_hours) + 1} y={top + 4}
-                width={Math.max(width - 2, 3)} height={lanes[0].height - 8}
-                fill={COLORS.dutyFill} stroke={COLORS.dutyStroke} rx={5} />
-              {text && (
-                <text x={x(duty.start_offset_hours) + 7} y={top + 20} fontSize={11}
-                  fill={COLORS.dutyText}>{text}</text>
-              )}
-            </g>
-          )
-        })}
+        {/* Layer 4 — data bars: Duty, Commitments, actual sleep, dual-arm
+            sleep blocks. Always on top of the shading. */}
+        <g data-testid="layer-bars">
+          {dutyBlocks.map((duty, index) => {
+            const top = laneTop(0)
+            const width = (duty.end_offset_hours - duty.start_offset_hours) * pxPerHour
+            const wide = width >= 92
+            const text = wide
+              ? (duty.flight_id ? `${duty.label} ${duty.flight_id}` : duty.label)
+              : (width >= 52 ? duty.label.replace(/ → /g, '→') : '')
+            return (
+              <g key={duty.id} data-testid={`duty-block-${index}`}>
+                <title>{`${duty.label}${duty.flight_id ? ` ${duty.flight_id}` : ''} · ${duty.start_utc} → ${duty.end_utc} (Duty)`}</title>
+                <rect x={x(duty.start_offset_hours) + 1} y={top + 4}
+                  width={Math.max(width - 2, 3)} height={lanes[0].height - 8}
+                  fill={COLORS.dutyFill} stroke={COLORS.dutyStroke} rx={5} />
+                {text && (
+                  <text x={x(duty.start_offset_hours) + 7} y={top + 20} fontSize={11}
+                    fill={COLORS.dutyText}>{text}</text>
+                )}
+              </g>
+            )
+          })}
 
-        {/* commitments lane */}
-        {scenario.commitments.map((commitment, index) => {
-          const laneIndex = lanes.findIndex((lane) => lane.key === 'commitments')
-          const top = laneTop(laneIndex)
-          const width = (commitment.end_offset_hours - commitment.start_offset_hours) * pxPerHour
-          return (
-            <g key={commitment.id} data-testid={`commitment-block-${index}`}>
-              <title>{`${commitment.label} (Commitment${commitment.locked ? ', fixed' : ''})`}</title>
-              <rect x={x(commitment.start_offset_hours) + 1} y={top + 3}
-                width={Math.max(width - 2, 3)} height={lanes[laneIndex].height - 6}
-                fill={COLORS.commitmentFill} stroke={COLORS.commitmentStroke} rx={4} />
-              {width >= 80 && (
-                <text x={x(commitment.start_offset_hours) + 6} y={top + 17} fontSize={10}
-                  fill={COLORS.commitmentText}>{commitment.label}</text>
-              )}
-            </g>
-          )
-        })}
+          {scenario.commitments.map((commitment, index) => {
+            const laneIndex = lanes.findIndex((lane) => lane.key === 'commitments')
+            const top = laneTop(laneIndex)
+            const width = (commitment.end_offset_hours - commitment.start_offset_hours) * pxPerHour
+            return (
+              <g key={commitment.id} data-testid={`commitment-block-${index}`}>
+                <title>{`${commitment.label} (Commitment${commitment.locked ? ', fixed' : ''})`}</title>
+                <rect x={x(commitment.start_offset_hours) + 1} y={top + 3}
+                  width={Math.max(width - 2, 3)} height={lanes[laneIndex].height - 6}
+                  fill={COLORS.commitmentFill} stroke={COLORS.commitmentStroke} rx={4} />
+                {width >= 80 && (
+                  <text x={x(commitment.start_offset_hours) + 6} y={top + 17} fontSize={10}
+                    fill={COLORS.commitmentText}>{commitment.label}</text>
+                )}
+              </g>
+            )
+          })}
 
-        {/* actual history sleep lane */}
-        {scenario.actual_sleep_history.map((span, index) => {
-          const laneIndex = lanes.findIndex((lane) => lane.key === 'actual')
-          const top = laneTop(laneIndex)
-          const width = (span.end_offset_hours - span.start_offset_hours) * pxPerHour
-          return (
-            <g key={span.id} data-testid={`actual-sleep-${index}`}>
-              <title>{`Actual Sleep ${span.start_utc} → ${span.end_utc}`}</title>
-              <rect x={x(span.start_offset_hours) + 1} y={top + 3}
-                width={Math.max(width - 2, 3)} height={lanes[laneIndex].height - 6}
-                fill={COLORS.actualFill} stroke={COLORS.actualStroke} rx={4} />
-            </g>
-          )
-        })}
+          {scenario.actual_sleep_history.map((span, index) => {
+            const laneIndex = lanes.findIndex((lane) => lane.key === 'actual')
+            const top = laneTop(laneIndex)
+            const width = (span.end_offset_hours - span.start_offset_hours) * pxPerHour
+            return (
+              <g key={span.id} data-testid={`actual-sleep-${index}`}>
+                <title>{`Actual Sleep ${span.start_utc} → ${span.end_utc}`}</title>
+                <rect x={x(span.start_offset_hours) + 1} y={top + 3}
+                  width={Math.max(width - 2, 3)} height={lanes[laneIndex].height - 6}
+                  fill={COLORS.actualFill} stroke={COLORS.actualStroke} rx={4} />
+              </g>
+            )
+          })}
 
-        {/* baseline sleep lane (always the effective plan) */}
-        {(baselineView?.blocks ?? []).map((block, index) => {
-          const laneIndex = lanes.findIndex((lane) => lane.key === 'baseline')
-          const top = laneTop(laneIndex)
-          const diag = baselineDiagnostics.get(block.id)
-          return (
-            <SleepRect
-              key={`base-${block.id}-${index}`}
-              x={x(block.start_offset_hours)} y={top} width={Math.max((block.end_offset_hours - block.start_offset_hours) * pxPerHour - 2, 3)}
-              height={lanes[laneIndex].height - 8}
-              fill={COLORS.baselineFill} textColor={COLORS.baselineText}
-              planned={block.planned_hours}
-              efficiency={diag?.sleep_efficiency ?? null}
-              passed={diag?.passed ?? true}
-              testId={`baseline-sleep-block-${index}`}
-              tooltip={`${t('laneBaseline')} · ${block.start_utc} → ${block.end_utc}`}
-              t={t}
-            />
-          )
-        })}
+          {/* baseline sleep lane (always the effective plan) */}
+          {(baselineView?.blocks ?? []).map((block, index) => {
+            const laneIndex = lanes.findIndex((lane) => lane.key === 'baseline')
+            const top = laneTop(laneIndex)
+            const diag = baselineDiagnostics.get(block.id)
+            return (
+              <SleepRect
+                key={`base-${block.id}-${index}`}
+                x={x(block.start_offset_hours)} y={top} width={Math.max((block.end_offset_hours - block.start_offset_hours) * pxPerHour - 2, 3)}
+                height={lanes[laneIndex].height - 8}
+                fill={COLORS.baselineFill} textColor={COLORS.baselineText}
+                planned={block.planned_hours}
+                efficiency={diag?.sleep_efficiency ?? null}
+                passed={diag?.passed ?? true}
+                testId={`baseline-sleep-block-${index}`}
+                tooltip={`${t('laneBaseline')} · ${block.start_utc} → ${block.end_utc}`}
+                t={t}
+              />
+            )
+          })}
 
-        {/* comparison sleep lane (Raw native plan in Raw mode, effective otherwise) */}
-        {viewBlocks.map((block, index) => {
-          const laneIndex = lanes.findIndex((lane) => lane.key === 'comparison')
-          const top = laneTop(laneIndex)
-          const diag = diagnosticsById.get(block.id)
-          const failing = mode === 'raw' && diag ? !diag.passed : false
-          return (
-            <SleepRect
-              key={`comp-${block.id}-${index}`}
-              x={x(block.start_offset_hours)} y={top}
-              width={Math.max((block.end_offset_hours - block.start_offset_hours) * pxPerHour - 2, 3)}
-              height={lanes[laneIndex].height - 8}
-              fill={failing ? COLORS.comparisonFailFill : COLORS.comparisonFill}
-              stroke={failing ? COLORS.comparisonFailStroke : undefined}
-              dash={failing}
-              textColor={failing ? COLORS.failText : COLORS.comparisonText}
-              planned={block.planned_hours}
-              efficiency={diag?.sleep_efficiency ?? null}
-              passed={diag?.passed ?? true}
-              showBadge={mode === 'raw'}
-              testId={`comparison-sleep-block-${index}`}
-              tooltip={`${t('laneComparison')} (${mode === 'raw' ? t('raw') : t('effective')}) · ${block.start_utc} → ${block.end_utc}`}
-              t={t}
-            />
-          )
-        })}
+          {/* comparison sleep lane (Raw native plan in Raw mode, effective otherwise) */}
+          {viewBlocks.map((block, index) => {
+            const laneIndex = lanes.findIndex((lane) => lane.key === 'comparison')
+            const top = laneTop(laneIndex)
+            const diag = diagnosticsById.get(block.id)
+            const failing = mode === 'raw' && diag ? !diag.passed : false
+            return (
+              <SleepRect
+                key={`comp-${block.id}-${index}`}
+                x={x(block.start_offset_hours)} y={top}
+                width={Math.max((block.end_offset_hours - block.start_offset_hours) * pxPerHour - 2, 3)}
+                height={lanes[laneIndex].height - 8}
+                fill={failing ? COLORS.comparisonFailFill : COLORS.comparisonFill}
+                stroke={failing ? COLORS.comparisonFailStroke : undefined}
+                dash={failing}
+                textColor={failing ? COLORS.failText : COLORS.comparisonText}
+                planned={block.planned_hours}
+                efficiency={diag?.sleep_efficiency ?? null}
+                passed={diag?.passed ?? true}
+                showBadge={mode === 'raw'}
+                testId={`comparison-sleep-block-${index}`}
+                tooltip={`${t('laneComparison')} (${mode === 'raw' ? t('raw') : t('effective')}) · ${block.start_utc} → ${block.end_utc}`}
+                t={t}
+              />
+            )
+          })}
+        </g>
 
-        {/* time axis */}
-        {ticks.map((tick) => {
-          const offsetMinutes = frameOffsetMinutes(
-            scenario, frame, tick, referenceMs,
-            viewGrid?.local_offset_minutes ?? null,
-            gridMeta.start_offset_hours, gridMeta.step_minutes / 60)
-          const label = formatTick(referenceMs + tick * 3_600_000, offsetMinutes)
-          const day = dayLabel(tick)
-          return (
-            <g key={`tick-${tick}`} data-testid={`axis-tick-${tick}`}>
-              <line x1={x(tick)} x2={x(tick)} y1={plotHeight} y2={plotHeight + 6}
-                stroke={COLORS.axis} />
-              <text x={x(tick) + 3} y={plotHeight + 18} fontSize={10}
-                fill={COLORS.axis}>{label}</text>
-              {day && (
-                <text x={x(tick) + 3} y={plotHeight + 30} fontSize={10}
-                  fontWeight={700} fill={COLORS.reference}>{day}</text>
-              )}
-            </g>
-          )
-        })}
+        {/* Layer 5 — time axis. */}
+        <g data-testid="layer-axis">
+          {ticks.map((tick) => {
+            const offsetMinutes = frameOffsetMinutes(
+              scenario, frame, tick, referenceMs,
+              viewGrid?.local_offset_minutes ?? null,
+              gridMeta.start_offset_hours, gridMeta.step_minutes / 60)
+            const label = formatTick(referenceMs + tick * 3_600_000, offsetMinutes)
+            const day = dayLabel(tick)
+            return (
+              <g key={`tick-${tick}`} data-testid={`axis-tick-${tick}`}>
+                <line x1={x(tick)} x2={x(tick)} y1={plotHeight} y2={plotHeight + 6}
+                  stroke={COLORS.axis} />
+                <text x={x(tick) + 3} y={plotHeight + 18} fontSize={10}
+                  fill={COLORS.axis}>{label}</text>
+                {day && (
+                  <text x={x(tick) + 3} y={plotHeight + 30} fontSize={10}
+                    fontWeight={700} fill={COLORS.reference}>{day}</text>
+                )}
+              </g>
+            )
+          })}
+        </g>
       </svg>
     </section>
   )

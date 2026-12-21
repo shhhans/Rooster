@@ -88,6 +88,32 @@ describe('PhysiologyPanelApp', () => {
     expect(screen.getByTestId('fallback-badge')).toBeInTheDocument()
   })
 
+  it('paints lane bases before zone shading before data bars (no occlusion regression)', () => {
+    renderApp()
+    const svg = screen.getByTestId('track1-svg')
+    // Standards fix B1: the SVG is composed of strictly ordered layers —
+    // opaque white lane frames FIRST, then the semi-transparent zone
+    // shading, then the reference line, then the data bars, then the axis.
+    const layerIds = ['layer-lane-bases', 'layer-zone-shading', 'layer-reference',
+      'layer-bars', 'layer-axis']
+    const indices = layerIds.map((id) => Array.from(svg.children)
+      .findIndex((el) => el.getAttribute('data-testid') === id))
+    expect(indices).toEqual([0, 1, 2, 3, 4])
+    // the lane-base layer carries opaque white frames for every lane
+    const whiteFrames = Array.from(
+      screen.getByTestId('layer-lane-bases').querySelectorAll('rect'))
+      .filter((rect) => rect.getAttribute('fill') === '#FFFFFF')
+    expect(whiteFrames.length).toBeGreaterThanOrEqual(4)
+    // the four advertised shadings live in the shading layer, on top of the
+    // frames and strictly below the bars layer
+    const shading = screen.getByTestId('layer-zone-shading')
+    expect(shading.querySelectorAll('[data-testid="zone-history"]').length).toBe(1)
+    expect(shading.querySelectorAll('[data-testid="shading-daytime"]').length)
+      .toBeGreaterThan(0)
+    expect(shading.querySelectorAll('[data-testid="shading-dual-gate"]').length)
+      .toBeGreaterThan(0)
+  })
+
   it('switches timezone frames', async () => {
     const user = userEvent.setup()
     renderApp()

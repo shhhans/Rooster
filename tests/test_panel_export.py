@@ -24,8 +24,9 @@ from app.sleep_model.literature import D_MEAN_HABITUAL_BPRIME
 from rooster_eval.ablation.cli import main as cli_main
 from rooster_eval.ablation.fixtures import load_scenario
 from rooster_eval.ablation.panel_export import (PANEL_SCHEMA_VERSION, ROUND_DIM, ROUND_HOURS,
-                                                ROUND_MS, ROUND_SCORE, export_panel_data,
-                                                write_panel_data, _report_from_dict)
+                                                ROUND_MS, ROUND_SCORE, _GridBuilder,
+                                                export_panel_data, write_panel_data,
+                                                _report_from_dict, PanelExportError)
 from rooster_eval.ablation.runner import RunConfig, run_ablation
 
 SCENARIO_A = 'eva-a-lhr-outbound-20261112T1300Z'
@@ -513,3 +514,60 @@ def test_cli_rejects_incomplete_trace_lines(tmp_path):
     with pytest.raises(ValueError):
         cli_main(['export-panel-data', '--traces', str(traces),
                   '--output', str(tmp_path / 'out.json')])
+
+
+# ---------------------------------------------------------------------------
+# Fix 1 (PR #33 R1 review): robustness + precedence + sanitization width
+# ---------------------------------------------------------------------------
+
+def test_raw_plan_sleep_over_duty_keeps_duty_label(payload):
+    """Spec NB3: Duty wins over the replay's asleep flag — a violating Raw
+    Sleep Block overlapping a flight can never relabel a duty span as
+    'sleep' (no effect on compliant plans, which never overlap Duty)."""
+    scenario = payload['scenarios'][0]
+    failing = next(run for run in scenario['runs']['vanilla_llm']
+                   if not run['native_valid'])
+    assert failing['raw'] is not None
+    grid = _grid_of(payload, failing['raw'])
+    overlapping = 0
+    for index, offset in enumerate(payload['grid']['offset_hours'][:grid['point_count']]):
+        in_duty = any(duty['start_offset_hours'] <= offset < duty['end_offset_hours']
+                      for duty in scenario['duties'])
+        if in_duty:
+            assert grid['state'][index] == 'duty', (index, offset)
+            if any(block['start_offset_hours'] <= offset < block['end_offset_hours']
+                   for block in failing['raw']['blocks']):
+                overlapping += 1
+    assert overlapping > 0, 'fixture must exercise a Raw block overlapping Duty'
+
+
+def test_build_grid_tail_without_curve_fails_closed(short_lines):
+    """Standards NB4: include_tail with a missing 144 h curve raises a clear
+    PanelExportError instead of an uncaught AttributeError."""
+    from app.contracts.time import dt as to_dt
+    scenario = load_scenario(f'rooster_eval/scenarios/{SCENARIO_A}.json')
+    builder = _GridBuilder()
+    builder.t0 = to_dt(scenario.reference_time_utc)
+    with pytest.raises(PanelExportError, match='curve_tail'):
+        builder.build_grid(scenario=scenario,
+                           blocks=short_lines[0]['final']['evaluated_blocks'],
+                           tail_blocks=[], curve_main=None, curve_tail=None,
+                           duty_spans_all=[], include_tail=True)
+
+
+def test_sanitization_wider_absolute_paths(short_lines):
+    """Spec NB4: any Windows drive-letter path and POSIX home paths are
+    redacted and scanned, not just c:/ and d:/."""
+    lines = deepcopy(short_lines)
+    forged = deepcopy(lines[0])
+    forged['final']['evaluated_blocks'] = [
+        dict(forged['final']['evaluated_blocks'][0], id='E:/secret/foo.db')]
+    forged['evaluation_120h']['per_block_diagnostics'][0]['block_id'] = \
+        '/home/hans/secret.db'
+    payload = export_panel_data(trace_lines=[forged] + lines[1:])
+    text = _canonical_text(payload).lower()
+    for marker in ('e:/secret', '/home/hans', '.db', 'foo.db'):
+        assert marker not in text, marker
+    # and the export itself still succeeds on clean inputs
+    clean = export_panel_data(trace_lines=short_lines)
+    assert clean['schema_version'] == PANEL_SCHEMA_VERSION

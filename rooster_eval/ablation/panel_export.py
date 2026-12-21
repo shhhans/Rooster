@@ -39,11 +39,13 @@ from datetime import timedelta
 import json
 import math
 from pathlib import Path
+import re
 from zoneinfo import ZoneInfo
 
 from app.contracts.time import dt, interval, merge, stamp
 from app.evaluation import compare_sleep_plans, evaluate_sleep_plan
-from app.evaluation.constants import NATURAL_SEARCH_MIN_HOURS
+from app.evaluation.constants import (CURVE_HISTORY_HOURS, GRID_STEP_HOURS,
+                                      NATURAL_SEARCH_MIN_HOURS, SOL_HARD_GATE_MINUTES)
 from app.evaluation.report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation,
                                    GateFailure, RealizedBlock, RealizedSensitivity,
                                    RecoveryCurve, SleepPlanReport, ValidityGate, WakingQuality,
@@ -52,8 +54,8 @@ from app.evaluation.replay_context import ReplayContext
 from app.evaluation.trajectory import PhaseTrack, alertness_at
 from app.evaluation.waking import local_daytime_spans, local_timezone_at
 from app.sleep_model import api
-from app.sleep_model.literature import (MODE_BPRIME, local_clock_hours, sleep_latency_minutes,
-                                        sleep_termination_threshold_ms,
+from app.sleep_model.literature import (BIFURCATION_LONG_HOURS, MODE_BPRIME, local_clock_hours,
+                                        sleep_latency_minutes, sleep_termination_threshold_ms,
                                         spontaneous_sleep_duration_hours)
 
 from .extractor import canonical_bytes
@@ -63,9 +65,11 @@ from .version import HARNESS_VERSION
 
 PANEL_SCHEMA_VERSION = 'rooster-panel-v1'
 
-#: Grid geometry (ADR-0004): one 15 min lattice anchored at the Reference Time.
-GRID_STEP_HOURS = 0.25
-GRID_HISTORY_HOURS = 48.0
+#: Grid geometry (ADR-0004): one 15 min lattice anchored at the Reference
+#: Time. The step and the pre-t0 history span reuse the Layer 2 evaluator's
+#: own shared constants (``GRID_STEP_HOURS`` / ``CURVE_HISTORY_HOURS``) so the
+#: export grid and the evaluator's recovery curve can never drift apart;
+#: only the panel's planning-window / tail spans are exporter-local geometry.
 GRID_HORIZON_HOURS = 120.0
 GRID_TAIL_HOURS = 24.0
 
@@ -76,9 +80,9 @@ ROUND_HOURS = 3
 ROUND_DIM = 4
 ROUND_SCORE = 2
 
-#: Dual-gate admission shading thresholds (ADR-0002 primary-source gates).
-DUAL_GATE_SOL_MAX_MINUTES = 30.0
-DUAL_GATE_NATURAL_MIN_HOURS = 6.0
+#: Dual-gate admission shading thresholds reuse the ADR-0002 primary-source
+#: gates verbatim (the SOL hard gate and the Vital-Lopez Eq 3 long-sleep
+#: bifurcation boundary), so the shading and the gates cannot drift apart.
 
 #: Fail-closed sanitization (ADR-0004). Denylisted keys are dropped wherever
 #: they appear; string values matching a leak pattern are redacted before
@@ -96,6 +100,12 @@ LEAK_VALUE_PATTERNS = ('sk-', 'minimax_api_key', 'api_key=', 'bearer ',
                        'begin private key', 'raw_response', 'raw prompt')
 LEAK_TEXT_PATTERNS = ('sk-', 'minimax_api_key', 'api_key', 'kernel.db', '.db',
                       'c:/', 'd:/', 'raw_response', 'prompt')
+
+#: General absolute-path leak shapes (Spec NB4, PR #33 R1 review): any
+#: Windows drive-letter path (``E:/``, ``f:\\``, ...) and common POSIX home
+#: prefixes, checked in addition to the explicit substrings above.
+LEAK_VALUE_REGEXES = (re.compile(r'[a-z]:[/\\]'), re.compile(r'/(users|home)/'))
+LEAK_TEXT_REGEXES = (re.compile(r'[a-z]:[/\\]'), re.compile(r'/(users|home)/'))
 
 #: Bilingual scenario insight (display strings only, structured summary).
 _SCENARIO_INSIGHT = {
@@ -163,9 +173,16 @@ class PanelExportError(ValueError):
 # Sanitization
 # ---------------------------------------------------------------------------
 
+def _leaky_string(value):
+    lowered = value.lower()
+    if any(pattern in lowered for pattern in LEAK_VALUE_PATTERNS):
+        return True
+    return any(regex.search(lowered) for regex in LEAK_VALUE_REGEXES)
+
+
 def _redact_value(value):
     if isinstance(value, str):
-        if any(pattern in value.lower() for pattern in LEAK_VALUE_PATTERNS):
+        if _leaky_string(value):
             return REDACTED
         return value
     if isinstance(value, list):
@@ -195,6 +212,11 @@ def _assert_no_leakage(text):
         if pattern in lowered:
             raise PanelExportError(
                 f'exported snapshot failed the leak scan (pattern {pattern!r}); '
+                'refusing to emit unsanitized JSON')
+    for regex in LEAK_TEXT_REGEXES:
+        if regex.search(lowered):
+            raise PanelExportError(
+                f'exported snapshot failed the leak scan (pattern {regex.pattern!r}); '
                 'refusing to emit unsanitized JSON')
 
 
@@ -416,8 +438,8 @@ def _dual_gate_windows(sol_minutes, natural_h, t0):
     windows = []
     start_index = None
     for index, (sol, natural) in enumerate(zip(sol_minutes, natural_h)):
-        eligible = (sol is not None and sol <= DUAL_GATE_SOL_MAX_MINUTES
-                    and natural is not None and natural > DUAL_GATE_NATURAL_MIN_HOURS)
+        eligible = (sol is not None and sol <= SOL_HARD_GATE_MINUTES
+                    and natural is not None and natural > BIFURCATION_LONG_HOURS)
         if eligible and start_index is None:
             start_index = index
         elif not eligible and start_index is not None:
@@ -427,13 +449,13 @@ def _dual_gate_windows(sol_minutes, natural_h, t0):
         windows.append((start_index, len(sol_minutes) - 1))
     result = []
     for first, last in windows:
-        start = t0 + timedelta(hours=GRID_STEP_HOURS * first - GRID_HISTORY_HOURS)
-        end = t0 + timedelta(hours=GRID_STEP_HOURS * (last + 1) - GRID_HISTORY_HOURS)
+        start = t0 + timedelta(hours=GRID_STEP_HOURS * first - CURVE_HISTORY_HOURS)
+        end = t0 + timedelta(hours=GRID_STEP_HOURS * (last + 1) - CURVE_HISTORY_HOURS)
         result.append({
             'start_utc': stamp(start), 'end_utc': stamp(end),
-            'start_offset_hours': round(GRID_STEP_HOURS * first - GRID_HISTORY_HOURS,
+            'start_offset_hours': round(GRID_STEP_HOURS * first - CURVE_HISTORY_HOURS,
                                         ROUND_HOURS),
-            'end_offset_hours': round(GRID_STEP_HOURS * (last + 1) - GRID_HISTORY_HOURS,
+            'end_offset_hours': round(GRID_STEP_HOURS * (last + 1) - CURVE_HISTORY_HOURS,
                                       ROUND_HOURS),
         })
     return result
@@ -446,9 +468,10 @@ def _dual_gate_windows(sol_minutes, natural_h, t0):
 class _GridBuilder:
     """Deduplicated grid store + the Layer 1/2 sampling seam.
 
-    ``t0`` is set per scenario before that scenario's units are built; every
-    cache key embeds the scenario snapshot content, so cross-scenario
-    collisions are impossible.
+    ``t0`` is set per scenario before that scenario's units are built and is
+    embedded explicitly in every cache key, so correctness never rests on the
+    assumption that different scenarios' snapshots necessarily differ
+    (Standards NB5, PR #33 R1 review).
     """
 
     def __init__(self):
@@ -469,8 +492,8 @@ class _GridBuilder:
 
     def evaluate(self, snapshot_source, blocks, *, horizon_hours, realized):
         """Cached ``evaluate_sleep_plan`` (mirrors the runner's EvaluationCache)."""
-        key = ('eval', canonical_bytes(snapshot_source), canonical_bytes(list(blocks)),
-               float(horizon_hours), bool(realized))
+        key = ('eval', stamp(self.t0), canonical_bytes(snapshot_source),
+               canonical_bytes(list(blocks)), float(horizon_hours), bool(realized))
         if key not in self._eval_cache:
             self._eval_cache[key] = evaluate_sleep_plan(
                 deepcopy(snapshot_source), deepcopy(list(blocks)),
@@ -480,8 +503,8 @@ class _GridBuilder:
 
     def _trajectory(self, snapshot_source, blocks, *, horizon_hours):
         """Replay + phase track, built exactly like ``evaluate_sleep_plan``."""
-        key = ('traj', canonical_bytes(snapshot_source), canonical_bytes(list(blocks)),
-               float(horizon_hours))
+        key = ('traj', stamp(self.t0), canonical_bytes(snapshot_source),
+               canonical_bytes(list(blocks)), float(horizon_hours))
         if key not in self._trajectory_cache:
             end = self.t0 + timedelta(hours=float(horizon_hours))
             core = api.compute(deepcopy(snapshot_source), deepcopy(list(blocks)),
@@ -505,12 +528,17 @@ class _GridBuilder:
         ``[t0-48h, t0+120h]``; ``curve_tail`` the 144 h combined curve whose
         points ``[horizon_end_index + 1, end)`` extend the lattice to
         ``+144 h`` with zero jump (the junction value stays the main curve's
-        and is cross-checked against the tail curve). When ``curve_tail`` is
-        ``None`` the grid covers the core window only.
+        and is cross-checked against the tail curve). ``include_tail`` with a
+        missing ``curve_tail`` is fail-closed: a clear
+        :class:`PanelExportError` instead of a downstream ``AttributeError``.
         """
         t0 = self.t0
         home = scenario.profile.get('home_timezone', 'UTC')
         events = list(scenario.history) + list(scenario.duties) + list(scenario.tail_duties)
+        if include_tail and curve_tail is None:
+            raise PanelExportError(
+                'include_tail=True requires the 144 h combined recovery curve '
+                '(curve_tail); refusing to emit a tail-less document silently')
         trajectory, phase, starts, asleep_flags = self._trajectory(
             scenario.planner_snapshot(), blocks, horizon_hours=GRID_HORIZON_HOURS)
         with_tail = include_tail and curve_tail is not None
@@ -519,7 +547,7 @@ class _GridBuilder:
                 scenario.full_snapshot(), list(blocks) + list(tail_blocks),
                 horizon_hours=GRID_HORIZON_HOURS + GRID_TAIL_HOURS)
 
-        reference_index = int(round(GRID_HISTORY_HOURS / GRID_STEP_HOURS))
+        reference_index = int(round(CURVE_HISTORY_HOURS / GRID_STEP_HOURS))
         horizon_end_index = reference_index + int(round(GRID_HORIZON_HOURS / GRID_STEP_HOURS))
         tail_count = int(round(GRID_TAIL_HOURS / GRID_STEP_HOURS)) if with_tail else 0
         total = horizon_end_index + 1 + tail_count
@@ -529,7 +557,7 @@ class _GridBuilder:
         d_bar, reserve = [], []
 
         for index in range(total):
-            offset = GRID_STEP_HOURS * index - GRID_HISTORY_HOURS
+            offset = GRID_STEP_HOURS * index - CURVE_HISTORY_HOURS
             instant = t0 + timedelta(hours=offset)
             in_tail = index > horizon_end_index
             if in_tail:
@@ -552,10 +580,14 @@ class _GridBuilder:
                 state_value, onset_clock_hours=clock, phase_offset_hours=phase_offset,
                 mode=MODE_BPRIME, max_hours=NATURAL_SEARCH_MIN_HOURS)
             asleep = point_asleep[_segment_index(point_starts, instant)]
-            if asleep:
-                label = 'sleep'
-            elif any(start <= instant < end for start, end in duty_spans_all):
+            # ADR-0001 state precedence: Duty is an immovable hard-constraint
+            # reality and wins over the replay's asleep flag, so a violating
+            # Raw plan overlapping a flight can never relabel a duty span as
+            # 'sleep' (no effect on compliant plans, which never overlap).
+            if any(start <= instant < end for start, end in duty_spans_all):
                 label = 'duty'
+            elif asleep:
+                label = 'sleep'
             else:
                 label = 'awake_off_duty'
             if index <= horizon_end_index:
@@ -622,7 +654,7 @@ def _scenario_context(scenario: Scenario, include_tail: bool) -> dict:
     t0 = dt(scenario.reference_time_utc)
     tail_start = t0 + timedelta(hours=scenario.horizon_hours)
     grid_end = tail_start + timedelta(hours=GRID_TAIL_HOURS) if include_tail else tail_start
-    grid_start = t0 - timedelta(hours=GRID_HISTORY_HOURS)
+    grid_start = t0 - timedelta(hours=CURVE_HISTORY_HOURS)
     events = list(scenario.history) + list(scenario.duties) + list(scenario.tail_duties)
     home = scenario.profile.get('home_timezone', 'UTC')
 
@@ -975,23 +1007,23 @@ def export_panel_data(trace_path=None, *, trace_lines=None, fixture_dir=None,
 
     tail_end_offset = GRID_HORIZON_HOURS + GRID_TAIL_HOURS if include_tail \
         else GRID_HORIZON_HOURS
-    point_count_full = int(round((GRID_HISTORY_HOURS + tail_end_offset)
+    point_count_full = int(round((CURVE_HISTORY_HOURS + tail_end_offset)
                                  / GRID_STEP_HOURS)) + 1
     payload = {
         'schema_version': PANEL_SCHEMA_VERSION,
         'source': source,
         'grid': {
             'step_minutes': int(round(GRID_STEP_HOURS * 60.0)),
-            'start_offset_hours': -GRID_HISTORY_HOURS,
+            'start_offset_hours': -CURVE_HISTORY_HOURS,
             'horizon_end_offset_hours': GRID_HORIZON_HOURS,
             'tail_end_offset_hours': tail_end_offset,
-            'offset_hours': [round(GRID_STEP_HOURS * index - GRID_HISTORY_HOURS, ROUND_HOURS)
+            'offset_hours': [round(GRID_STEP_HOURS * index - CURVE_HISTORY_HOURS, ROUND_HOURS)
                              for index in range(point_count_full)],
-            'reference_index': int(round(GRID_HISTORY_HOURS / GRID_STEP_HOURS)),
-            'horizon_end_index': int(round((GRID_HISTORY_HOURS + GRID_HORIZON_HOURS)
+            'reference_index': int(round(CURVE_HISTORY_HOURS / GRID_STEP_HOURS)),
+            'horizon_end_index': int(round((CURVE_HISTORY_HOURS + GRID_HORIZON_HOURS)
                                            / GRID_STEP_HOURS)),
             'point_count_full': point_count_full,
-            'point_count_core': int(round((GRID_HISTORY_HOURS + GRID_HORIZON_HOURS)
+            'point_count_core': int(round((CURVE_HISTORY_HOURS + GRID_HORIZON_HOURS)
                                           / GRID_STEP_HOURS)) + 1,
         },
         'arms': arm_payload,

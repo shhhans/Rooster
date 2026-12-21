@@ -68,7 +68,11 @@ explicit `grid.offset_hours` array, so consumers never re-derive alignment.
   discontinuous document).
 - `state` per grid point is exactly one of `awake_off_duty | duty | sleep`
   (ADR-0001 vocabulary: **Duty** spans from the fixture roster, sleep from
-  the causal replay mask, everything else awake off duty).
+  the causal replay mask, everything else awake off duty). Label precedence
+  is `duty > sleep > awake_off_duty`: **Duty** is an immovable
+  hard-constraint reality, so a violating Raw plan overlapping a flight can
+  never relabel a duty span as `sleep` (compliant plans never overlap Duty,
+  so their labels are unchanged).
 - `local_offset_minutes` and the scenario-level timezone metadata
   (`home_timezone`, per-duty `origin_timezone` / `destination_timezone`) let
   the axis switch between Home / Local / UTC without recomputation.
@@ -138,7 +142,9 @@ target:
 
 The snapshot never contains raw LLM prompts, raw model outputs / reasoning
 traces, tool-call transcripts, token usage or latency counters, API keys,
-tokens, or local filesystem / `.db` paths (no `C:/`, `D:/`, `.db` strings).
+tokens, or local filesystem / `.db` paths (no Windows drive-letter paths
+such as `C:/` or `E:\`, no POSIX home prefixes such as `/Users/` or
+`/home/`, no `.db` strings).
 The exporter drops denylisted keys wherever they appear, redacts matching
 string values, and finally scans the serialized document: any surviving leak
 pattern aborts the export instead of writing the file. Provenance is limited
