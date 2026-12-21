@@ -23,6 +23,9 @@ from .arms import (ArmRegistry, ArmRequest, ArmRunResult, InstinctiveArm, Planne
                    RoosterFullArm, ToolSeam, VanillaLLMArm, default_registry,
                    parse_blocks_payload, register_arm_in, round_attempts)
 from .runner import RunConfig, read_trace_lines, run_ablation, write_outputs
+from .panel_export import (GRID_HORIZON_HOURS, GRID_STEP_HOURS, GRID_TAIL_HOURS,
+                           PANEL_SCHEMA_VERSION, PanelExportError, export_panel_data,
+                           write_panel_data)
 
 __all__ = [
     'HARNESS_VERSION',
@@ -37,4 +40,7 @@ __all__ = [
     'parse_blocks_payload', 'register_arm_in', 'round_attempts',
     # runner
     'RunConfig', 'run_ablation', 'write_outputs', 'read_trace_lines',
+    # rooster-panel-v1 exporter (Issue #31, ADR-0004)
+    'PANEL_SCHEMA_VERSION', 'GRID_STEP_HOURS', 'GRID_HORIZON_HOURS', 'GRID_TAIL_HOURS',
+    'PanelExportError', 'export_panel_data', 'write_panel_data',
 ]
