@@ -389,8 +389,22 @@ class _OutputSink:
         with self._progress_lock:
             self._status[unit] = _record_status(record)
             self._write_progress_locked()
-        message = _progress_message(len(self._status), self._total, record,
+            completed = len(self._status)     # snapshot under the lock: no [k/total] gaps
+        message = _progress_message(completed, self._total, record,
                                     duration_seconds, time.monotonic() - self._start)
+        with self._stderr_lock:
+            print(message, file=sys.stderr, flush=True)
+
+    def log_failure(self, unit: tuple, exc: Exception) -> None:
+        """One flushed stderr line per failed unit, lock-guarded against interleaving.
+
+        Failed units never reach :meth:`complete`, so their exceptions would
+        otherwise be invisible when a sibling failure is re-raised; every
+        failure is summarized here before the run aborts.
+        """
+        scenario_id, arm, sample_index = unit
+        message = (f'unit {scenario_id} | {arm} | s={sample_index} failed: '
+                   f'{type(exc).__name__}: {exc}')
         with self._stderr_lock:
             print(message, file=sys.stderr, flush=True)
 
@@ -541,6 +555,21 @@ def _line_resume_fingerprint(line: dict, scenario_id: str) -> dict:
             'fixture_sha256': fixture_sha}
 
 
+def _summarize_commits(commits) -> str:
+    """Sorting-safe display for a set of observed ``git_commit`` values.
+
+    Historical lines may legitimately lack ``run.fingerprints.git_commit``
+    (recorded here as ``None``); mixing such lines with string commits must
+    never crash ``sorted()`` with a ``TypeError``. Missing values are
+    rendered as explicit ``<missing>`` markers alongside the repr'd commits.
+    """
+    known = sorted(commit for commit in commits if isinstance(commit, str) and commit)
+    missing = sum(1 for commit in commits if not (isinstance(commit, str) and commit))
+    parts = [repr(commit) for commit in known]
+    parts.extend(['<missing>'] * missing)
+    return '[' + ', '.join(parts) + ']'
+
+
 def _validate_resume(config: RunConfig, provider, fingerprints: dict, units: list,
                      historical_lines: list[dict], trace_path: Path) -> dict:
     """Validate historical traces against this run and classify finished units.
@@ -587,13 +616,14 @@ def _validate_resume(config: RunConfig, provider, fingerprints: dict, units: lis
             mismatched_commits.add(commit)
         latest[unit] = line
     if mismatched_commits:
+        summary = _summarize_commits(mismatched_commits)
         if not config.allow_commit_mismatch:
             raise ValueError(
                 f'{trace_name}: resume git commit mismatch: traces were written under '
-                f"{sorted(mismatched_commits)} while the current commit is "
+                f"{summary} while the current commit is "
                 f"{fingerprints['git_commit']!r}; pass --allow-commit-mismatch to proceed")
         print(f'WARNING: --allow-commit-mismatch: resuming traces written under git '
-              f'commit(s) {sorted(mismatched_commits)} while the current commit is '
+              f'commit(s) {summary} while the current commit is '
               f"{fingerprints['git_commit']!r}; the mismatch is recorded in report.json",
               file=sys.stderr, flush=True)
     skip = {}
@@ -786,13 +816,22 @@ def run_ablation(config: RunConfig) -> dict:
                 results_by_unit[unit] = execute_unit(unit)
         else:
             with ThreadPoolExecutor(max_workers=int(config.concurrency)) as pool:
-                futures = [pool.submit(execute_unit, unit) for unit in pending_units]
+                futures = {pool.submit(execute_unit, unit): unit for unit in pending_units}
                 first_error = None
                 for future in as_completed(futures):
+                    unit = futures[future]
                     try:
                         unit, record, line = future.result()
                     except Exception as exc:            # noqa: BLE001 - re-raised below
+                        # The first error is re-raised after the pool drains, but
+                        # every sibling failure stays visible on stderr (R1 review:
+                        # no exception may vanish silently).
                         first_error = first_error or exc
+                        if sink is not None:
+                            sink.log_failure(unit, exc)
+                        else:
+                            print(f'unit {unit} failed: {type(exc).__name__}: {exc}',
+                                  file=sys.stderr, flush=True)
                         continue
                     results_by_unit[unit] = (unit, record, line)
                 if first_error is not None:

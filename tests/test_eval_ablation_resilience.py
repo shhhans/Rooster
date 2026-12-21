@@ -302,13 +302,18 @@ def test_dedup_uses_last_record_and_stable_sort(tmp_path, monkeypatch):
 # 4. Fingerprint + git-commit validation
 # ---------------------------------------------------------------------------
 
+def _rewrite_lines(path, lines):
+    """Rewrite a traces.jsonl in place (used to simulate legacy/corrupt baselines)."""
+    Path(path).write_text(''.join(json.dumps(line, sort_keys=True, separators=(',', ':'),
+                                              ensure_ascii=False) + '\n' for line in lines),
+                          encoding='utf-8')
+
+
 def _mutate_first_line(out, mutate):
     path = out / 'traces.jsonl'
     lines = read_records(path)
     mutate(lines[0])
-    path.write_text(''.join(json.dumps(line, sort_keys=True, separators=(',', ':'),
-                                        ensure_ascii=False) + '\n' for line in lines),
-                    encoding='utf-8')
+    _rewrite_lines(path, lines)
 
 
 def test_resume_rejects_max_rounds_mismatch(tmp_path):
@@ -377,6 +382,44 @@ def test_resume_rejects_git_commit_mismatch_by_default(tmp_path):
                                                                             'deadbeef'))
     with pytest.raises(ValueError, match='commit'):
         run_cli(out, '--resume')
+
+
+def test_resume_mixed_string_and_missing_commit_rejects_cleanly(tmp_path):
+    """R1 regression: mixed string commits and missing git_commit never raise TypeError.
+
+    One historical line carries a foreign commit string, another lacks
+    ``run.fingerprints.git_commit`` entirely (``None``); sorting the mismatch
+    set must produce the friendly ValueError, not a bare TypeError.
+    """
+    out = tmp_path / 'out'
+    run_cli(out)
+    path = out / 'traces.jsonl'
+    lines = read_records(path)
+    lines[0]['run']['fingerprints']['git_commit'] = 'deadbeef'
+    del lines[1]['run']['fingerprints']['git_commit']
+    _rewrite_lines(path, lines)
+    with pytest.raises(ValueError, match='git commit mismatch'):
+        run_cli(out, '--resume')       # TypeError is not a ValueError: this asserts both
+
+
+def test_resume_mixed_string_and_missing_commit_allow_flag(tmp_path, capsys):
+    out = tmp_path / 'out'
+    run_cli(out)
+    path = out / 'traces.jsonl'
+    lines = read_records(path)
+    lines[0]['run']['fingerprints']['git_commit'] = 'deadbeef'
+    del lines[1]['run']['fingerprints']['git_commit']
+    _rewrite_lines(path, lines)
+    code = run_cli(out, '--resume', '--allow-commit-mismatch')
+    assert code == 0
+    stderr = capsys.readouterr().err
+    assert 'WARNING' in stderr and 'deadbeef' in stderr and '<missing>' in stderr
+    assert len(read_records(out / 'traces.jsonl')) == 3   # resume stayed append-only
+    report = json.loads((out / 'report.json').read_text(encoding='utf-8'))
+    assert report['commit_mismatch_allowed'] is True
+    assert 'deadbeef' in report['observed_git_commits']
+    assert all(isinstance(commit, str) and commit
+               for commit in report['observed_git_commits'])
 
 
 def test_allow_commit_mismatch_warns_and_records(tmp_path, capsys):
@@ -518,6 +561,54 @@ def test_concurrent_report_is_byte_identical_to_serial(tmp_path):
         return sorted(json.dumps(line, sort_keys=True) for line in lines)
 
     assert normalized(serial_out) == normalized(parallel_out)
+
+
+def test_concurrent_stderr_progress_indices_are_unique(tmp_path, capsys):
+    """R1 regression: [k/total] indices are snapshotted under the progress lock.
+
+    Reading ``len(self._status)`` outside the lock could duplicate or skip a
+    stderr index under concurrency; with the fix the indices must form the
+    exact permutation 1..N.
+    """
+    out = tmp_path / 'out'
+    assert ablation_cli.main(['run', '--mode', 'mock', '--samples', '2',
+                              '--scenarios', f'{SCENARIO_A},{SCENARIO_B}',
+                              '--output-dir', str(out), '--concurrency', '3']) == 0
+    stderr_lines = [line for line in capsys.readouterr().err.splitlines()
+                    if line.startswith('[')]
+    assert len(stderr_lines) == 12
+    indices = sorted(int(line[1:].split('/')[0]) for line in stderr_lines)
+    assert indices == list(range(1, 13))   # every index exactly once, in some order
+
+
+def test_concurrent_sibling_failures_all_reported_to_stderr(tmp_path, capsys):
+    """R1 regression: sibling unit failures are summarized on stderr, none swallowed."""
+    out = tmp_path / 'out'
+    registry = ArmRegistry()
+    registry.register('instinctive', InstinctiveArm)
+
+    class CrashyVanilla(VanillaLLMArm):
+        def plan(self, request, tools):
+            if request.sample_index == 1:
+                raise RuntimeError('crash A')
+            return super().plan(request, tools)
+
+    class CrashyRooster(RoosterFullArm):
+        def plan(self, request, tools):
+            if request.sample_index == 2:
+                raise RuntimeError('crash B')
+            return super().plan(request, tools)
+
+    registry.register('vanilla_llm', CrashyVanilla)
+    registry.register('rooster_full', CrashyRooster)
+    with pytest.raises(RuntimeError):
+        run_ablation(RunConfig(mode='mock', samples=3, arms=ARMS, scenario_ids=(SCENARIO_A,),
+                               registry=registry, output_dir=str(out), concurrency=3))
+    err = capsys.readouterr().err
+    assert 'crash A' in err and 'crash B' in err
+    assert err.count('failed: RuntimeError') >= 2
+    # completed units are still persisted before the run aborts
+    assert len(read_records(out / 'traces.jsonl')) >= 7
 
 
 def test_streaming_run_report_matches_in_memory_run(tmp_path):
