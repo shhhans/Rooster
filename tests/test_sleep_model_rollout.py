@@ -114,6 +114,7 @@ def test_a46_preference_changes_ranking_loss_but_not_physiology():
     assert altered['utility']<a['utility']
 
 
+@pytest.mark.slow
 def test_a63_seven_day_score_and_phase_markers_converge_when_step_halves():
     snap=synthetic_snapshot(duty=False)
     snap['horizon_end_utc']=iso(NOW+timedelta(days=7))

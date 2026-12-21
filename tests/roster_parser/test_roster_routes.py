@@ -39,8 +39,10 @@ CONTEXT = {
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app(), raise_server_exceptions=False)
+def client(tmp_path) -> TestClient:
+    """Per-test app on an isolated tmp DB — never the shared ``<cwd>/.timeline_kens``
+    default, so pytest-xdist workers cannot race on one SQLite file."""
+    return TestClient(create_app(str(tmp_path / "timeline.db")), raise_server_exceptions=False)
 
 
 def install_fake(monkeypatch: pytest.MonkeyPatch, fake: FakeProvider) -> FakeProvider:

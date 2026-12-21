@@ -488,6 +488,7 @@ def _burgess_scan():
     return _BURGESS_SCAN['scan']
 
 
+@pytest.mark.slow
 def test_burgess_protocol_prc_regression_three_vs_half_mg():
     """Burgess 2008/2010-style PRC regression (DLMO = CBTmin - 7 h axis): the
     3x3.0 mg advance and delay magnitudes land in the ~0.7-1.1 h published

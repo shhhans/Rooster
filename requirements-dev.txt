@@ -1,2 +1,7 @@
 -r requirements.txt
 pytest==9.1.1
+pytest-xdist==3.9.0
+ruff==0.17.8
+# Test-only dependency: tests/roster_parser fixtures build in-memory PNG/JPEG
+# images (PIL is not imported by app/ runtime code).
+pillow==12.3.0

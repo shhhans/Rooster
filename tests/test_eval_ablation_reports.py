@@ -188,6 +188,7 @@ def test_markdown_renders_all_six_views():
     assert 'instinctive@15min SOL' in markdown
 
 
+@pytest.mark.slow
 def test_report_builds_from_real_mock_bundle():
     bundle = run_ablation(RunConfig(mode='mock', samples=1, scenario_ids=(SCENARIO_A,)))
     report = build_report(bundle)

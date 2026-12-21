@@ -31,12 +31,12 @@ pytestmark = [
 ]
 
 
-def test_real_sample_pdf_preview():
+def test_real_sample_pdf_preview(tmp_path):
     """REAL MiniMax image-input parse of the local November 2026 roster PDF."""
     with open(SAMPLE_PATH, "rb") as handle:
         pdf_bytes = handle.read()
 
-    client = TestClient(create_app(), raise_server_exceptions=False)
+    client = TestClient(create_app(str(tmp_path / "timeline.db")), raise_server_exceptions=False)
     with client as http:
         response = http.post(
             "/api/v1/roster/preview",

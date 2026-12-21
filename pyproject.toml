@@ -1,0 +1,25 @@
+[tool.pytest.ini_options]
+# Test tiering: ``slow`` marks only heavyweight cases (baseline --durations
+# >= 20s: heavyweight end-to-end sandbox simulations such as the rooster_eval
+# mock ablation suite, minutes-scale numerical convergence sweeps such as
+# half-step 7-day rollouts, and heavyweight physiology literature
+# regressions). Default runs and fast lanes deselect them via
+# ``-m "not slow"``; the full suite (``pytest tests``) always includes every
+# case. Markers never change assertions or numeric tolerances.
+markers = [
+    "slow: heavyweight test (heavyweight end-to-end sandbox simulation, minutes-scale numerical convergence, heavyweight physiology literature regression); excluded from fast lanes via -m \"not slow\"",
+]
+# Fail loudly on unknown markers instead of silently treating a typo as a name.
+addopts = "--strict-markers"
+
+[tool.ruff]
+# Single source of truth for the CI ``checks`` job and local linting.
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# Keep the CI gate on ruff's low-noise defaults (pyflakes + pycodestyle
+# errors). Style opinions stay out of this governance PR to avoid large
+# unrelated diffs against the existing codebase; extend this list in a
+# dedicated follow-up if the team wants stricter lint.
+select = ["E4", "E7", "E9", "F"]

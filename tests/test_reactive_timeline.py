@@ -7,6 +7,8 @@ from app.services.timeline_service import TimelineService
 from fastapi.testclient import TestClient
 from app.main import create_app
 
+import pytest
+
 
 def test_sleep_overlap_returns_issue_without_retaining_edit():
     from copy import deepcopy
@@ -231,6 +233,7 @@ def test_unavailable_model_does_not_resolve_physiological_issues(monkeypatch):
     assert {r['issue_key']: r['status'] for r in rows} == {'sleep_deficit': 'active', 'sleep_onset_pressure_low': 'active', 'hard_overlap': 'resolved'}
 
 
+@pytest.mark.slow
 def test_roster_to_agent_to_review_end_to_end(tmp_path, monkeypatch):
     import json
     from app.planning import timeline_agent
