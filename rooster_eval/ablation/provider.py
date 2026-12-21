@@ -212,6 +212,7 @@ def _stamp(value):
 
 def _overlong_blocks(scenario: Scenario) -> list[dict]:
     """Gate-invalid variant: the first block over-promises beyond Eq 17."""
+    from app.contracts.time import merge
     blocks = mock_valid_blocks(scenario)
     if blocks:
         first = dict(blocks[0])

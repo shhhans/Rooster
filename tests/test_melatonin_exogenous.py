@@ -52,7 +52,7 @@ from app.sleep_model.melatonin import (BLOOD_VOLUME_LITERS, EXOGENOUS_COUPLING_S
 from app.sleep_model.normalize import dt, stamp
 from app.sleep_model.sleep_forecast import sleep_expectation
 from app.planning import reactive_review
-from tests.test_route1_fix1_rework import habit_snapshot, iso, opportunity
+from tests.test_route1_fix1_rework import habit_snapshot, opportunity
 
 UTC = timezone.utc
 START = datetime(2027, 1, 5, 0, tzinfo=UTC)
