@@ -1,0 +1,50 @@
+# Eva 真实冻结班表 120h 场景 Fixtures（Issue #23, Slice 2A）
+
+本目录存放从 Eva 静态沙盒初态库**只读提取**并固化入仓的 6 个真实冻结时刻 120h（5 天）前瞻规划场景。Slice 2A 不含任何合成场景：所有事件逐条来自源数据库。
+
+## 源数据与只读提取
+
+- 源库：`.timeline_kens/evaluation-initial-2026-11.db`
+  SHA256 `8406095cbe290bf4ed0d084abac10849e98c1a7a88c61141fd6c7a16567b094a`
+- 提取器打开源库使用 SQLite 只读 URI（`file:...?mode=ro`），**绝不修改源库**；源库 SHA256 不匹配时显式报错（`--expected-sha256`，默认即上述哈希）。
+- `.db` 文件永不入仓（`.gitignore` 已排除）；单元测试一律使用临时构造的合成 SQLite 库验证提取器行为，与本目录 fixtures 的真实来源互不影响。
+
+重新提取（需要本机存在源库；其余所有测试与 Mock/Dry-Run 均不依赖 .db）：
+
+```powershell
+conda activate 205agent
+python -m rooster_eval.ablation extract `
+  --source-db <path-to>/evaluation-initial-2026-11.db `
+  --output-dir rooster_eval/scenarios
+```
+
+## 六个冻结时刻（覆盖 HKG↔LHR、HKG↔SYD、HKG↔PEK）
+
+| 场景 | 时刻 | 时刻标签 | 路线族 | 说明 |
+| --- | --- | --- | --- | --- |
+| `eva-a-lhr-outbound-20261112T1300Z` | 2026-11-12T13:00Z（21:00 HKG） | A | HKG-LHR | 0255 夜航去程 + 0250 回程均落在 120h 窗口内，历史含两段碎片化起飞前小睡 |
+| `eva-b-lhr-return-prep-20261114T1200Z` | 2026-11-14T12:00Z（12:00 London） | B | HKG-LHR | 两段 LHR 之间的伦敦下午，5.8h 后 0250 红眼回程起飞 |
+| `eva-c-syd-outbound-20261118T0400Z` | 2026-11-18T04:00Z（12:00 上海） | C | HKG-SYD | 完整出发前规划时刻，0139 去程 20.75h 后起飞、0138 回程落在窗口内 |
+| `eva-d-syd-arrival-20261119T1100Z` | 2026-11-19T11:00Z（22:00 Sydney） | D | HKG-SYD | 0139 落地悉尼当天，24.3h 自由恢复窗口后回程起飞 |
+| `eva-e-syd-return-recovery-20261120T1200Z` | 2026-11-20T12:00Z | E | HKG-SYD | 锚定在 0138 回程航段进行中，落地后整个恢复视界可规划 |
+| `eva-f-pek-short-turn-20261130T0500Z` | 2026-11-30T05:00Z（13:00 HKG） | F | HKG-PEK | 当日 HKG-PEK-HKG 短停：0386 刚落地，0391 于 t0+45min 起飞 |
+
+锚点与父规格理解性测评审阅文档（`docs/evaluation-understanding-review.md` 冻结时刻 A–F）一致。
+
+## Fixture 结构（schema `rooster-eval-scenario-v1`）
+
+- `reference_time_utc`（t0）、`horizon_hours: 120.0`、`tail_extension_hours: 24.0`
+- `profile`：Eva 的用户档案（home_timezone=Asia/Shanghai、preferred_sleep_start_hour=23、habit_wake_local=07:00、sleep_need_hours=8）
+- `history`：`end <= reference_time_utc` 可见性契约下的实际睡眠历史（尚未结束的实际睡眠整条隐藏）
+- `duties`：与 `[t0, t0+120h)` 相交的不可移动班表（flight/duty，完整跨度保留；规划视图不含任何 start ≥ t0+120h 的班表，防未来泄漏）
+- `tail_window`：`[t0+120h, t0+144h)` 的真实不可移动班表，仅用于 24h Tail Extension 评估，不进入规划视图
+- `source`：源库名与 SHA256；`provenance`：历史事件数、最后一条历史结束时刻、t0 前历史观测空窗小时数
+- `fixture_sha256`：内容指纹（canonical JSON，剔除本字段后哈希），加载时校验防篡改
+
+## 已知数据边界（如实记录，不做合成修补）
+
+- 源库实际睡眠观测止于 2026-11-18 07:00（上海本地）。场景 D/E/F 的 t0 前观测空窗分别为 36h/61h/294h；Layer 1 归一化语义（推断清醒自最后一条实际睡眠结束直至知识截止）使这些场景的 t0 生理状态一致偏向剥夺，对所有臂一视同仁。字段 `provenance.history_gap_hours_before_t0` 逐场景记录该空窗。
+- 已只读核查归档库：不存在任何 `commitment` / `commute` 行（全部 10 条 schedule 行仅 flight/duty，A–F 窗口与尾部窗口亦无），故 fixtures 无不可移动 `Commitment` 可提取；提取器仍支持带 `end_utc` 的 commitment/commute 行（kind 原样保留，锁定 commitment 由 Layer 2 硬约束消费），并有合成库测试覆盖。
+- 源库无 location 轨道事件：waking-quality 的本地白天窗口（w_local）按档案 home_timezone（Asia/Shanghai）计算，跨时区航段不做位置推断（不合成任何事件）。该约束对所有臂一致，不影响臂间对比的有效性。
+- 库内 76 条 baseline 睡眠建议（proposed/planned）不进入 fixture：臂自产睡眠方案，建议不是不可移动承诺。
+- 睡眠模型输出是模型计算结果，不是临床疲劳或适任判断。
