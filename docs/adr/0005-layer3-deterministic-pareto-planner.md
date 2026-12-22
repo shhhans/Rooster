@@ -39,6 +39,10 @@ plan_sleep_schedules(
 ) -> PlannerResult
 ```
 
+By default Stage 1 mounts both `MainSleepActionExpander` and the joint
+causal `StrategicNapActionExpander` (`<= 40 min`); `action_expanders` remains
+the extension point for additional action families.
+
 The solver never imports or calls `simulate_instinctive_schedule` and never
 seeds the **Instinctive Sleeper** into its candidate pool. Passive physiology
 is a separate offline **Baseline**, not a hidden solver fallback: future
@@ -68,22 +72,36 @@ pruned with Pareto fronts over a three-dimensional local physiological proxy
 (recovery, alertness, **Habit** alignment), retaining dimension extremes and
 a normalized knee within the beam width. The action space is decoupled from
 the beam skeleton: a `WindowActionExpander` receives the physiological state
-at the window start and returns actions whose `blocks` tuple carries the
-ordered placed sleeps (empty skip, one main sleep, or a future composite
-nap + main sleep) together with the real post-sleep physiological state at
-the window end. Slice 1 ships `MainSleepActionExpander`; Issue #59 can mount a
-joint causal **Strategic Nap** expander (`<= 40 min`) in the same window
-alongside main-sleep and skip branches without rewriting the beam search.
+at the window start and the candidate prefix blocks, and returns actions whose
+`blocks` tuple carries the ordered placed sleeps (empty skip, one main sleep,
+or a composite) together with the real post-sleep physiological state at the
+window end. `MainSleepActionExpander` and `StrategicNapActionExpander` run
+side by side in every free window, so the **Strategic Nap** branch is never
+inserted post hoc: the nap advances the real `(S(t), d(t))` state and
+subsequent chronological windows plan main sleep from that true post-nap
+state. Controlled high-value nap triggers are (a) a pre-**Duty** prophylactic
+nap when continuous wakefulness is elevated (`>= 6 h`) and the window leads
+into an early/overnight **Duty** (home-local start in 21:00–09:00), and
+(b) tight inter-**Duty** gaps too short for main sleep but able to hold a
+30–40 min nap plus the 15 min post-wake inertia buffer. Every candidate nap
+mirrors the Layer 2 strategic-nap rules (`<= 40 min`, SOL hard gate, Eq 18,
+NSF 85% efficiency and the 15 min inertia buffer before **Duty** / fixed
+**Commitment**s), and the anti-fragmentation rule allows at most one
+**Strategic Nap** between consecutive main-sleep blocks (and before the first
+/ after the last main sleep).
 
 **Stage 2 — deterministic local boundary refinement.** For the top K Stage 1
 terminal candidates, try one- and two-round coordinate shifts of block start
-and end boundaries by `±15 min` and `±30 min`. A move is retained only if the
+and end boundaries by `±15 min` and `±30 min`. **Strategic Nap** blocks use
+the same `±15`/`±30 min` shifts as whole-block translations within the
+30–40 min controlled-rest band, with the role-aware Layer 1 validity screen
+(SOL, Eq 18, efficiency, inertia buffer). A move is retained only if the
 block stays inside its own free window, blocks remain non-overlapping, the
-plan stays inside the horizon, the cheap Layer 1 main-sleep validity screen
-still holds using the moved block's phase-correct prior-prefix trajectory,
-and the plan strictly Pareto-improves (or equivalently improves without
-regressing any proxy dimension) its three-dimensional local proxy. Cumulative
-boundary displacement stays within `±30 min` of the Stage 1 terminal. All
+plan stays inside the horizon, the cheap Layer 1 validity screen still holds
+using the moved block's phase-correct prior-prefix trajectory, and the plan
+strictly Pareto-improves (or equivalently improves without regressing any
+proxy dimension) its three-dimensional local proxy. Cumulative boundary
+displacement stays within `±30 min` of the Stage 1 terminal. All
 deduplicated Stage 1 terminals remain in the Stage 3 candidate pool even when
 `refine_top_k` selects only a subset (including `refine_top_k=0`, which simply
 skips refinement).
@@ -153,10 +171,10 @@ cheap analytic Layer 1 advances; exhaustive Layer 2 evaluation is capped by
 - Every returned candidate carries its complete Layer 2 `SleepPlanReport`, so
   the frontier and policy points are auditable against the same **Validity**
   gate and outcome metrics used everywhere else.
-- **Strategic Nap** support (#59) plugs into the existing window action
-  expander contract; no beam or Pareto rewrite is needed. Independent offline
-  benchmarking against the **Instinctive Sleeper** and ablation wiring remain
-  in #60 (`rooster_eval`), not here.
+- **Strategic Nap** support (#59) is wired through the existing window action
+  expander contract alongside main sleep; independent offline benchmarking
+  against the **Instinctive Sleeper** and ablation wiring remain in #60
+  (`rooster_eval`), not here.
 - This slice does not add production HTTP `/reactive/*` routes, an LLM shell,
   or light/melatonin interventions.
 - Future scenario calibration, ablation, and preference negotiation can

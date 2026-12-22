@@ -3,11 +3,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import List, Sequence, Tuple
 
-from .constants import REFINE_SHIFT_MINUTES
+from .constants import (NAP_MAX_DURATION_MINUTES, NAP_MIN_DURATION_MINUTES,
+                        REFINE_SHIFT_MINUTES, STRATEGIC_NAP_ROLE)
 from .context import PhaseTrack, PlacedSleep, PlannerContext
 from .search import BeamState, blocks_signature
 
 PROXY_EPSILON = 1e-12
+NAP_MIN_DURATION_HOURS = NAP_MIN_DURATION_MINUTES / 60.0
+NAP_MAX_DURATION_HOURS = NAP_MAX_DURATION_MINUTES / 60.0
 
 
 @dataclass(frozen=True)
@@ -39,17 +42,30 @@ def _propose_shifts(context: PlannerContext, blocks: Tuple[PlacedSleep, ...],
     reference_block = original_blocks[index]
     window_start, window_end = window
     prefix_blocks = original_blocks[:index]
+
+    def candidate_bounds(delta):
+        yield (block.start + delta, block.end)
+        yield (block.start, block.end + delta)
+        if block.role == STRATEGIC_NAP_ROLE:
+            # Translate a nap as a whole so its 30-40 min duration stays
+            # inside the Layer 2 controlled-rest band while its timing adapts.
+            yield (block.start + delta, block.end + delta)
+
     for delta_minutes in REFINE_SHIFT_MINUTES:
         delta = timedelta(minutes=delta_minutes)
-        for boundary in ('start', 'end'):
-            new_start = block.start + delta if boundary == 'start' else block.start
-            new_end = block.end + delta if boundary == 'end' else block.end
+        for new_start, new_end in candidate_bounds(delta):
             if new_start < window_start or new_end > window_end:
                 continue
             if new_start < context.reference_time or new_end > context.end_time:
                 continue
             if new_end <= new_start:
                 continue
+            if block.role == STRATEGIC_NAP_ROLE:
+                duration_hours = (new_end - new_start).total_seconds() / 3600.0
+                if duration_hours < NAP_MIN_DURATION_HOURS - 1e-9:
+                    continue
+                if duration_hours > NAP_MAX_DURATION_HOURS + 1e-9:
+                    continue
             # Cumulative boundary displacement stays within one ±30 min step of
             # the Stage 1 terminal block.
             if abs((new_start - reference_block.start).total_seconds()) > 30 * 60:

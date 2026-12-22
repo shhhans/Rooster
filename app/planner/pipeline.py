@@ -3,11 +3,12 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 from app.evaluation import evaluate_sleep_plan
 
-from .actions import MainSleepActionExpander, WindowActionExpander
+from .actions import MainSleepActionExpander, StrategicNapActionExpander, WindowActionExpander
 from .constants import (DEFAULT_BEAM_WIDTH, DEFAULT_HORIZON_HOURS,
                         DEFAULT_MAX_EVALUATED_CANDIDATES,
                         DEFAULT_REFINE_ROUNDS, DEFAULT_REFINE_TOP_K,
-                        DEFAULT_SCAN_STEP_MINUTES)
+                        DEFAULT_SCAN_STEP_MINUTES, MAIN_SLEEP_ROLE,
+                        STRATEGIC_NAP_ROLE)
 from .context import PlacedSleep, PlannerContext, stamp_instant
 from .models import PlannerCandidate, PlannerResult, PlannerStats
 from .pareto import (EvaluatedPlan, extract_frontier, metrics_from_report,
@@ -19,13 +20,18 @@ from .search import (blocks_signature, run_beam_search,
 
 def _blocks_to_dicts(blocks: Sequence[PlacedSleep], home_timezone: str) -> Tuple[Dict[str, Any], ...]:
     ordered = sorted(blocks, key=lambda block: (block.start, block.end))
-    return tuple({
-        'id': f'main-sleep-{index + 1}',
-        'start_utc': stamp_instant(block.start),
-        'end_utc': stamp_instant(block.end),
-        'role': block.role,
-        'timezone': home_timezone,
-    } for index, block in enumerate(ordered))
+    result = []
+    for index, block in enumerate(ordered):
+        prefix = ('main-sleep' if block.role == MAIN_SLEEP_ROLE
+                  else 'strategic-nap')
+        result.append({
+            'id': f'{prefix}-{index + 1}',
+            'start_utc': stamp_instant(block.start),
+            'end_utc': stamp_instant(block.end),
+            'role': block.role,
+            'timezone': home_timezone,
+        })
+    return tuple(result)
 
 
 def _select_for_evaluation(context: PlannerContext, blocks_list: Sequence[Tuple[PlacedSleep, ...]],
@@ -87,7 +93,7 @@ def plan_sleep_schedules(
         Cap on deduplicated candidates sent to exhaustive Layer 2 evaluation.
     action_expanders:
         Extra Stage 1 window action expanders mounted alongside main sleep
-        (extension point for the #59 **Strategic Nap** branch).
+        and the default joint causal **Strategic Nap** branch.
     """
     if beam_width < 1:
         raise ValueError('beam_width must be at least 1')
@@ -104,7 +110,8 @@ def plan_sleep_schedules(
         scan_step_minutes=scan_step_minutes)
 
     # Stage 1: physics-pruned progressive beam search.
-    expanders: Tuple[WindowActionExpander, ...] = (MainSleepActionExpander(),) + tuple(action_expanders)
+    expanders: Tuple[WindowActionExpander, ...] = (
+        MainSleepActionExpander(), StrategicNapActionExpander()) + tuple(action_expanders)
     beam_output = run_beam_search(context, expanders, beam_width=beam_width)
 
     # Stage 2: deterministic local boundary refinement of top K terminals.

@@ -16,12 +16,14 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 from app.evaluation import (DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS,
-                            EQ18_MIN_PLAN_HOURS, EQ18_SOL_MINUTES, NAP_MAX_HOURS,
+                            EQ18_MIN_PLAN_HOURS, EQ18_SOL_MINUTES,
+                            INERTIA_BUFFER_HOURS, NAP_MAX_HOURS,
                             SLEEP_EFFICIENCY_MIN, SOL_HARD_GATE_MINUTES)
 from app.sleep_model import api as sleep_api
 
 from .constants import (BOUNDARY_EPSILON_HOURS, EQ3_LONG_SLEEP_SIDE_HOURS,
-                        EQ3_SEARCH_HOURS, MAIN_SLEEP_GRID_MINUTES)
+                        EQ3_SEARCH_HOURS, MAIN_SLEEP_GRID_MINUTES,
+                        MAIN_SLEEP_ROLE, STRATEGIC_NAP_ROLE)
 
 UTC = timezone.utc
 
@@ -191,7 +193,10 @@ class PlannerContext:
         self.physiology_config = physiology_config
         self._phase_cache: Dict[Tuple[Tuple[datetime, datetime, str], ...],
                                 Tuple[datetime, PhaseTrack]] = {}
+        self.duty_spans: Tuple[Tuple[datetime, datetime], ...] = ()
+        self.fixed_commitment_spans: Tuple[Tuple[datetime, datetime], ...] = ()
         self._build_free_windows()
+        self.initial_awake_since = self._build_initial_awake_since()
         self._build_reference_trace()
         self._habit_spans = self._build_habit_spans()
 
@@ -201,17 +206,26 @@ class PlannerContext:
     def _build_free_windows(self) -> None:
         events = self.snapshot.get('events', []) or []
         blocked: List[Tuple[datetime, datetime]] = []
+        duties: List[Tuple[datetime, datetime]] = []
+        fixed_commitments: List[Tuple[datetime, datetime]] = []
         for event in events:
             kind = event.get('kind')
+            is_duty = kind in DUTY_EVENT_KINDS
             is_fixed_commitment = (kind == 'commitment'
                                    and bool(event.get('locked', True)))
-            if kind not in DUTY_EVENT_KINDS and not is_fixed_commitment:
+            if not is_duty and not is_fixed_commitment:
                 continue
             start, end = parse_interval(event)
+            if is_duty:
+                duties.append((start, end))
+            elif is_fixed_commitment:
+                fixed_commitments.append((start, end))
             start = max(start, self.reference_time)
             end = min(end, self.end_time)
             if end > start:
                 blocked.append((start, end))
+        self.duty_spans = tuple(duties)
+        self.fixed_commitment_spans = tuple(fixed_commitments)
         blocked = merge_intervals(blocked)
         windows: List[Tuple[datetime, datetime]] = []
         cursor = self.reference_time
@@ -222,6 +236,62 @@ class PlannerContext:
         if cursor < self.end_time:
             windows.append((cursor, self.end_time))
         self.free_windows: Tuple[Tuple[datetime, datetime], ...] = tuple(windows)
+
+    def _build_initial_awake_since(self) -> datetime:
+        """Latest observed wake / sleep end at or before the reference time.
+
+        Falls back to the reference time when the snapshot carries no prior
+        observed wake boundary, so continuous wakefulness is never overstated
+        without evidence.
+        """
+        latest = self.reference_time
+        for event in self.snapshot.get('events', []) or []:
+            kind = event.get('kind')
+            if kind == 'sleep_actual':
+                try:
+                    _, end = parse_interval(event)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if end <= self.reference_time and end > latest:
+                    latest = end
+            elif kind in ('wake_actual', 'wake_inferred'):
+                try:
+                    start = parse_instant(event['start_utc'])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if start <= self.reference_time and start > latest:
+                    latest = start
+        return latest
+
+    def hard_constraint_spans(self) -> Tuple[Tuple[datetime, datetime], ...]:
+        """All Duty and fixed-Commitment intervals in the snapshot."""
+        return tuple(sorted(self.duty_spans + self.fixed_commitment_spans))
+
+    def inertia_buffer_clear(self, wake: datetime) -> bool:
+        """True when no Duty / fixed Commitment overlaps the post-wake buffer."""
+        buffer_end = wake + timedelta(hours=INERTIA_BUFFER_HOURS)
+        for hard_start, hard_end in self.hard_constraint_spans():
+            if wake < hard_end and hard_start < buffer_end:
+                return False
+        return True
+
+    def duty_starts_at(self, instant: datetime) -> bool:
+        return any(start == instant for start, _ in self.duty_spans)
+
+    def is_inter_duty_gap(self, window: Tuple[datetime, datetime]) -> bool:
+        """True for a horizon-interior free window bounded by Duties."""
+        start, end = window
+        if start <= self.reference_time or end >= self.end_time:
+            return False
+        left_duty = any(duty_end == start for _, duty_end in self.duty_spans)
+        right_duty = any(duty_start == end for duty_start, _ in self.duty_spans)
+        return left_duty and right_duty
+
+    def continuous_wake_since(self, blocks: Sequence[PlacedSleep]) -> datetime:
+        """Start of the current continuous wake interval for ``blocks``."""
+        if blocks:
+            return max(block.end for block in blocks)
+        return self.initial_awake_since
 
     def window_containing(self, block: PlacedSleep) -> Optional[Tuple[datetime, datetime]]:
         for start, end in self.free_windows:
@@ -368,9 +438,43 @@ class PlannerContext:
             return None
         return planned
 
+    def is_strategic_nap_feasible(self, state: Tuple[float, float], start: datetime,
+                                  end: datetime, phase_track: PhaseTrack) -> bool:
+        """Cheap Layer 1 mirror of the Layer 2 Strategic Nap rules.
+
+        Enforces the ``<= 40 min`` controlled-rest bound, the SOL hard gate,
+        Eq 18 (a nap is shorter than 1 h, so its SOL must stay below the
+        15 min Eq 18 trigger), the NSF 85% efficiency bound with SOL
+        deducted once (noise-free Layer 1 expectation), and the mandatory
+        15 min post-wake inertia buffer before any Duty / fixed Commitment.
+        """
+        planned_hours = (end - start).total_seconds() / 3600.0
+        if planned_hours <= 0.0:
+            return False
+        if planned_hours > NAP_MAX_HOURS + BOUNDARY_EPSILON_HOURS:
+            return False
+        if not self.inertia_buffer_clear(end):
+            return False
+        info = self._block_physiology(state, start, phase_track)
+        sol_minutes = info['sol_minutes']
+        natural = info['natural_hours']
+        if sol_minutes > SOL_HARD_GATE_MINUTES:
+            return False
+        if sol_minutes >= EQ18_SOL_MINUTES and planned_hours < EQ18_MIN_PLAN_HOURS:
+            return False
+        available = max(0.0, planned_hours - sol_minutes / 60.0)
+        realized = min(available, natural) if natural is not None else available
+        efficiency = realized / planned_hours
+        return efficiency >= SLEEP_EFFICIENCY_MIN
+
     def is_block_gate_feasible(self, state: Tuple[float, float], start: datetime,
-                               end: datetime, phase_track: PhaseTrack) -> bool:
-        """Cheap Layer 1 mirror of the Layer 2 main-sleep validity rules."""
+                               end: datetime, phase_track: PhaseTrack,
+                               role: str = MAIN_SLEEP_ROLE) -> bool:
+        """Cheap Layer 1 mirror of the Layer 2 block validity rules."""
+        if role == STRATEGIC_NAP_ROLE:
+            return self.is_strategic_nap_feasible(state, start, end, phase_track)
+        if role != MAIN_SLEEP_ROLE:
+            return False
         planned_hours = (end - start).total_seconds() / 3600.0
         if planned_hours <= NAP_MAX_HOURS:
             return False
@@ -391,10 +495,20 @@ class PlannerContext:
         return efficiency >= SLEEP_EFFICIENCY_MIN
 
     def plan_is_feasible(self, blocks: Sequence[PlacedSleep]) -> bool:
-        """Full main-sleep gate screen using the plan's own real phase track."""
+        """Full main-sleep / nap gate screen using the plan's real phase track."""
         ordered = sorted(blocks, key=lambda block: block.start)
         if not ordered:
             return True
+        nap_since_main = 0
+        for block in ordered:
+            if block.role == STRATEGIC_NAP_ROLE:
+                nap_since_main += 1
+                if nap_since_main > 1:
+                    return False
+            elif block.role == MAIN_SLEEP_ROLE:
+                nap_since_main = 0
+            else:
+                return False
         for index, block in enumerate(ordered):
             if block.start < self.reference_time or block.end > self.end_time \
                     or block.end <= block.start:
@@ -408,7 +522,8 @@ class PlannerContext:
         cursor = self.reference_time
         for block in ordered:
             state = self.advance_awake(state, (block.start - cursor).total_seconds() / 3600.0)
-            if not self.is_block_gate_feasible(state, block.start, block.end, track):
+            if not self.is_block_gate_feasible(state, block.start, block.end,
+                                                track, role=block.role):
                 return False
             state = self.advance_asleep(
                 state, (block.end - block.start).total_seconds() / 3600.0)
@@ -419,7 +534,8 @@ class PlannerContext:
                                 block: PlacedSleep, phase_track: PhaseTrack) -> bool:
         """Check one block after unchanged prior blocks with its real phase track."""
         state = self.simulate_state_at(prior_blocks, block.start)
-        return self.is_block_gate_feasible(state, block.start, block.end, phase_track)
+        return self.is_block_gate_feasible(state, block.start, block.end,
+                                            phase_track, role=block.role)
 
     # ------------------------------------------------------------------
     # Deterministic local proxy for Stage 1 pruning / Stage 2 moves
