@@ -917,6 +917,7 @@ def test_algebraic_alpha_and_light_drive_match():
     assert reference_light_drive(-0.219, -1.22, 0.519, 1000.0) == manual
 
 
+@pytest.mark.provenance_platform_bound
 def test_synthesis_piecewise_and_boundary_semantics():
     fixture = load_fixture('synthesis_phase.json')
     assert fixture['cases']
@@ -1085,6 +1086,7 @@ def test_dark_autonomous_time_shift_preserves_crossings():
         assert math.isclose(shifted_time, expected_time, rel_tol=0.0, abs_tol=1e-6)
 
 
+@pytest.mark.provenance_platform_bound
 def test_fixture_files_are_complete_and_deterministic():
     payloads = build_fixtures()
     assert set(payloads) == {'parameters.json', 'process_l.json', 'synthesis_phase.json',

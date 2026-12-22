@@ -32,6 +32,7 @@ def test_cli_extract_writes_fixtures(tmp_path):
     assert (out / 'synthetic-window.json').exists()
 
 
+@pytest.mark.slow
 def test_cli_run_mock_single_scenario(tmp_path):
     out = tmp_path / 'smoke'
     code = main(['run', '--mode', 'mock', '--samples', '1', '--scenarios',
@@ -121,6 +122,7 @@ def test_cli_run_live_without_key_fails_cleanly(tmp_path, monkeypatch):
 # Full-fidelity Mock/Dry-Run e2e: all 3 arms x all Eva fixtures x n = 3
 # ---------------------------------------------------------------------------
 
+@pytest.mark.slow
 def test_end_to_end_mock_full_suite(tmp_path):
     out = tmp_path / 'full'
     code = main(['run', '--mode', 'mock', '--samples', '3',

@@ -100,6 +100,7 @@ def crash_registry(bad_arm='vanilla_llm', crash_from_sample=1):
 # 1. Sample-level streaming persistence (flush + fsync, crash-safe)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.slow
 def test_fsync_called_per_completed_sample(tmp_path, monkeypatch):
     fsync_calls = []
     real_fsync = os.fsync
@@ -111,6 +112,7 @@ def test_fsync_called_per_completed_sample(tmp_path, monkeypatch):
     assert len(fsync_calls) >= 3            # one fsync per appended sample line
 
 
+@pytest.mark.slow
 def test_crash_keeps_completed_samples_in_traces(tmp_path):
     out = tmp_path / 'out'
     config = RunConfig(mode='mock', samples=3, arms=ARMS, scenario_ids=(SCENARIO_A,),
@@ -125,6 +127,7 @@ def test_crash_keeps_completed_samples_in_traces(tmp_path):
     assert progress['completed'] == 4 and progress['total'] == 9
 
 
+@pytest.mark.slow
 def test_crash_then_resume_completes_the_experiment(tmp_path):
     out = tmp_path / 'out'
     crashed = RunConfig(mode='mock', samples=3, arms=ARMS, scenario_ids=(SCENARIO_A,),
@@ -143,6 +146,7 @@ def test_crash_then_resume_completes_the_experiment(tmp_path):
                != 'provider_error' for line in latest.values())
 
 
+@pytest.mark.slow
 def test_resume_never_rewrites_historical_lines(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -166,6 +170,7 @@ def test_refuses_to_clobber_nonempty_output_dir(tmp_path):
     assert (out / 'traces.jsonl').read_text(encoding='utf-8') == '{"historical": true}\n'
 
 
+@pytest.mark.slow
 def test_overwrite_clears_old_artifacts_and_reruns(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -186,6 +191,7 @@ def test_resume_and_overwrite_are_mutually_exclusive(tmp_path):
         run_cli(out, '--resume', '--overwrite')
 
 
+@pytest.mark.slow
 def test_empty_traces_file_allows_fresh_run(tmp_path):
     out = tmp_path / 'out'
     out.mkdir()
@@ -198,6 +204,7 @@ def test_empty_traces_file_allows_fresh_run(tmp_path):
 # 3. Resume skip policy, dedupe and metadata
 # ---------------------------------------------------------------------------
 
+@pytest.mark.slow
 def test_resume_of_complete_run_skips_everything(tmp_path, capsys):
     out = tmp_path / 'out'
     run_cli(out)
@@ -210,6 +217,7 @@ def test_resume_of_complete_run_skips_everything(tmp_path, capsys):
     assert 'resume:' in stderr and 'already complete' in stderr
 
 
+@pytest.mark.slow
 def test_fresh_run_report_metadata(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -218,6 +226,7 @@ def test_fresh_run_report_metadata(tmp_path):
     assert report['commit_mismatch_allowed'] is False
 
 
+@pytest.mark.slow
 def test_resume_reruns_provider_error_and_appends(tmp_path, monkeypatch):
     out = tmp_path / 'out'
     fail_key = (SCENARIO_A, 'vanilla_llm', 1, 0)
@@ -251,6 +260,7 @@ def test_resume_reruns_provider_error_and_appends(tmp_path, monkeypatch):
     assert report['views']['gate_raw_pass_rate']['vanilla_llm']['passed'] == 2
 
 
+@pytest.mark.slow
 def test_resume_skip_provider_errors_strictly_skips(tmp_path, monkeypatch):
     out = tmp_path / 'out'
     fail_key = (SCENARIO_A, 'vanilla_llm', 1, 0)
@@ -267,6 +277,7 @@ def test_resume_skip_provider_errors_strictly_skips(tmp_path, monkeypatch):
     assert report['resumed'] is True and report['total_trace_lines'] == 9
 
 
+@pytest.mark.slow
 def test_resume_skips_schema_error_units_too(tmp_path, monkeypatch):
     out = tmp_path / 'out'
     bad_key = (SCENARIO_A, 'vanilla_llm', 1, 0)
@@ -279,6 +290,7 @@ def test_resume_skips_schema_error_units_too(tmp_path, monkeypatch):
     assert len(read_records(out / 'traces.jsonl')) == 9    # schema_error is real output: kept
 
 
+@pytest.mark.slow
 def test_dedup_uses_last_record_and_stable_sort(tmp_path, monkeypatch):
     out = tmp_path / 'out'
     fail_key = (SCENARIO_A, 'vanilla_llm', 1, 0)
@@ -316,6 +328,7 @@ def _mutate_first_line(out, mutate):
     _rewrite_lines(path, lines)
 
 
+@pytest.mark.slow
 def test_resume_rejects_max_rounds_mismatch(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -323,6 +336,7 @@ def test_resume_rejects_max_rounds_mismatch(tmp_path):
         run_cli(out, '--resume', '--max-rounds', '2')
 
 
+@pytest.mark.slow
 def test_resume_rejects_tail_trigger_mismatch(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -330,6 +344,7 @@ def test_resume_rejects_tail_trigger_mismatch(tmp_path):
         run_cli(out, '--resume', '--tail-trigger-minutes', '45')
 
 
+@pytest.mark.slow
 def test_resume_rejects_mode_mismatch(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -338,6 +353,7 @@ def test_resume_rejects_mode_mismatch(tmp_path):
         run_cli(out, '--resume')
 
 
+@pytest.mark.slow
 def test_resume_rejects_provider_mismatch(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -346,6 +362,7 @@ def test_resume_rejects_provider_mismatch(tmp_path):
         run_cli(out, '--resume')
 
 
+@pytest.mark.slow
 def test_resume_rejects_model_mismatch(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -354,6 +371,7 @@ def test_resume_rejects_model_mismatch(tmp_path):
         run_cli(out, '--resume')
 
 
+@pytest.mark.slow
 def test_resume_rejects_fixture_sha_mismatch(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -364,6 +382,7 @@ def test_resume_rejects_fixture_sha_mismatch(tmp_path):
         run_cli(out, '--resume')
 
 
+@pytest.mark.slow
 def test_resume_rejects_missing_fingerprint_field(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -374,6 +393,7 @@ def test_resume_rejects_missing_fingerprint_field(tmp_path):
         run_cli(out, '--resume')
 
 
+@pytest.mark.slow
 def test_resume_rejects_git_commit_mismatch_by_default(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -384,6 +404,7 @@ def test_resume_rejects_git_commit_mismatch_by_default(tmp_path):
         run_cli(out, '--resume')
 
 
+@pytest.mark.slow
 def test_resume_mixed_string_and_missing_commit_rejects_cleanly(tmp_path):
     """R1 regression: mixed string commits and missing git_commit never raise TypeError.
 
@@ -402,6 +423,7 @@ def test_resume_mixed_string_and_missing_commit_rejects_cleanly(tmp_path):
         run_cli(out, '--resume')       # TypeError is not a ValueError: this asserts both
 
 
+@pytest.mark.slow
 def test_resume_mixed_string_and_missing_commit_allow_flag(tmp_path, capsys):
     out = tmp_path / 'out'
     run_cli(out)
@@ -422,6 +444,7 @@ def test_resume_mixed_string_and_missing_commit_allow_flag(tmp_path, capsys):
                for commit in report['observed_git_commits'])
 
 
+@pytest.mark.slow
 def test_allow_commit_mismatch_warns_and_records(tmp_path, capsys):
     out = tmp_path / 'out'
     run_cli(out)
@@ -437,6 +460,7 @@ def test_allow_commit_mismatch_warns_and_records(tmp_path, capsys):
     assert 'deadbeef' in report['observed_git_commits']
 
 
+@pytest.mark.slow
 def test_commit_mismatch_flag_without_mismatch_is_not_recorded(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -445,6 +469,7 @@ def test_commit_mismatch_flag_without_mismatch_is_not_recorded(tmp_path):
     assert report['commit_mismatch_allowed'] is False
 
 
+@pytest.mark.slow
 def test_resume_rejects_corrupt_trace_line_with_line_number(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -454,6 +479,7 @@ def test_resume_rejects_corrupt_trace_line_with_line_number(tmp_path):
         run_cli(out, '--resume')
 
 
+@pytest.mark.slow
 def test_resume_ignores_blank_lines(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -484,6 +510,7 @@ def test_concurrency_zero_is_rejected(tmp_path):
                                concurrency=0))
 
 
+@pytest.mark.slow
 def test_concurrency_is_bounded(tmp_path):
     registry = ArmRegistry()
     registry.register('instinctive', InstinctiveArm)
@@ -509,6 +536,7 @@ def test_concurrency_is_bounded(tmp_path):
     assert active['max'] == 3               # all three units truly overlapped
 
 
+@pytest.mark.slow
 def test_instinctive_baseline_computed_once_per_scenario(tmp_path):
     registry = ArmRegistry()
     registry.register('rooster_full', RoosterFullArm)
@@ -534,6 +562,7 @@ def test_instinctive_baseline_computed_once_per_scenario(tmp_path):
     assert len(distinct_plans) == 2
 
 
+@pytest.mark.slow
 def test_concurrent_report_is_byte_identical_to_serial(tmp_path):
     def run(out, concurrency):
         return ablation_cli.main(['run', '--mode', 'mock', '--samples', '2',
@@ -563,6 +592,7 @@ def test_concurrent_report_is_byte_identical_to_serial(tmp_path):
     assert normalized(serial_out) == normalized(parallel_out)
 
 
+@pytest.mark.slow
 def test_concurrent_stderr_progress_indices_are_unique(tmp_path, capsys):
     """R1 regression: [k/total] indices are snapshotted under the progress lock.
 
@@ -581,6 +611,7 @@ def test_concurrent_stderr_progress_indices_are_unique(tmp_path, capsys):
     assert indices == list(range(1, 13))   # every index exactly once, in some order
 
 
+@pytest.mark.slow
 def test_concurrent_sibling_failures_all_reported_to_stderr(tmp_path, capsys):
     """R1 regression: sibling unit failures are summarized on stderr, none swallowed."""
     out = tmp_path / 'out'
@@ -611,6 +642,7 @@ def test_concurrent_sibling_failures_all_reported_to_stderr(tmp_path, capsys):
     assert len(read_records(out / 'traces.jsonl')) >= 7
 
 
+@pytest.mark.slow
 def test_streaming_run_report_matches_in_memory_run(tmp_path):
     """Same data through the streaming path and the legacy in-memory path."""
     out = tmp_path / 'stream'
@@ -622,6 +654,7 @@ def test_streaming_run_report_matches_in_memory_run(tmp_path):
     assert streamed['report'] == legacy['report']
 
 
+@pytest.mark.slow
 def test_write_outputs_refuses_to_rewrite_streaming_traces(tmp_path):
     out = tmp_path / 'out'
     bundle = run_ablation(RunConfig(mode='mock', samples=1, arms=ARMS,
@@ -634,6 +667,7 @@ def test_write_outputs_refuses_to_rewrite_streaming_traces(tmp_path):
 # 6. progress.json contract and stderr progress lines
 # ---------------------------------------------------------------------------
 
+@pytest.mark.slow
 def test_progress_json_contract(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)
@@ -648,6 +682,7 @@ def test_progress_json_contract(tmp_path):
     assert not (out / 'progress.json.tmp').exists()
 
 
+@pytest.mark.slow
 def test_progress_json_updated_during_run(tmp_path, monkeypatch):
     """progress.json must exist and be complete before run_ablation returns."""
     out = tmp_path / 'out'
@@ -664,6 +699,7 @@ def test_progress_json_updated_during_run(tmp_path, monkeypatch):
     assert seen == [1, 2, 3]
 
 
+@pytest.mark.slow
 def test_progress_json_counts_not_double_counted_after_rerun(tmp_path, monkeypatch):
     out = tmp_path / 'out'
     fail_key = (SCENARIO_A, 'vanilla_llm', 1, 0)
@@ -683,6 +719,7 @@ def test_progress_json_counts_not_double_counted_after_rerun(tmp_path, monkeypat
     assert progress['status_counts']['gate_failure'] == 1
 
 
+@pytest.mark.slow
 def test_stderr_progress_line_format(tmp_path, capsys):
     out = tmp_path / 'out'
     run_cli(out)
@@ -698,6 +735,7 @@ def test_stderr_progress_line_format(tmp_path, capsys):
 # 7. Legacy trace compatibility (schema version stays, new fields optional)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.slow
 def test_legacy_trace_without_new_fields_resumes_cleanly(tmp_path):
     out = tmp_path / 'out'
     run_cli(out)

@@ -29,11 +29,11 @@ def test_stage_is_yielded_before_vision_call(monkeypatch):
     assert len(result["result"]["proposed_events"]) == 1
 
 
-def test_stream_and_original_preview_share_result(monkeypatch):
+def test_stream_and_original_preview_share_result(monkeypatch, tmp_path):
     fake = FakeProvider(content=model_output([flight_event()]))
     monkeypatch.setattr(roster_routes, "_provider_factory", lambda: fake)
     files = {"file": ("roster.png", make_png(), "image/png")}
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(str(tmp_path / "timeline.db"))) as client:
         streamed = client.post("/api/v1/roster/preview/stream", files=files)
         original = client.post("/api/v1/roster/preview", files=files)
     assert streamed.headers["content-type"].startswith("text/event-stream")
@@ -43,10 +43,10 @@ def test_stream_and_original_preview_share_result(monkeypatch):
     assert len(fake.calls) == 2  # One per explicitly requested preview, never one per stage.
 
 
-def test_failed_stream_never_emits_completion(monkeypatch):
+def test_failed_stream_never_emits_completion(monkeypatch, tmp_path):
     fake = FakeProvider(error=ProviderTimeoutError("model timed out"))
     monkeypatch.setattr(roster_routes, "_provider_factory", lambda: fake)
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(str(tmp_path / "timeline.db"))) as client:
         response = client.post("/api/v1/roster/preview/stream",
                                files={"file": ("roster.png", make_png(), "image/png")})
     events = frames(response)
@@ -56,10 +56,10 @@ def test_failed_stream_never_emits_completion(monkeypatch):
     assert len(fake.calls) == 1
 
 
-def test_bad_file_is_reported_before_model(monkeypatch):
+def test_bad_file_is_reported_before_model(monkeypatch, tmp_path):
     fake = FakeProvider()
     monkeypatch.setattr(roster_routes, "_provider_factory", lambda: fake)
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(str(tmp_path / "timeline.db"))) as client:
         response = client.post("/api/v1/roster/preview/stream",
                                files={"file": ("bad.txt", b"not an image", "text/plain")})
     events = frames(response)
