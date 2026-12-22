@@ -42,12 +42,10 @@ jobs:
         run: ruff check .
 
   # Branch-protection aggregate check name is fixed: "test" (pytest).
-  # Single lane (Issue #36): the whole portable suite runs in one parallel
-  # pytest-xdist job. Mechanism tests run on the fake-physics seam
+  # Single lane (Issue #36): the whole suite runs in one parallel pytest-xdist
+  # job. Mechanism tests run on the fake-physics seam
   # (tests/helpers/fake_physics.py), so the few remaining @pytest.mark.slow
   # scientific/E2E regressions fit inside the same run without a lane split.
-  # Excluded: provenance-platform-bound tests (bit-exact frozen provenance
-  # reproduces only on the frozen Windows conda toolchain; see #35).
   test:
     name: test
     runs-on: ubuntu-latest
@@ -71,4 +69,4 @@ jobs:
         env:
           ROOSTER_IMPORT_PATH: app.invocation
           ROOSTER_RESET_FN: app.invocation.reset_isolated_db
-        run: python -m pytest tests -n auto --dist worksteal -m "not provenance_platform_bound" --tb=short -q --durations=10
+        run: python -m pytest tests -n auto --dist worksteal --tb=short -q --durations=10

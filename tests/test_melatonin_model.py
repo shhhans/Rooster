@@ -11,6 +11,7 @@ validation, oral-zero and checkpoint seams, default-off compatibility, source
 attribution/deviations, and light observability in both public paths.
 """
 from datetime import datetime, timedelta, timezone
+import hashlib
 import math
 from pathlib import Path
 
@@ -677,6 +678,16 @@ def test_module_keeps_the_mit_notice_and_the_pinned_source_identity():
     json_upper = json_upper.replace('ZERO CROSSING (~DLMO + 1.1 H)',
                                     'ZERO CROSSING (PUBLISHED PHASE AXIS)')
     assert 'DLMO' not in json_upper
+
+
+def test_pinned_source_hash_and_line_endings():
+    pinned = Path(__file__).resolve().parents[1] / 'app/sleep_model/sources/circadian/models.py.txt'
+    assert pinned.is_file(), f'pinned source missing: {pinned}'
+    raw = pinned.read_bytes()
+    assert b'\r\n' not in raw, ('checkout is not LF-normalized; the eol=lf guarantee for '
+                                'app/sleep_model/sources/** is missing')
+    assert hashlib.sha256(raw).hexdigest() == 'd2635b34eebe9a8e4c59383f10413a452544a4405df6fcc8e3190aa4e7977435', (
+        'pinned source digest mismatch (expected the reviewed pin under the eol=lf guarantee)')
 
 
 def json_text(value):

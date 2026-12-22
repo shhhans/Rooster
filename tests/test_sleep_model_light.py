@@ -142,6 +142,19 @@ class TestHomeIndoorAndUnknown:
         assert lux == 100.0 and source == 'assumed_location_unknown'
 
 
+def test_ambiguous_environment_resources_are_not_an_observed_location():
+    now = _at(12)
+    end = now + timedelta(hours=1)
+    home = _event('environment', now, end, location='home', timezone='UTC')
+    plane = dict(home, id='plane', location='aircraft')
+    profile = {'home_timezone': 'UTC'}
+    a = light_at(now, False, [home, plane], profile)
+    b = light_at(now, False, [plane, home], profile)
+    assert a == b == (100., 'assumed_location_unknown')
+    explicit = dict(plane, id='actual-location', kind='location')
+    assert light_at(now, False, [home, plane, explicit], profile) == (50., 'assumed_aircraft')
+
+
 def test_all_priors_are_finite_and_nonnegative():
     """Every fixed prior must be a finite, nonnegative photopic lux value."""
     start, end = _span(0, length=24)

@@ -7,9 +7,14 @@ melatonin and no direct melatonin-to-sleep effect is modeled.
 """
 import math
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
+from app.sleep_model.api import sleep_expectation
+from app.sleep_model.contracts import physiological_configuration
+from app.sleep_model.entrainment import entrained_baseline
 from app.sleep_model.literature import (
     BIFURCATION_LONG_HOURS,
     CIRCADIAN_ORIGIN_HOURS,
@@ -29,10 +34,12 @@ from app.sleep_model.literature import (
     VL2021_SOL_PARAMETERS,
     advance_ump,
     alertness_impairment,
+    baseline_orbit_hours,
     circadian_phase_offset_hours,
     circadian_process,
     cliff_analysis,
     initial_ump_state,
+    kernel_label,
     latency_band,
     sleep_latency_minutes,
     sleep_termination_threshold_ms,
@@ -655,3 +662,118 @@ def test_model_b_pr07_and_ba99_remain_callable():
     assert branches['wake_branch_exists'] and branches['sleep_branch_exists']
     gates = dbb84_feasibility(0.7, 0.05)
     assert not gates['onset_feasible']
+
+
+# ---------------------------------------------------------------------------
+# Sleep expectation outputs (continuous UMP/Vital-Lopez metrics).
+# ---------------------------------------------------------------------------
+
+def test_sleep_expectation_reports_continuous_metrics():
+    block_start = datetime(2027, 1, 5, 23, 0, tzinfo=UTC)
+    block_end = block_start + timedelta(hours=8)
+    # A realistic bedtime state: the well-rested prior after a 16 h day.
+    state = advance_ump(initial_ump_state(), 16.0, asleep=False)
+    result = sleep_expectation(block_start, block_end, state=state)
+    for key in ('sleep_latency_minutes', 'latency_band', 'soft_score',
+                'spontaneous_sleep_duration_hours', 'planned_hours',
+                'unfilled_plan_hours', 'truncation_deficit_hours',
+                'onset_clock_hours', 'phase_offset_hours', 'kernel'):
+        assert key in result
+    assert result['sleep_latency_minutes'] > 0
+    assert 0 < result['soft_score'] <= 1
+    assert result['planned_hours'] == pytest.approx(8.0)
+    natural = result['spontaneous_sleep_duration_hours']
+    assert natural is None or natural > 0
+    # unfilled_plan_hours: plan beyond the natural sleep; truncation_deficit_hours:
+    # natural sleep lost to the window edge (sleep-science truncation deficit).
+    assert result['unfilled_plan_hours'] == pytest.approx(
+        max(0.0, 8.0 - natural) if natural is not None else 0.0)
+    assert result['truncation_deficit_hours'] == pytest.approx(
+        max(0.0, natural - 8.0) if natural is not None else None)
+    assert result['latency_band'] in ('facilitated', 'neutral', 'resisted')
+    assert result['kernel'].startswith('ump-vl2021')
+
+
+def test_sleep_expectation_deficit_for_over_allocated_nap():
+    # A well-rested person in an early-afternoon 4 h block cannot fill it.
+    block_start = datetime(2027, 1, 5, 15, 0, tzinfo=UTC)
+    rested = advance_ump(initial_ump_state(), 2.0, asleep=True)
+    result = sleep_expectation(block_start, block_start + timedelta(hours=4),
+                               state=rested)
+    assert result['spontaneous_sleep_duration_hours'] == pytest.approx(0.0)
+    assert result['unfilled_plan_hours'] == pytest.approx(4.0)
+    assert result['truncation_deficit_hours'] == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# Soft-surface mode labels and named-baseline phase contract.
+# ---------------------------------------------------------------------------
+
+def test_soft_surfaces_report_documented_kernel_modes():
+    block_start = datetime(2027, 1, 5, 23, 0, tzinfo=UTC)
+    state = state_from_sleep_history([], anchor_utc=block_start, lookback_days=0.0)
+    direct = sleep_expectation(block_start, block_start + timedelta(hours=8), state=state)
+    assert direct['kernel'] == kernel_label(MODE_BPRIME) == 'ump-vl2021-bprime'
+    assert sleep_expectation(block_start, block_start + timedelta(hours=8),
+                             state=state, mode=MODE_PAPER)['kernel'] == 'ump-vl2021-paper'
+    with pytest.raises(ValueError):
+        kernel_label('unknown-mode')
+
+
+def test_circadian_phase_offset_uses_named_baseline_fields():
+    profile = {'home_timezone': 'UTC', 'habit_bed_local': '23:00', 'habit_wake_local': '07:00'}
+    real_baseline = entrained_baseline(profile, physiological_configuration())
+    # A non-indexable namespace exposing only the named EntrainedBaseline fields
+    # proves circadian_phase_offset_hours does not rely on positional indexing.
+    named_only = SimpleNamespace(
+        cbtmin_local_hour=real_baseline.cbtmin_local_hour,
+        orbit=real_baseline.orbit,
+    )
+    hour, x, xc = real_baseline.orbit[0]
+    instant = datetime(2000, 1, 1, tzinfo=UTC) + timedelta(hours=float(hour))
+    offset = circadian_phase_offset_hours(x, xc, instant, home_timezone='UTC', baseline=named_only)
+    assert abs(offset) < 1e-6
+
+
+# ---------------------------------------------------------------------------
+# Thread-safe orbit-index registry under concurrent pipeline lookups.
+# ---------------------------------------------------------------------------
+
+def test_orbit_index_registry_is_thread_safe():
+    """Concurrent batch orbit lookups never corrupt the cached index registry.
+
+    Threads interleave inserts of short-lived synthetic orbits (forcing dead
+    entry sweeps) with queries against one shared orbit; every result must
+    stay identical to a single-threaded run with zero exceptions.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    rng = np.random.default_rng(7)
+    count = 16
+    hours = np.arange(count) * (24.0 / count)
+    wobble = 0.05 * rng.standard_normal((count, 2))
+    shared_orbit = np.column_stack([hours, np.cos(hours) + wobble[:, 0],
+                                    np.sin(hours) + wobble[:, 1]])
+    probes = rng.normal(0.0, 0.6, size=(64, 2))
+    xs = probes[:, 0]
+    xcs = probes[:, 1]
+    expected = baseline_orbit_hours(xs, xcs, shared_orbit)
+    errors = []
+
+    def worker(seed):
+        local_rng = np.random.default_rng(seed)
+        try:
+            for _ in range(30):
+                wobble = 0.05 * local_rng.standard_normal((count, 2))
+                synth = np.column_stack([hours, np.cos(hours) + wobble[:, 0],
+                                         np.sin(hours) + wobble[:, 1]])
+                synth_result = baseline_orbit_hours(xs, xcs, synth)
+                assert np.all(np.isfinite(synth_result))
+                shared = baseline_orbit_hours(xs, xcs, shared_orbit)
+                assert np.array_equal(shared, expected)
+        except Exception as exc:  # collected and re-asserted on the main thread
+            errors.append(exc)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(worker, range(8)))
+    assert errors == []

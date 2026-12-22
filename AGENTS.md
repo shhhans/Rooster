@@ -32,4 +32,4 @@ Single-context layout (`GLOSSARY.md` and `docs/adr/` at repo root). See `docs/ag
 
 ### Testing standard
 
-Before adding, modifying, or reviewing any test, fixture, marker, or CI workflow, read `TESTING.md` and report the exact verification command and result in the PR.
+Before writing a spec (/to-spec), adding, modifying, or reviewing any test, fixture, marker, or CI workflow, read `TESTING.md` and report the exact verification command and result in the PR.
