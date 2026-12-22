@@ -534,6 +534,7 @@ def test_rows_before_first_dose_match_the_zero_dose_baseline_exactly():
 # 3. Zero-dose compatibility (bit-for-bit against the pre-dose build).
 # ---------------------------------------------------------------------------
 
+@pytest.mark.provenance_platform_bound
 def test_zero_dose_trace_matches_pre_dose_build():
     result = grid_run(START, END)
     last = result['trace'][-1]
@@ -565,6 +566,7 @@ def test_none_and_empty_doses_are_equivalent():
     assert any('identically zero' in item for item in none_run['assumptions'])
 
 
+@pytest.mark.provenance_platform_bound
 def test_integrated_component_path_zero_dose_golden():
     snap = {
         'now_utc': '2027-01-05T00:00:00Z', 'horizon_end_utc': '2027-01-05T06:00:00Z',
@@ -589,6 +591,7 @@ def test_integrated_component_path_zero_dose_golden():
     assert not any('melatonin_phase_shift_hours' in row for row in result['trace'])
 
 
+@pytest.mark.provenance_platform_bound
 def test_doses_outside_window_are_filtered_and_recorded():
     reference = grid_run(START, END)
     doses = [dose(START - timedelta(hours=1), 3.0), dose(END + timedelta(hours=2), 3.0)]

@@ -57,11 +57,19 @@ uv pip install --python D:/Environments/Miniforge/envs/205agent/python.exe pytes
   差异导致跨平台最后一位 ULP 不同）。断言与容差零改动，本机/冻结平台全量
   照常运行。
 - Linux CI 车道排除这类用例（`-m "... and not provenance_platform_bound"`），
-  当前共 10 项：`test_decoupling_baseline.py::test_frozen_case` 的 7 个
-  平台敏感参数、`test_melatonin_reference.py` 的
-  `test_synthesis_piecewise_and_boundary_semantics` 与
-  `test_fixture_files_are_complete_and_deterministic`、
-  `test_planning_melatonin_boundary.py::test_the_absent_diagnostic_leaves_the_legacy_evaluation_untouched`。
+  当前共 14 项（首轮 CI 失败 10 项 + 第二轮不同 runner CPU 下位级翻转的 4 项，
+  均在本机冻结工具链上全绿）：
+  - `test_decoupling_baseline.py::test_frozen_case` 的 7 个平台敏感参数
+    （`adapter_score_forecast`、`adapter_score_retrospective`、
+    `evaluate_forecast_ongoing_session`、`evaluate_forecast_scenarios`、
+    `evaluate_many`、`evaluate_retrospective`、`planning_candidates_order`）；
+  - `test_melatonin_reference.py`：`test_synthesis_piecewise_and_boundary_semantics`、
+    `test_fixture_files_are_complete_and_deterministic`；
+  - `test_planning_melatonin_boundary.py::test_the_absent_diagnostic_leaves_the_legacy_evaluation_untouched`；
+  - `test_melatonin_exogenous.py`：`test_zero_dose_trace_matches_pre_dose_build`、
+    `test_integrated_component_path_zero_dose_golden`、
+    `test_doses_outside_window_are_filtered_and_recorded`；
+  - `test_issue7_entrainment_perf.py::test_batch_baseline_orbit_hours_matches_scalar_on_all_adjacent_midpoints`。
 - 跨平台治理（平台无关 provenance 哈希 / fixture 重冻结）后续专项跟进：
   [shhhans/Rooster#35](https://github.com/shhhans/Rooster/issues/35)。
 
