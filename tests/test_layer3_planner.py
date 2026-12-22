@@ -1,0 +1,279 @@
+"""Layer 3 deterministic Pareto planner contract tests (top-level seam only)."""
+from datetime import datetime, timedelta, timezone
+import math
+
+import pytest
+
+from app.planner import PlannerResult, plan_sleep_schedules
+
+UTC = timezone.utc
+T0 = datetime(2027, 4, 6, 7, 0, tzinfo=UTC)
+
+
+def iso(value):
+    return value.isoformat().replace('+00:00', 'Z')
+
+
+def make_snapshot(*, horizon, extra_events=()):
+    """Synthetic habitual 23:00-07:00 sleeper with five nights of history."""
+    events = [{
+        'id': f'sleep-{i}', 'kind': 'sleep_actual',
+        'source': 'synthetic_observation',
+        'start_utc': iso(T0 - timedelta(hours=8 + 24 * i)),
+        'end_utc': iso(T0 - timedelta(hours=24 * i)),
+        'timezone': 'UTC',
+    } for i in range(5)]
+    events.append({
+        'id': 'env-home', 'kind': 'environment', 'location': 'home',
+        'timezone': 'UTC', 'availability': 'available', 'confirmed': True,
+        'start_utc': iso(T0 - timedelta(days=6)),
+        'end_utc': iso(T0 + timedelta(hours=horizon)),
+    })
+    events.extend(extra_events)
+    return {
+        'snapshot_id': 'planner-test-fixture', 'revision': 1,
+        'now_utc': iso(T0),
+        'horizon_end_utc': iso(T0 + timedelta(hours=horizon)),
+        'profile': {
+            'home_timezone': 'UTC', 'habit_bed_local': '23:00',
+            'habit_wake_local': '07:00', 'sleep_need_hours': 8,
+        },
+        'initial_state': {}, 'events': events,
+    }
+
+
+def duty(event_id, start_hours, end_hours):
+    return {'id': event_id, 'kind': 'duty',
+            'start_utc': iso(T0 + timedelta(hours=start_hours)),
+            'end_utc': iso(T0 + timedelta(hours=end_hours)),
+            'timezone': 'UTC'}
+
+
+def fixed_commitment(event_id, start_hours, end_hours):
+    return {'id': event_id, 'kind': 'commitment', 'locked': True,
+            'start_utc': iso(T0 + timedelta(hours=start_hours)),
+            'end_utc': iso(T0 + timedelta(hours=end_hours)),
+            'timezone': 'UTC'}
+
+
+def parse_interval(item):
+    start = datetime.fromisoformat(item['start_utc'].replace('Z', '+00:00'))
+    end = datetime.fromisoformat(item['end_utc'].replace('Z', '+00:00'))
+    return start, end
+
+
+def overlaps(a, b):
+    return max(a[0], b[0]) < min(a[1], b[1])
+
+
+MODULE_HORIZON = 48.0
+MODULE_EVENTS = (
+    duty('duty-1', 2, 10),
+    duty('duty-2', 26, 34),
+    fixed_commitment('fixed-1', 12, 14),
+)
+MODULE_KWARGS = dict(beam_width=4, refine_top_k=2, max_evaluated_candidates=4)
+
+
+@pytest.fixture(scope='module')
+def scenario():
+    return make_snapshot(horizon=MODULE_HORIZON, extra_events=MODULE_EVENTS)
+
+
+@pytest.fixture(scope='module')
+def solved(scenario):
+    return plan_sleep_schedules(
+        scenario, reference_time_utc=iso(T0), horizon_hours=MODULE_HORIZON,
+        **MODULE_KWARGS)
+
+
+def _oriented(report):
+    quality = report.waking_quality
+    return (
+        quality.w_eff,
+        report.recovery_curve.reserve_score[-1],
+        -report.circadian_alignment.mean_cpd_hours,
+        -(quality.habit_deviation_hours + quality.flexible_commitment_overlap_hours),
+    )
+
+
+def _dominates(a, b):
+    return all(x >= y for x, y in zip(a, b)) and any(x > y for x, y in zip(a, b))
+
+
+def _signature(candidate):
+    return tuple((block['start_utc'], block['end_utc']) for block in candidate.blocks)
+
+
+# ---------------------------------------------------------------------------
+# 1. Validity gate and zero intrusion into Duty / fixed Commitments
+# ---------------------------------------------------------------------------
+
+def test_every_returned_candidate_passes_validity_gate(scenario, solved):
+    assert isinstance(solved, PlannerResult)
+    assert solved.candidates
+    assert solved.stats.valid_candidates >= len(solved.candidates)
+    assert solved.stats.invalid_candidates == 0
+    # Stage 2 actually proposed and retained deterministic local improvements.
+    assert solved.stats.refinement_proposals > 0
+    assert solved.stats.refinement_accepted > 0
+
+    hard_spans = [parse_interval(event) for event in scenario['events']
+                  if event['kind'] in ('duty', 'flight')
+                  or (event['kind'] == 'commitment' and event.get('locked', True))]
+    horizon_start = T0
+    horizon_end = T0 + timedelta(hours=MODULE_HORIZON)
+    for candidate in solved.candidates:
+        assert candidate.report.validity_gate.passed is True
+        assert candidate.report.validity_gate.criteria['hard_constraints'] is True
+        assert candidate.report.validity_gate.failure_reasons == []
+        spans = [parse_interval(block) for block in candidate.blocks]
+        for span, block in zip(spans, candidate.blocks):
+            assert block['role'] == 'main'
+            assert horizon_start <= span[0] < span[1] <= horizon_end
+            for hard in hard_spans:
+                assert not overlaps(span, hard)
+        for index, first in enumerate(spans):
+            for second in spans[index + 1:]:
+                assert not overlaps(first, second)
+
+
+# ---------------------------------------------------------------------------
+# 2. Strict 4D Pareto frontier, Utopia Knee Point and named policy picks
+# ---------------------------------------------------------------------------
+
+def test_frontier_is_strictly_nondominated_and_matches_manual_policy_picks(solved):
+    candidates = solved.candidates
+    assert len(candidates) >= 2
+    vectors = [_oriented(candidate.report) for candidate in candidates]
+    for candidate, vector in zip(candidates, vectors):
+        assert candidate.metrics.objective_vector == pytest.approx(vector, abs=1e-12)
+    for i, a in enumerate(vectors):
+        for j, b in enumerate(vectors):
+            if i != j:
+                assert not _dominates(a, b)
+                assert not _dominates(b, a)
+
+    lower = [min(vector[d] for vector in vectors) for d in range(4)]
+    upper = [max(vector[d] for vector in vectors) for d in range(4)]
+    manual_normalized = [
+        tuple(1.0 if upper[d] <= lower[d] else (vector[d] - lower[d]) / (upper[d] - lower[d])
+              for d in range(4))
+        for vector in vectors
+    ]
+    manual_distances = [
+        math.sqrt(sum((1.0 - value) ** 2 for value in row))
+        for row in manual_normalized
+    ]
+    signatures = [_signature(candidate) for candidate in candidates]
+
+    for candidate, row, distance in zip(candidates, manual_normalized, manual_distances):
+        assert candidate.normalized_metrics == pytest.approx(row, abs=1e-12)
+        assert candidate.utopia_distance == pytest.approx(distance, abs=1e-12)
+
+    expected_balanced = min(range(len(candidates)), key=lambda index: (
+        manual_distances[index],
+    ) + tuple(-value for value in vectors[index]) + (signatures[index],))
+    assert solved.balanced is candidates[expected_balanced]
+    assert solved.balanced.utopia_distance == pytest.approx(
+        manual_distances[expected_balanced], abs=1e-12)
+
+    for attribute, dimension in (
+            ('waking_first', 0), ('recovery_first', 1), ('habit_aligned', 3)):
+        pick = getattr(solved, attribute)
+        assert pick is not None
+        expected_index = min(range(len(candidates)), key=lambda index: (
+            -vectors[index][dimension],
+        ) + tuple(-vectors[index][d] for d in range(4) if d != dimension)
+            + (signatures[index],))
+        assert pick is candidates[expected_index]
+        assert pick.objective_vector[dimension] == pytest.approx(
+            max(vector[dimension] for vector in vectors), abs=1e-12)
+    assert solved.policy_picks.balanced is solved.balanced
+    assert solved.frontier == solved.candidates
+
+
+# ---------------------------------------------------------------------------
+# 3. Determinism: identical inputs produce bit-identical schedules and picks
+# ---------------------------------------------------------------------------
+
+def test_identical_inputs_produce_identical_plans_and_picks(scenario, solved):
+    second = plan_sleep_schedules(
+        scenario, reference_time_utc=iso(T0), horizon_hours=MODULE_HORIZON,
+        **MODULE_KWARGS)
+    assert second.stats == solved.stats
+    assert [candidate.blocks for candidate in second.candidates] == [
+        candidate.blocks for candidate in solved.candidates]
+    assert [candidate.metrics for candidate in second.candidates] == [
+        candidate.metrics for candidate in solved.candidates]
+    assert [candidate.normalized_metrics for candidate in second.candidates] == [
+        candidate.normalized_metrics for candidate in solved.candidates]
+    assert [candidate.report.to_dict() for candidate in second.candidates] == [
+        candidate.report.to_dict() for candidate in solved.candidates]
+    for attribute in ('balanced', 'waking_first', 'recovery_first', 'habit_aligned'):
+        assert _signature(getattr(second, attribute)) == _signature(getattr(solved, attribute))
+
+
+# ---------------------------------------------------------------------------
+# 4. Degenerate and empty frontier boundaries
+# ---------------------------------------------------------------------------
+
+def test_single_point_frontier_normalizes_degenerate_dimensions_to_one():
+    snapshot = make_snapshot(horizon=24.0, extra_events=(duty('duty-1', 2, 10),))
+    result = plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(T0), horizon_hours=24.0,
+        beam_width=1, refine_top_k=1, refine_rounds=0, max_evaluated_candidates=1)
+    assert len(result.candidates) == 1
+    candidate = result.candidates[0]
+    assert candidate.report.validity_gate.passed is True
+    assert candidate.normalized_metrics == (1.0, 1.0, 1.0, 1.0)
+    assert candidate.utopia_distance == 0.0
+    assert result.balanced is candidate
+    assert result.waking_first is candidate
+    assert result.recovery_first is candidate
+    assert result.habit_aligned is candidate
+
+
+def test_infeasible_input_returns_clear_empty_frontier():
+    snapshot = make_snapshot(horizon=24.0, extra_events=(duty('duty-all-day', 0, 24),))
+    result = plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(T0), horizon_hours=24.0)
+    assert result.stats.free_window_count == 0
+    assert result.stats.evaluated_candidates == 0
+    assert result.candidates == ()
+    assert result.frontier == ()
+    assert result.balanced is None
+    assert result.waking_first is None
+    assert result.recovery_first is None
+    assert result.habit_aligned is None
+    assert result.policy_picks.balanced is None
+
+
+# ---------------------------------------------------------------------------
+# 5. Action-space reachability: solver can produce a legitimate shifted main sleep
+# ---------------------------------------------------------------------------
+
+def test_solver_reaches_legitimate_shifted_main_sleep():
+    # Duty 09:00-17:00 and a pre-dawn duty next day 05:00-07:00 force the main
+    # sleep opportunity into the earlier 17:00-05:00 free window.
+    snapshot = make_snapshot(
+        horizon=24.0,
+        extra_events=(duty('duty-day', 2, 10), duty('duty-pre-dawn', 22, 24)))
+    result = plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(T0), horizon_hours=24.0,
+        beam_width=2, refine_top_k=2, max_evaluated_candidates=4)
+    assert result.candidates
+    habitual_bed = T0 + timedelta(hours=16)       # 23:00 UTC
+    shifted_window_end = T0 + timedelta(hours=22)  # 05:00 UTC next duty
+    shifted = []
+    for candidate in result.candidates:
+        assert candidate.report.validity_gate.passed is True
+        for block in candidate.blocks:
+            start, end = parse_interval(block)
+            assert T0 + timedelta(hours=10) <= start < end <= shifted_window_end
+            if start < habitual_bed:
+                shifted.append(block)
+    assert shifted, 'solver should generate at least one shifted main-sleep block'
+    first = parse_interval(shifted[0])
+    assert first[0] == T0 + timedelta(hours=14)  # 21:00 UTC, two hours earlier
+    assert first[1] == shifted_window_end

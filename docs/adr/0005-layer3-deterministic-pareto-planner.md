@@ -1,0 +1,157 @@
+# Layer 3 deterministic physiological Pareto planner (`app/planner/`)
+
+Rooster's Layer 3 policy searches for a user's forward **Sleep Plan** inside
+the free space left by immovable **Duty** and fixed **Commitment**s, then hands
+each surviving candidate to the authoritative Layer 2 evaluator. It follows
+ADR-0001 (optimize off-duty wellbeing, not duty alertness) and ADR-0002
+(decouple physiology, outcome metrics, and policy): physiology equations stay
+in Layer 1, transparent per-dimension metrics and the strict **Validity** gate
+stay in Layer 2, and Layer 3 only searches and explains trade-offs.
+
+## Decision
+
+### 1. Hybrid split: deterministic physiological solver core + future semantic shell
+
+The scheduling core is a deterministic physiological solver. It owns the
+physical feasible-region search, Layer 2 **Validity** verification, and the
+multi-dimensional Pareto trade-off surface. A future LLM shell may sit on top
+of this core for natural-language intent parsing, plan explanation, and
+preference negotiation, but it must never guess sleep timings directly: every
+planning claim must come from this solver and its Layer 2 reports.
+
+### 2. Strict one-way dependency boundary and independent positive evaluation
+
+`app/planner/` imports only the public Layer 1 API (`app.sleep_model.api`)
+and the public Layer 2 facade (`app.evaluation`). It has zero imports or
+references to the retired legacy `app.planning/` package. The package exposes
+one top-level facade:
+
+```python
+plan_sleep_schedules(
+    timeline_snapshot,
+    *,
+    reference_time_utc,
+    horizon_hours=120.0,
+    physiology_config=None,
+    beam_width=6,
+    scan_step_minutes=30.0,
+    refine_top_k=3,
+    refine_rounds=2,
+    max_evaluated_candidates=8,
+    action_expanders=(),
+) -> PlannerResult
+```
+
+The solver never imports or calls `simulate_instinctive_schedule` and never
+seeds the **Instinctive Sleeper** into its candidate pool. Passive physiology
+is a separate offline **Baseline**, not a hidden solver fallback: future
+`rooster_eval` ablations must be able to measure honestly whether active
+physiological search beats passive scheduling on the same scenario.
+
+### 3. Three deterministic stages
+
+**Stage 1 — physics-pruned progressive beam search.** From
+`[reference_time_utc, reference_time_utc + horizon_hours]` subtract **Duty**
+(`duty` and `flight` events) and fixed **Commitment**s (locked commitments,
+locked by default) to obtain chronological free windows. Inside each free
+window, scan onsets on a 15–30 min grid using Layer 1 `advance_ump` along the
+waking branch, predict SOL with the Eq 2 latency equation, and admit only
+onsets with `SOL <= 30 min` that sit on the Eq 3 long-sleep side
+(`spontaneous duration > 6 h`, or open-ended when Eq 3 finds no termination
+within its 18 h search window). Feasible planned durations respect Eq 17,
+Eq 18, the NSF 85% adult sleep-efficiency bound (SOL deducted once), the
+main-sleep track (`> 40 min`), and the containing free window. Each window
+expands deterministic place/skip branches; prefixes are deduplicated and
+pruned with Pareto fronts over a three-dimensional local physiological proxy
+(recovery, alertness, **Habit** alignment), retaining dimension extremes and
+a normalized knee within the beam width. The action space is decoupled from
+the beam skeleton: a `WindowActionExpander` receives the physiological state
+at the window start and returns actions with the real post-sleep state at the
+window end. Slice 1 ships `MainSleepActionExpander`; Issue #59 can mount a
+joint causal **Strategic Nap** expander (`<= 40 min`) in the same window
+alongside main-sleep and skip branches without rewriting the beam search.
+
+**Stage 2 — deterministic local boundary refinement.** For the top K Stage 1
+terminal candidates, try one- and two-round coordinate shifts of block start
+and end boundaries by `±15 min` and `±30 min`. A move is retained only if the
+block stays inside its own free window, blocks remain non-overlapping, the
+plan stays inside the horizon, the cheap Layer 1 main-sleep validity screen
+still holds, and the plan strictly Pareto-improves (or equivalently improves
+without regressing any proxy dimension) its three-dimensional local proxy.
+Cumulative boundary displacement stays within `±30 min` of the Stage 1
+terminal.
+
+**Stage 3 — authoritative Layer 2 verification and 4D Pareto frontier.** Every
+deduplicated terminal candidate (capped deterministically by proxy Pareto
+diversity) is evaluated with the full Layer 2 `evaluate_sleep_plan`. Any
+candidate whose **Validity** gate does not report `passed == True` is
+discarded. From the valid reports extract four objective dimensions:
+
+| Dimension | Layer 2 field | Direction |
+|---|---|---|
+| **Off-Duty Waking Quality** | `report.waking_quality.w_eff` | maximize |
+| **Slow-Debt** recovery | endpoint **ReserveScore** `report.recovery_curve.reserve_score[-1]` | maximize |
+| internal-phase **CPD** | `report.circadian_alignment.mean_cpd_hours` | minimize |
+| **Habit** / flexible **Commitment** fit | `-(report.waking_quality.habit_deviation_hours + report.waking_quality.flexible_commitment_overlap_hours)` | maximize |
+
+The oriented 4D vectors (`W_eff`, `ReserveScore`, `-CPD`, `Habit/flexible fit`)
+form a strict Pareto non-dominated frontier: no returned candidate dominates
+another.
+
+### 4. Min-max normalized Utopia Knee Point, named policy points, and tie-breaking
+
+Zero black-box scalar weights are used. On the strict frontier each dimension
+is min-max normalized into `[0, 1]`; a zero-span (degenerate) dimension maps
+every frontier point to `1.0` rather than dividing by zero. The `balanced`
+policy point is the candidate with minimum exact Euclidean distance to the
+Utopia ideal point `(1, 1, 1, 1)` in that normalized space. Three named
+single-dimension extremes are also exposed: `waking_first`, `recovery_first`,
+and `habit_aligned`. Deterministic tie-breaking is explicit:
+
+- single-dimension extremes break ties by the remaining oriented dimensions in
+  the fixed order `(W_eff, ReserveScore, -CPD, Habit/flexible fit)`, then by
+  the lexicographically smaller canonical block signature
+  `((start_utc, end_utc), ...)`;
+- `balanced` breaks distance ties by the lexicographically larger oriented raw
+  4D vector, then by the lexicographically smaller canonical block signature.
+
+If no candidate passes the **Validity** gate (an extremely infeasible input),
+the result is a well-defined empty frontier with `None` policy points and
+solve statistics, never a crash. The Instinctive Sleeper is never injected to
+guarantee a non-empty result.
+
+### 5. Cliff robustness evolution: no magic margin constant in v1
+
+Version 1 does not hard-code any arbitrary **Cliff Margin** safety buffer.
+Stage 1 filters physically to the Eq 3 long-sleep side and Stage 2 verifies
+strict validity; the exact bifurcation boundary remains Layer 1's published
+physics. The principled future evolution is to replace the hard placeholder
+with an onset-time uncertainty treatment: integrate the probability
+distribution of actual sleep onset versus planned onset across the Eq 3
+termination boundary, so the expected hour of realized sleep varies smoothly
+across the cliff instead of imposing an arbitrary deterministic buffer. That
+roadmap belongs to a later slice; it is not silently approximated here.
+
+### 6. Determinism and performance boundary
+
+The solver is 100% deterministic: identical inputs produce bit-identical
+plans, metrics, frontier ordering, and named policy picks (no randomness, no
+set-order-dependent iteration, no wall-clock branches). Stage 1/2 use only
+cheap analytic Layer 1 advances; exhaustive Layer 2 evaluation is capped by
+`max_evaluated_candidates`. A 120 h synthetic scenario runs within the
+5–15 s local target.
+
+## Consequences
+
+- Every returned candidate carries its complete Layer 2 `SleepPlanReport`, so
+  the frontier and policy points are auditable against the same **Validity**
+  gate and outcome metrics used everywhere else.
+- **Strategic Nap** support (#59) plugs into the existing window action
+  expander contract; no beam or Pareto rewrite is needed. Independent offline
+  benchmarking against the **Instinctive Sleeper** and ablation wiring remain
+  in #60 (`rooster_eval`), not here.
+- This slice does not add production HTTP `/reactive/*` routes, an LLM shell,
+  or light/melatonin interventions.
+- Future scenario calibration, ablation, and preference negotiation can
+  inspect the invariant 4D Pareto surface without hidden scalar weights or
+  baseline seeding.
