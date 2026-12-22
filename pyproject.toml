@@ -1,15 +1,18 @@
 [tool.pytest.ini_options]
 # Test tiering: ``slow`` marks only heavyweight cases (baseline --durations
-# >= 20s: heavyweight end-to-end sandbox simulations such as the rooster_eval
-# mock ablation suite, minutes-scale numerical convergence sweeps such as
-# half-step 7-day rollouts, and heavyweight physiology literature
-# regressions). ``addopts`` here only enables ``--strict-markers``: no tier is
-# deselected by default, so slow tests are excluded solely via an explicit
-# marker filter such as ``-m "not slow"`` in fast lanes / CI, while the default
-# ``pytest tests`` run always includes every case. Markers never change
+# >= 30s single-process: heavyweight end-to-end sandbox simulations such as
+# the rooster_eval full-suite mock ablation E2E, minutes-scale numerical
+# convergence sweeps such as half-step 7-day rollouts, and heavyweight
+# physiology literature regressions; Issue #36 converged the marker set to
+# at most 5 such nodeids). ``addopts`` here only enables ``--strict-markers``: no tier is
+# deselected by default, so slow tests are filtered only via an explicit
+# marker filter such as ``-m "not slow"`` in optional local fast lanes, while
+# the CI single ``test`` job runs the full suite and only skips
+# ``provenance_platform_bound``; the default ``pytest tests`` run always
+# includes every case. Markers never change
 # assertions or numeric tolerances.
 markers = [
-    "slow: heavyweight test (heavyweight end-to-end sandbox simulation, minutes-scale numerical convergence, heavyweight physiology literature regression); excluded from fast lanes via -m \"not slow\"",
+    "slow: heavyweight test (>= 30s single-process: heavyweight end-to-end sandbox simulation, minutes-scale numerical convergence, heavyweight physiology literature regression; at most 5 such nodeids after #36); optional local fast-lane filter tag via -m \"not slow\" -- the CI single test job runs the full suite and only skips provenance_platform_bound",
     "provenance_platform_bound: bit-exact provenance / 1-ULP platform-bound test (frozen trace hashes and exact analytic fixtures reproduce only on the frozen Windows conda toolchain); assertions and tolerances unchanged, still executed locally, excluded from Linux CI lanes; tracked in shhhans/Rooster#35",
 ]
 # Fail loudly on unknown markers instead of silently treating a typo as a name.

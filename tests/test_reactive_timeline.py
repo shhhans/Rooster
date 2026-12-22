@@ -34,7 +34,6 @@ def test_sleep_overlap_returns_issue_without_retaining_edit():
 def test_user_sleep_cannot_be_edited_or_staged():
     from app.domain.timeline.proposals import ProposalConflict, create_proposal
     from app.planning.timeline_agent import _execute
-    import pytest
     service = TimelineService(':memory:')
     day = (datetime.now(timezone.utc) + timedelta(days=5)).date()
     generate_baseline(service.store, 'Eva', day, day, {'home_timezone': 'UTC', 'preferred_sleep_start_hour': 23, 'sleep_need_hours': 8})
@@ -129,7 +128,8 @@ def test_agent_edits_are_staged_and_approved_only_after_review():
     assert service.store.get_by_id(original.event_id).retired_in_txn == row['txn_id']
 
 
-def test_confirm_roster_generates_month_and_exposes_issues(tmp_path, monkeypatch):
+def test_confirm_roster_generates_month_and_exposes_issues(tmp_path, monkeypatch,
+                                                           stub_reactive_compute):
     monkeypatch.delenv('ARK_AGENT_API_KEY', raising=False)
     day = (datetime.now(timezone.utc) + timedelta(days=35)).date().replace(day=10)
     start = datetime.combine(day, datetime.min.time(), timezone.utc) + timedelta(hours=23, minutes=30)
@@ -233,8 +233,10 @@ def test_unavailable_model_does_not_resolve_physiological_issues(monkeypatch):
     assert {r['issue_key']: r['status'] for r in rows} == {'sleep_deficit': 'active', 'sleep_onset_pressure_low': 'active', 'hard_overlap': 'resolved'}
 
 
-@pytest.mark.slow
-def test_roster_to_agent_to_review_end_to_end(tmp_path, monkeypatch):
+def test_roster_to_agent_to_review_end_to_end(tmp_path, monkeypatch, stub_reactive_compute):
+    """Issue #36 A3: the roster->agent->review E2E keeps every rule engine real
+    (``check_plan`` / ``hard_overlap`` / soft feasibility) while only the
+    month-long physiological ODE computation is stubbed."""
     import json
     from app.planning import timeline_agent
     day = (datetime.now(timezone.utc) + timedelta(days=35)).date().replace(day=10)

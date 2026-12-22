@@ -235,7 +235,9 @@ def test_plain_provider_error_defaults_attempts_to_one():
     assert record.attempts == 1
 
 
-def test_live_runner_persists_attempts_in_trace_rounds(tmp_path, monkeypatch):
+def test_live_runner_persists_attempts_in_trace_rounds(tmp_path, monkeypatch, fast_ablation):
+    """Issue #36 A1: the live-mode trace/attempts contract runs on fake physics --
+    pipeline mechanics stay real, only the Layer 1/2 evaluation is doubled."""
     class StubLive:
         name = 'minimax'
         ready = True

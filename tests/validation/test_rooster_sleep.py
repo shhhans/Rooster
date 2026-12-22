@@ -95,18 +95,22 @@ def http_env(monkeypatch, tmp_path):
 
     Returns (RoosterClient, TestClient) so tests can ingest via the public sleep
     interfaces and then exercise the /timeline/sleep/events routes against the
-    same store.
+    same store. Both surfaces point at the SAME tmp_path database: the
+    invocation env (ROOSTER_TIMELINE_DB) and create_app(...) share
+    ``<tmp_path>/kernel.db`` (Issue #40: the two paths used to diverge, which
+    would make route writes invisible to the import surface).
     """
     monkeypatch.setenv("ROOSTER_IMPORT_PATH", "app.invocation")
     monkeypatch.setenv("ROOSTER_RESET_FN", "app.invocation.reset_isolated_db")
-    monkeypatch.setenv("ROOSTER_TIMELINE_DB", str(tmp_path / "kernel.db"))
+    shared_db = str(tmp_path / "kernel.db")
+    monkeypatch.setenv("ROOSTER_TIMELINE_DB", shared_db)
     import app.invocation as invocation
     invocation.reset_isolated_db()
     from app.main import create_app
     from fastapi.testclient import TestClient
 
     rc = SleepClient()
-    tc = TestClient(create_app(str(tmp_path / "timeline.db")), raise_server_exceptions=False)
+    tc = TestClient(create_app(shared_db), raise_server_exceptions=False)
     tc.__enter__()  # trigger app lifespan/startup so app.state.timeline_service is bound
     try:
         yield rc, tc

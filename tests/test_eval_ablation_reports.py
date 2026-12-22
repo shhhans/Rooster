@@ -188,8 +188,9 @@ def test_markdown_renders_all_six_views():
     assert 'instinctive@15min SOL' in markdown
 
 
-@pytest.mark.slow
-def test_report_builds_from_real_mock_bundle():
+def test_report_builds_from_real_mock_bundle(fast_ablation):
+    """Issue #36 A1: the real mock bundle runs on fake physics -- the report
+    schema/markdown contract is mechanical, not physiological."""
     bundle = run_ablation(RunConfig(mode='mock', samples=1, scenario_ids=(SCENARIO_A,)))
     report = build_report(bundle)
     assert report['schema_version'] == 'rooster-eval-ablation-report-v1'

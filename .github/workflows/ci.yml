@@ -28,7 +28,9 @@ jobs:
 
       - name: Install ruff (spec extracted from requirements-dev.txt)
         run: |
-          RUFF_SPEC=$(grep -E '^ruff[=<>!~ ]' requirements-dev.txt | head -n 1)
+          # -oE strips trailing comments/whitespace; `|| true` keeps the
+          # diagnostic `::error::` reachable under `set -eo pipefail` (#40).
+          RUFF_SPEC=$(grep -oE '^ruff[=<>!~ ][^[:space:]#]+' requirements-dev.txt | head -n 1 || true)
           if [ -z "$RUFF_SPEC" ]; then
             echo "::error::No ruff requirement line found in requirements-dev.txt"
             exit 1
@@ -39,76 +41,34 @@ jobs:
       - name: ruff check
         run: ruff check .
 
-  # Parallel fast lane: everything except heavyweight (slow) and
-  # provenance-platform-bound tests (bit-exact frozen provenance reproduces
-  # only on the frozen Windows conda toolchain; see shhhans/Rooster#35).
-  fast-test:
-    name: fast-test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -r requirements-dev.txt
-
-      - name: Run fast tests (pytest-xdist, worksteal)
-        env:
-          ROOSTER_IMPORT_PATH: app.invocation
-          ROOSTER_RESET_FN: app.invocation.reset_isolated_db
-        run: python -m pytest tests -n auto --dist worksteal -m "not slow and not provenance_platform_bound" --tb=short -q --durations=10
-
-  # Parallel slow lane: the 44 heavyweight (slow) tests on their own job.
-  # None of them is provenance-platform-bound, so this lane runs them all.
-  slow-test:
-    name: slow-test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -r requirements-dev.txt
-
-      - name: Run slow tests (pytest-xdist, worksteal)
-        env:
-          ROOSTER_IMPORT_PATH: app.invocation
-          ROOSTER_RESET_FN: app.invocation.reset_isolated_db
-        run: python -m pytest tests -n auto --dist worksteal -m "slow and not provenance_platform_bound" --tb=short -q --durations=10
-
   # Branch-protection aggregate check name is fixed: "test" (pytest).
-  # Lightweight aggregator over the two parallel lanes; fails if either
-  # upstream job did not succeed (also catches skips/cancellations).
+  # Single lane (Issue #36): the whole portable suite runs in one parallel
+  # pytest-xdist job. Mechanism tests run on the fake-physics seam
+  # (tests/helpers/fake_physics.py), so the few remaining @pytest.mark.slow
+  # scientific/E2E regressions fit inside the same run without a lane split.
+  # Excluded: provenance-platform-bound tests (bit-exact frozen provenance
+  # reproduces only on the frozen Windows conda toolchain; see #35).
   test:
     name: test
-    needs: [fast-test, slow-test]
-    if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Verify upstream lanes
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
         run: |
-          fast="${{ needs.fast-test.result }}"
-          slow="${{ needs.slow-test.result }}"
-          echo "fast-test=${fast} slow-test=${slow}"
-          if [ "${fast}" != "success" ] || [ "${slow}" != "success" ]; then
-            echo "::error::CI lanes failed: fast-test=${fast} slow-test=${slow}"
-            exit 1
-          fi
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run tests (pytest-xdist, worksteal, single lane)
+        env:
+          ROOSTER_IMPORT_PATH: app.invocation
+          ROOSTER_RESET_FN: app.invocation.reset_isolated_db
+        run: python -m pytest tests -n auto --dist worksteal -m "not provenance_platform_bound" --tb=short -q --durations=10
