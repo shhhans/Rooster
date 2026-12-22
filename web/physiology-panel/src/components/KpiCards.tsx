@@ -33,7 +33,7 @@ function kpiRows(t: TFunc, kpis: PanelKpis | null): Array<{ label: string, value
 }
 
 export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
-                           comparisonArmLabel, run, realizedKpis, t }: {
+                           comparisonArmLabel, run, realizedKpis, hasComparisonArm = true, t }: {
   baselineView: PanelView | null
   view: PanelView | null
   comparison: PanelComparison | null
@@ -42,6 +42,7 @@ export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
   run: PanelRun | undefined
   /** Realized Sensitivity KPIs, shown only while the overlay is on. */
   realizedKpis: RealizedKpis | null
+  hasComparisonArm?: boolean
   t: TFunc
 }) {
   const baselineKpis = baselineView?.kpis ?? null
@@ -74,7 +75,7 @@ export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
         ))}
       </div>
 
-      <div className="card kpi-card" data-testid="kpi-comparison">
+      {hasComparisonArm && <div className="card kpi-card" data-testid="kpi-comparison">
         <div className="kpi-card-head">
           <span className="arm-chip arm-comparison">{comparisonArmLabel}</span>
           {view && (
@@ -125,9 +126,9 @@ export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
-      <div className="card kpi-card kpi-delta" data-testid="kpi-delta">
+      {hasComparisonArm && <div className="card kpi-card kpi-delta" data-testid="kpi-delta">
         <div className="kpi-card-head">
           <span className="arm-chip arm-delta">{t('deltaCardTitle')}</span>
         </div>
@@ -151,7 +152,7 @@ export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
         ) : (
           <div className="kpi-line"><span className="kpi-value">—</span></div>
         )}
-      </div>
+      </div>}
     </section>
   )
 }

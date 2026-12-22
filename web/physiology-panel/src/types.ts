@@ -96,6 +96,7 @@ export interface CommitmentEvent {
 export interface SleepSpan {
   id: string
   role?: string | null
+  source?: string | null
   start_utc: string
   end_utc: string
   start_offset_hours: number

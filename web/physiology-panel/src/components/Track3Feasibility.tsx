@@ -61,8 +61,9 @@ export function Track3Feasibility({ panel, scenario, frame, tailOn, view, baseli
     tailOn ? gridMeta.tail_end_offset_hours : gridMeta.horizon_end_offset_hours)
   const crosshair = useCrosshair()
 
-  const range = viewGrid
-    ? visibleIndexRange(viewGrid, gridMeta, tailOn)
+  const referenceGrid = viewGrid ?? baselineGrid
+  const range = referenceGrid
+    ? visibleIndexRange(referenceGrid, gridMeta, tailOn)
     : { startIdx: 0, endIdx: -1 }
 
   // Adaptive Y maxima over every rendered grid (never clip real curves).
@@ -122,9 +123,9 @@ export function Track3Feasibility({ panel, scenario, frame, tailOn, view, baseli
 
   const legend = (
     <>
-      <CurveChip color={COLORS.comparison} label={t('curveSol')} on={curves.sol}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveSol')} on={curves.sol}
         onToggle={() => onCurve('sol')} testId="curve-toggle-sol" />
-      <CurveChip color={COLORS.comparison} label={t('curveSpont')} on={curves.spont}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveSpont')} on={curves.spont}
         onToggle={() => onCurve('spont')} testId="curve-toggle-spont" />
       {realizedGrid && <StaticLegendChip dashed label={t('legendRealized')} />}
       <StaticLegendChip dashed color={COLORS.optimal} label={t('threshold15')} />
@@ -143,7 +144,7 @@ export function Track3Feasibility({ panel, scenario, frame, tailOn, view, baseli
       scenario={scenario}
       frame={frame}
       tailOn={tailOn}
-      viewGrid={viewGrid}
+      viewGrid={referenceGrid}
       plotHeight={PLOT_HEIGHT}
       legend={legend}
       t={t}

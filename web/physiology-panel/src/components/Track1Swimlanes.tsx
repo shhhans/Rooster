@@ -147,9 +147,10 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
     { key: 'baseline', label: t('laneBaseline'), height: 36 },
     { key: 'comparison', label: t('laneComparison'), height: 36 },
   ].filter((lane) => (lane.key !== 'commitments' || scenario.commitments.length > 0)
-    && (lane.key !== 'baseline' || armFocus === 'both'))
+    && (lane.key !== 'baseline' || armFocus === 'both')
+    && (lane.key !== 'comparison' || view !== null))
 
-  const viewGrid = view ? panel.grids[view.grid_id] : null
+  const viewGrid = (view ?? baselineView) ? panel.grids[(view ?? baselineView)!.grid_id] : null
   const laneTop = (index: number) =>
     lanes.slice(0, index).reduce((sum, lane) => sum + lane.height + LANE_GAP, 0)
   const plotHeight = laneTop(lanes.length)
@@ -236,8 +237,8 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
         {armFocus === 'both' && (
           <LegendChip color={COLORS.baselineFill} label={t('legendSleepBaseline')} />
         )}
-        <LegendChip color={COLORS.comparisonFill} label={t('legendSleepComparison')} />
-        <LegendChip color={COLORS.comparisonFailFill} stroke={COLORS.comparisonFailStroke} label={t('legendSleepFail')} />
+        {view && <LegendChip color={COLORS.comparisonFill} label={t('legendSleepComparison')} />}
+        {view && <LegendChip color={COLORS.comparisonFailFill} stroke={COLORS.comparisonFailStroke} label={t('legendSleepFail')} />}
         <LegendChip color={COLORS.historyFill} label={t('legendHistory')} />
         {tailOn && <LegendChip color={COLORS.tailFill} label={t('legendTail')} />}
         <span className="legend-item"><span className="legend-line" /> {t('legendReference')}</span>
@@ -372,10 +373,12 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
             const width = (span.end_offset_hours - span.start_offset_hours) * pxPerHour
             return (
               <g key={span.id} data-testid={`actual-sleep-${index}`}
-                onMouseEnter={(event) => showHover(event, t('laneActualSleep'),
+                onMouseEnter={(event) => showHover(event,
+                  span.source === 'synthetic_pre_t0' ? 'Synthetic pre-t0 sleep' : t('laneActualSleep'),
                   [`${span.start_utc} → ${span.end_utc}`,
                     `${(span.end_offset_hours - span.start_offset_hours).toFixed(2)} h`])}
                 onMouseLeave={hideHover}>
+                <title>{span.source === 'synthetic_pre_t0' ? 'Synthetic pre-t0 sleep' : t('laneActualSleep')}</title>
                 <rect x={x(span.start_offset_hours) + 1} y={top + 3}
                   width={Math.max(width - 2, 3)} height={lanes[laneIndex].height - 6}
                   fill={COLORS.actualFill} stroke={COLORS.actualStroke} rx={4} />

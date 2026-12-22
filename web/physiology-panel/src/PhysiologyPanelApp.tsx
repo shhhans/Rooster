@@ -119,14 +119,13 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
 
   // Default arm: the first non-baseline comparison arm (baseline stays as the
   // fixed left KPI card).
+  const scenario = panel?.scenarios[Math.min(scenarioIndex, (panel?.scenarios.length ?? 1) - 1)]
   const comparisonArms = useMemo(() => {
     if (!panel) {
       return [] as string[]
     }
-    return Object.keys(panel.arms).filter((name) => panel.arms[name].role !== 'baseline')
-  }, [panel])
-
-  const activeArm = arm && comparisonArms.includes(arm) ? arm : comparisonArms[0] ?? ''
+    return Object.keys(panel.arms).filter((name) => panel.arms[name].role !== 'baseline' && scenario?.runs[name]?.length)
+  }, [panel, scenario])
 
   // Baseline arm is identified by its declared role (ADR-0004 §1), never by
   // a hardcoded arm-name string.
@@ -139,9 +138,10 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
   }, [panel])
   const baselineArmLabel = panel?.arms[baselineArm]?.label ?? 'Baseline'
 
-  const scenario = panel?.scenarios[Math.min(scenarioIndex, (panel?.scenarios.length ?? 1) - 1)]
+  const hasComparisonArm = comparisonArms.length > 0
+  const activeArm = hasComparisonArm ? (comparisonArms.includes(arm) ? arm : comparisonArms[0]) : baselineArm
   const run = scenario?.runs[activeArm]?.[Math.min(sampleIndex, (scenario?.runs[activeArm]?.length ?? 1) - 1)]
-  const view = resolveView(run, mode)
+  const view = hasComparisonArm ? resolveView(run, mode) : null
   const baselineRun = scenario?.runs[baselineArm]?.[Math.min(sampleIndex, (scenario?.runs[baselineArm]?.length ?? 1) - 1)]
   const baselineView = resolveView(baselineRun, 'effective')
 
@@ -154,9 +154,11 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
 
   // Realized Sensitivity overlay rides on the current view's realized grid
   // (present for effective passing plans only — honest availability).
-  const realizedAvailable = Boolean(view?.realized)
-  const realizedGrid = realizedOn && view?.realized
-    ? panel?.grids[view.realized.grid_id] ?? null
+  const selectedView = view ?? baselineView
+  const effectiveFocus = hasComparisonArm ? armFocus : 'both'
+  const realizedAvailable = Boolean(selectedView?.realized)
+  const realizedGrid = realizedOn && selectedView?.realized
+    ? panel?.grids[selectedView.realized.grid_id] ?? null
     : null
 
   if (error) {
@@ -191,15 +193,15 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
       <ControlBar
         arms={panel.arms}
         comparisonArms={comparisonArms}
-        arm={activeArm}
+        arm={hasComparisonArm ? activeArm : ''}
         onArm={setArm}
-        mode={mode}
+        mode={hasComparisonArm ? mode : 'effective'}
         onMode={setMode}
         frame={frame}
         onFrame={setFrame}
         tailOn={tailOn}
         onTail={setTailOn}
-        rawAvailable={Boolean(run?.raw) && run?.raw !== run?.effective}
+        rawAvailable={hasComparisonArm && Boolean(run?.raw) && run?.raw !== run?.effective}
         scenario={scenario}
         trackVisible={trackVisible}
         onTrack={onTrack}
@@ -214,7 +216,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
         <CrosshairDomainClamp maxIndex={tailOn ? null : panel.grid.horizon_end_index} />
         <div className="panel-body">
           <main className="panel-main">
-            {mode === 'raw' && run && !run.raw && (
+            {hasComparisonArm && mode === 'raw' && run && !run.raw && (
               <div className="panel-note" role="status">{t('noRawPlan')}</div>
             )}
             <KpiCards
@@ -225,6 +227,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
               comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
               run={run}
               realizedKpis={realizedOn ? view?.realized?.kpis ?? null : null}
+              hasComparisonArm={hasComparisonArm}
               t={t}
             />
             {trackVisible[1] && (
@@ -236,7 +239,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
                 mode={mode}
                 frame={frame}
                 tailOn={tailOn}
-                armFocus={armFocus}
+                armFocus={effectiveFocus}
                 t={t}
               />
             )}
@@ -251,7 +254,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
                 realizedGrid={realizedGrid}
                 curves={curves}
                 onCurve={onCurve}
-                armFocus={armFocus}
+                armFocus={effectiveFocus}
                 t={t}
               />
             )}
@@ -266,7 +269,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
                 realizedGrid={realizedGrid}
                 curves={curves}
                 onCurve={onCurve}
-                armFocus={armFocus}
+                armFocus={effectiveFocus}
                 t={t}
               />
             )}
@@ -281,7 +284,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
                 realizedGrid={realizedGrid}
                 curves={curves}
                 onCurve={onCurve}
-                armFocus={armFocus}
+                armFocus={effectiveFocus}
                 t={t}
               />
             )}
@@ -296,7 +299,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
                 realizedGrid={realizedGrid}
                 curves={curves}
                 onCurve={onCurve}
-                armFocus={armFocus}
+                armFocus={effectiveFocus}
                 t={t}
               />
             )}
@@ -309,12 +312,13 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
               tailOn={tailOn}
               baselineArmLabel={baselineArmLabel}
               comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
+              hasComparisonArm={hasComparisonArm}
               t={t}
             />
             <DiagnosticCards
               scenario={scenario}
-              view={view}
-              mode={mode}
+              view={selectedView}
+              mode={hasComparisonArm ? mode : 'effective'}
               comparison={view?.comparison ?? null}
               lang={lang}
               t={t}

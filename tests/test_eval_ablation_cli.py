@@ -137,15 +137,15 @@ def test_end_to_end_mock_full_suite(tmp_path):
     views = report['views']
     gate = views['gate_raw_pass_rate']
     assert gate['instinctive']['passed'] == 18
-    assert gate['vanilla_llm']['passed'] == 12
-    assert gate['vanilla_llm']['failure_kinds'] == {'gate_failure': 6}
-    assert gate['rooster_full']['passed'] == 18
+    assert gate['vanilla_llm']['passed'] == 10
+    assert gate['vanilla_llm']['failure_kinds'] == {'gate_failure': 8}
+    assert gate['rooster_full']['passed'] == 15
     fallback = views['full_suite_instinctive_fallback']
     assert all(row['denominator'] == 18 for row in fallback['arms'].values())
-    assert fallback['arms']['vanilla_llm']['fallback_used'] == 6
+    assert fallback['arms']['vanilla_llm']['fallback_used'] == 8
     assert set(fallback['instinctive_sensitivity']) == {'15', '30'}
     subset = views['common_valid_subset']
-    assert subset['n'] == 12                    # samples 0 and 2 of every scenario
+    assert subset['n'] == 10                    # samples 0 and 2 of scenarios A-E
     fragments = views['duty_adjacent_short_main_sleep_fragments']
     assert fragments['arms']['vanilla_llm']['total_fragments'] == 4
     markdown = (out / 'report.md').read_text(encoding='utf-8')

@@ -66,8 +66,9 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
   const stScale = makeYScale(PLOT_TOP_ST, PLOT_H_ST, ST_MIN, ST_MAX)
 
   const xFor = (i: number) => scale.x(offsetAt(gridMeta, i))
-  const { startIdx, endIdx } = viewGrid
-    ? visibleIndexRange(viewGrid, gridMeta, tailOn)
+  const referenceGrid = viewGrid ?? baselineGrid
+  const { startIdx, endIdx } = referenceGrid
+    ? visibleIndexRange(referenceGrid, gridMeta, tailOn)
     : { startIdx: 0, endIdx: -1 }
 
   /**
@@ -122,10 +123,10 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
   // grid whose P(t) crosses the 340 ms threshold (ADR-0004 hard boundary),
   // clipped to the planning horizon (offset_hours >= 0, ADR-0004 §5) so the
   // shading matches the KPI `>340 ms exceedance` accounting exactly.
-  const exceedRuns = viewGrid
+  const exceedRuns = referenceGrid
     ? runsWhere((i) => i >= gridMeta.reference_index
-        && viewGrid.state[i] === 'awake_off_duty'
-        && viewGrid.p_ms[i] !== null && (viewGrid.p_ms[i] as number) > 340,
+        && referenceGrid.state[i] === 'awake_off_duty'
+        && referenceGrid.p_ms[i] !== null && (referenceGrid.p_ms[i] as number) > 340,
         startIdx, endIdx)
     : []
 
@@ -151,14 +152,14 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
 
   const legend = (
     <>
-      <CurveChip color={COLORS.comparison} label={t('curveP')} on={curves.p}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveP')} on={curves.p}
         onToggle={() => onCurve('p')} testId="curve-toggle-p" />
-      <CurveChip color={COLORS.comparison} label={t('curveS')} on={curves.s}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveS')} on={curves.s}
         onToggle={() => onCurve('s')} testId="curve-toggle-s" />
-      <CurveChip color={COLORS.comparison} label={t('curveT')} on={curves.t}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveT')} on={curves.t}
         onToggle={() => onCurve('t')} testId="curve-toggle-t" dashed />
       {realizedGrid && <StaticLegendChip dashed label={t('legendRealized')} />}
-      <StaticLegendChip dashed color={COLORS.comparison}
+      <StaticLegendChip dashed color={view ? COLORS.comparison : COLORS.baseline}
         label={t('legendDutyDashed')} />
       <StaticLegendChip color={COLORS.exceed} label={t('legendExceed')} />
       <StaticLegendChip color={COLORS.baseline}
@@ -175,7 +176,7 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
       scenario={scenario}
       frame={frame}
       tailOn={tailOn}
-      viewGrid={viewGrid}
+      viewGrid={referenceGrid}
       plotHeight={PLOT_HEIGHT}
       dutyBand={{ top: PLOT_TOP_P, height: PLOT_H_P }}
       legend={legend}
