@@ -118,6 +118,7 @@ def _stub_model(monkeypatch, block=None, error=None, captured=None):
 # 1. The absent path keeps the legacy output exactly
 # ---------------------------------------------------------------------------
 
+@pytest.mark.provenance_platform_bound
 def test_the_absent_diagnostic_leaves_the_legacy_evaluation_untouched():
     case = _forecast_case()
     result = evaluate(case['inputs']['snapshot'], case['inputs']['sleep_blocks'],

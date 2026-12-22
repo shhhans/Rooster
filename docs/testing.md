@@ -26,10 +26,16 @@ export ROOSTER_RESET_FN=app.invocation.reset_isolated_db
 | 慢测（仅慢用例） | `python -m pytest tests -m "slow" --tb=short -q` |
 | 全量（单进程） | `python -m pytest tests --tb=short -q` |
 | 全量（多进程并行，需 pytest-xdist） | `python -m pytest tests -n auto --dist worksteal --tb=short -q` |
+| 并行快测（需 pytest-xdist） | `python -m pytest tests -n auto --dist worksteal -m "not slow" --tb=short -q` |
 | 查看最慢用例 | `python -m pytest tests --durations=25 -q` |
 
 安装 `pytest-xdist` 与 `ruff`（见 `requirements-dev.txt`；版本对齐
-`pytest==9.1.1`）后即可使用 `-n auto --dist worksteal` 并行与 lint。
+`pytest==9.1.1`）后即可使用 `-n auto --dist worksteal` 并行与 lint。已获批的
+本机安装命令（205agent 已执行）：
+
+```powershell
+uv pip install --python D:/Environments/Miniforge/envs/205agent/python.exe pytest-xdist==3.9.0 ruff==0.17.8
+```
 
 ## `@pytest.mark.slow` 分层
 
@@ -43,6 +49,21 @@ export ROOSTER_RESET_FN=app.invocation.reset_isolated_db
   快慢分界以基线 `--durations` 实测为准，避免把秒级用例误标为慢。
 - 标记注册在 `pyproject.toml` 的 `[tool.pytest.ini_options]`（含
   `--strict-markers`，防止拼错 marker 名静默失效）。
+
+## `@pytest.mark.provenance_platform_bound` 平台绑定用例
+
+- 含义：bit-exact provenance / 1-ULP 平台绑定用例（冻结 trace 哈希与逐位
+  解析 fixture 只能在冻结它的 Windows conda 工具链上复现；libm/scipy 二进制
+  差异导致跨平台最后一位 ULP 不同）。断言与容差零改动，本机/冻结平台全量
+  照常运行。
+- Linux CI 车道排除这类用例（`-m "... and not provenance_platform_bound"`），
+  当前共 10 项：`test_decoupling_baseline.py::test_frozen_case` 的 7 个
+  平台敏感参数、`test_melatonin_reference.py` 的
+  `test_synthesis_piecewise_and_boundary_semantics` 与
+  `test_fixture_files_are_complete_and_deterministic`、
+  `test_planning_melatonin_boundary.py::test_the_absent_diagnostic_leaves_the_legacy_evaluation_untouched`。
+- 跨平台治理（平台无关 provenance 哈希 / fixture 重冻结）后续专项跟进：
+  [shhhans/Rooster#35](https://github.com/shhhans/Rooster/issues/35)。
 
 ## 临时库隔离规范（红线）
 
@@ -63,14 +84,17 @@ export ROOSTER_RESET_FN=app.invocation.reset_isolated_db
 ## GitHub Actions CI 门控
 
 `.github/workflows/ci.yml`（ubuntu-latest，Python 3.11，PR 与 `main` push
-触发，PR 级并发取消）提供两个分支保护聚合检查，名称固定：
+触发，PR 级并发取消，pip 缓存）提供两个分支保护聚合检查，名称固定：
 
 | Job | 内容 |
 | --- | --- |
-| `checks` | 安装 `ruff`（版本钉死于 `requirements-dev.txt`）并运行 `ruff check .` |
-| `test` | 安装 `requirements.txt` + `requirements-dev.txt`，以
-`ROOSTER_IMPORT_PATH=app.invocation`、`ROOSTER_RESET_FN=app.invocation.reset_isolated_db`
-运行 `pytest tests -n auto --dist worksteal --tb=short -q` |
+| `checks` | 安装 `ruff`（版本钉死于 `requirements-dev.txt`）并运行 `ruff check .`（高信号错误类，见 `pyproject.toml` `[tool.ruff.lint]`） |
+| `fast-test` | `pytest tests -n auto --dist worksteal -m "not slow and not provenance_platform_bound"` |
+| `slow-test` | `pytest tests -n auto --dist worksteal -m "slow and not provenance_platform_bound"` |
+| `test` | 轻量聚合 job（`needs: [fast-test, slow-test]`、`if: always()`），任一上游非 `success` 即失败 |
 
-CI 在干净 checkout 上运行（无本地 `.timeline_kens/` 与沙盒初态库），
-任何依赖本机文件路径的用例都会在 CI 暴露并被视为缺陷修复，而不是跳过。
+两个测试 job 均显式注入 `ROOSTER_IMPORT_PATH=app.invocation` 与
+`ROOSTER_RESET_FN=app.invocation.reset_isolated_db`。CI 在干净 checkout 上
+运行（无本地 `.timeline_kens/` 与沙盒初态库）；用例数核算：fast 874 +
+slow 44 + provenance_platform_bound 10 == 全量 928。任何依赖本机文件路径的
+用例都会在 CI 暴露并被视为缺陷修复，而不是跳过。

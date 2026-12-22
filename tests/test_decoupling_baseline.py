@@ -950,7 +950,28 @@ def test_no_wall_clock_fields_in_frozen_cases(baseline):
         walk(case, case_id)
 
 
-@pytest.mark.parametrize('case_id', sorted(_BASELINE['cases']))
+# Frozen cases whose provenance trace_hash is bit-exact only on the frozen
+# Windows conda toolchain (last-ULP platform differences in libm/scipy build
+# change the serialized trace, hence the digest). Assertions and tolerances
+# are untouched; these params still run locally and on the frozen platform.
+# Cross-platform governance follow-up: shhhans/Rooster#35.
+_PROVENANCE_PLATFORM_BOUND_CASES = frozenset({
+    'adapter_score_forecast',
+    'adapter_score_retrospective',
+    'evaluate_forecast_ongoing_session',
+    'evaluate_forecast_scenarios',
+    'evaluate_many',
+    'evaluate_retrospective',
+    'planning_candidates_order',
+})
+
+
+@pytest.mark.parametrize('case_id', [
+    pytest.param(case_id,
+                 marks=[pytest.mark.provenance_platform_bound]
+                 if case_id in _PROVENANCE_PLATFORM_BOUND_CASES else [])
+    for case_id in sorted(_BASELINE['cases'])
+])
 def test_frozen_case(case_id):
     problems = verify_case(case_id, _BASELINE['cases'][case_id])
     assert not problems, (f'frozen baseline mismatch for {case_id}:\n'

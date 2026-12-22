@@ -8,6 +8,7 @@
 # case. Markers never change assertions or numeric tolerances.
 markers = [
     "slow: heavyweight test (heavyweight end-to-end sandbox simulation, minutes-scale numerical convergence, heavyweight physiology literature regression); excluded from fast lanes via -m \"not slow\"",
+    "provenance_platform_bound: bit-exact provenance / 1-ULP platform-bound test (frozen trace hashes and exact analytic fixtures reproduce only on the frozen Windows conda toolchain); assertions and tolerances unchanged, still executed locally, excluded from Linux CI lanes; tracked in shhhans/Rooster#35",
 ]
 # Fail loudly on unknown markers instead of silently treating a typo as a name.
 addopts = "--strict-markers"
