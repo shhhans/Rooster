@@ -11,7 +11,6 @@ from fastapi.responses import JSONResponse
 from app.api import sleep_router, timeline_router
 from app.api.roster_routes import router as roster_router
 from app.api.baseline_routes import router as baseline_router
-from app.api.reactive_routes import router as reactive_router
 from app.api.commute_routes import router as commute_router
 from app.services.timeline_service import TimelineService
 
@@ -20,13 +19,11 @@ def create_app(timeline_db_path: str | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.timeline_service = TimelineService(db_path=timeline_db_path)
-        with app.state.timeline_service.store.transaction() as conn:
-            conn.execute("UPDATE reactive_jobs SET status='failed', error='服务重启，任务已中断；可重新检查' WHERE status IN ('reviewing', 'queued', 'running')")
         async def realize_loop():
-            from app.services.sleep_realization import realize_and_refresh
+            from app.services.sleep_realization import realize_completed_sleep
             while True:
                 try:
-                    await asyncio.to_thread(realize_and_refresh, app.state.timeline_service.store)
+                    await asyncio.to_thread(realize_completed_sleep, app.state.timeline_service.store)
                 except Exception:
                     logging.getLogger(__name__).exception('Failed to realize completed sleep')
                 await asyncio.sleep(60)
@@ -59,7 +56,6 @@ def create_app(timeline_db_path: str | None = None) -> FastAPI:
     app.include_router(sleep_router)
     app.include_router(roster_router)
     app.include_router(baseline_router)
-    app.include_router(reactive_router)
     app.include_router(commute_router)
     @app.get("/healthz")
     def healthz():

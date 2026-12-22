@@ -6,8 +6,14 @@ from zoneinfo import ZoneInfo
 
 from app.domain.timeline.models import ScheduleEvent
 from app.roster_parser.normalize import AIRPORT_TIMEZONES
-from app.services.reactive_timeline import _parse
 from app.domain.timeline.sleep_track import _resolve_sleep_local
+
+
+def _parse(value):
+    result = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if result.tzinfo is None:
+        raise ValueError('an explicit UTC offset is required')
+    return result.astimezone(timezone.utc)
 
 
 def trim_commutes_for_actual_sleep(store, user_id, now=None):

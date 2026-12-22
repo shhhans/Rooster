@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -38,7 +38,6 @@ from app.domain.timeline.errors import (
 from app.domain.timeline.models import ScheduleEvent
 from app.domain.timeline.sleep_track import _resolve_sleep_local
 from app.services.timeline_service import TimelineService
-from app.services.reactive_trigger import queue_input_review
 
 
 router = APIRouter(prefix="/timeline/sleep", tags=["timeline-sleep"])
@@ -135,7 +134,7 @@ def _error_response(e: Exception) -> JSONResponse:
 
 
 @router.post("/events", response_model=Dict[str, Any])
-def ingest_event(req: SleepIngestRequest, background_tasks: BackgroundTasks, svc: TimelineService = Depends(_get_service)):
+def ingest_event(req: SleepIngestRequest, svc: TimelineService = Depends(_get_service)):
     try:
         with svc.store.transaction():
             revision = svc.store.get_input_revision(req.user_id) if isinstance(req.user_id, str) else None
@@ -145,7 +144,6 @@ def ingest_event(req: SleepIngestRequest, background_tasks: BackgroundTasks, svc
             if revision != svc.store.get_input_revision(e.user_id):
                 from app.services.commute import trim_commutes_for_actual_sleep
                 trim_commutes_for_actual_sleep(svc.store, e.user_id)
-                queue_input_review(svc.store, background_tasks, [e], 'actual_sleep_updated')
     except (
         InvalidInputError,
         UnknownTimezoneError,
@@ -159,7 +157,7 @@ def ingest_event(req: SleepIngestRequest, background_tasks: BackgroundTasks, svc
 
 @router.post("/events/{event_id}/correct", response_model=Dict[str, Any])
 def correct_event(
-    event_id: str, req: SleepCorrectRequest, background_tasks: BackgroundTasks, svc: TimelineService = Depends(_get_service)
+    event_id: str, req: SleepCorrectRequest, svc: TimelineService = Depends(_get_service)
 ):
     try:
         with svc.store.transaction():
@@ -170,7 +168,6 @@ def correct_event(
             if revision != svc.store.get_input_revision(e.user_id):
                 from app.services.commute import trim_commutes_for_actual_sleep
                 trim_commutes_for_actual_sleep(svc.store, e.user_id)
-                queue_input_review(svc.store, background_tasks, [old, e], 'actual_sleep_updated')
     except (
         InvalidInputError,
         UnknownTimezoneError,
@@ -184,7 +181,7 @@ def correct_event(
 
 @router.post("/events/{event_id}/retract", response_model=Dict[str, Any])
 def retract_event(
-    event_id: str, req: SleepRetractRequest, background_tasks: BackgroundTasks, svc: TimelineService = Depends(_get_service)
+    event_id: str, req: SleepRetractRequest, svc: TimelineService = Depends(_get_service)
 ):
     try:
         with svc.store.transaction():
@@ -194,7 +191,6 @@ def retract_event(
             if revision != svc.store.get_input_revision(e.user_id):
                 from app.services.commute import trim_commutes_for_actual_sleep
                 trim_commutes_for_actual_sleep(svc.store, e.user_id)
-                queue_input_review(svc.store, background_tasks, [old], 'actual_sleep_updated')
     except (InvalidInputError, EventNotFoundError) as exc:
         return _error_response(exc)
     return _event_dict(e)

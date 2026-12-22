@@ -84,10 +84,9 @@ def test_rolling_endpoint_returns_profile_required_without_writing(tmp_path):
         assert client.app.state.timeline_service.store.connection.execute('SELECT COUNT(*) FROM events').fetchone()[0] == 0
 
 
-def test_profile_can_backfill_confirmed_roster_month(tmp_path, monkeypatch):
+def test_profile_can_backfill_confirmed_roster_month(tmp_path):
     from fastapi.testclient import TestClient
     from app.main import create_app
-    monkeypatch.setattr('app.api.baseline_routes._refresh_baseline_issues', lambda *args: None)
     with TestClient(create_app(str(tmp_path / 'timeline.db'))) as client:
         result = client.post('/api/v1/roster/confirm', json={'user_id': 'Eva', 'file_sha256': 'e' * 64,
             'coverage_month': '2026-02', 'proposal': {'proposed_events': []}})

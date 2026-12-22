@@ -10,7 +10,7 @@ Every test declares one clear proving target. Budgets below are single-process p
 | Tier | Target | Proves | Must Keep Real | Constraints |
 | --- | --- | --- | --- | --- |
 | **Rule** | `≤ 100 ms` | Pure scheduling constraints, boundary logic, sorting, formatting | Real rule engine & domain invariants | Zero ODE, zero disk DB, zero network |
-| **Mechanism & API** | `≤ 1 s` | FastAPI routes, SQLite persistence, JSONL `fsync`/resume, locks, CLI flags, retry/concurrency | Real HTTP/SQLite/filesystem/thread paths | Zero real ODE solves in test bodies (use `fast_ablation` / `stub_reactive_compute` or an equivalent isolated seam), zero real LLM/network |
+| **Mechanism & API** | `≤ 1 s` | FastAPI routes, SQLite persistence, JSONL `fsync`/resume, locks, CLI flags, retry/concurrency | Real HTTP/SQLite/filesystem/thread paths | Zero real ODE solves in test bodies (use `fast_ablation` or an equivalent isolated seam), zero real LLM/network |
 | **Numeric & Integration** | `≤ 5 s` | Layer 1/2 model behavior and caller seams | Real solver on the shortest valid window | No redundant full-month or multi-scenario loops |
 | **Scientific Regression & E2E** | Baseline-tracked | Step-halving convergence, literature PRC, full multi-scenario ablation smoke | Full real ODE & real scenario fixtures (mock LLM proves orchestration only) | Never copy into mechanism tests |
 
@@ -21,16 +21,15 @@ Reuse shared test assets instead of building ad-hoc heavy snapshots or calling f
 | Need | Canonical Asset | Scope / Contract |
 | --- | --- | --- |
 | Routine API / non-transmeridian logic | `tests/fixtures/scenarios/steady_day.json` (24-48 h) | Minimal deterministic schedule; no cross-timezone overhead |
-| Overlap, gate failure, reactive review | `tests/fixtures/scenarios/night_duty_conflict.json` | Contains duty overlap & short-fragment boundaries |
+| Overlap and gate failure | `tests/fixtures/scenarios/night_duty_conflict.json` | Contains duty overlap & short-fragment boundaries |
 | Roster parser & HTTP route isolation | `tests/fixtures/scenarios/roster_minimal.json` | Lightweight synthetic roster input |
 | Full-fidelity physiological / E2E smoke | `rooster_eval/scenarios/` (Eva 120 h) | **Scientific regression & limited E2E smoke only** |
 | Ablation / CLI / resilience mechanics | `tests/conftest.py` `fast_ablation` (doubles in `tests/helpers/fake_physics.py`) | Deterministic ms-level evaluator & instinctive stub preserving real geometric `duty_overlap` gate semantics; locked by a parity test against the real gate across mock sample classes (`tests/test_fake_physics_parity.py`) |
-| Reactive timeline rules without monthly ODE | `tests/conftest.py` `stub_reactive_compute` (helper in `tests/helpers/stub_reactive_compute.py`) | Replaces only `reactive_review.compute`; keeps `review()` and `check_plan()` real |
 | Isolated DB / FastAPI app | `tests/conftest.py` `isolated_db` / `isolated_app` | Forces `tmp_path`; never touches default disk DB |
 
 ## 3. Hard Guardrails
 
-1. **No ODE tax in mechanism tests**: Tests proving persistence, resume, concurrency, CLI flags, HTTP routes, or rule checks must never run repeated real ODE solves in test bodies—use `fast_ablation` / `stub_reactive_compute` (or equivalent isolated seams / module-scoped read-only baseline). `fast_ablation` includes a **fail-fast solver guard** (`tests/test_ode_solver_guard.py`) that raises immediately if a mechanism test accidentally invokes the real Layer 1/2 ODE solver, plus a parity test against the real gate (`tests/test_fake_physics_parity.py`).
+1. **No ODE tax in mechanism tests**: Tests proving persistence, resume, concurrency, CLI flags, HTTP routes, or rule checks must never run repeated real ODE solves in test bodies—use `fast_ablation` (or equivalent isolated seams / module-scoped read-only baseline). `fast_ablation` includes a **fail-fast solver guard** (`tests/test_ode_solver_guard.py`) that raises immediately if a mechanism test accidentally invokes the real Layer 1/2 ODE solver, plus a parity test against the real gate (`tests/test_fake_physics_parity.py`).
 2. **Database & `pytest-xdist` isolation**:
    - Never read or write the real `kernel.db` or the frozen sandbox DB `evaluation-initial-2026-11.db`; sandbox runs copy to a temp path and point `ROOSTER_TIMELINE_DB` there. Never commit `.db` files or secrets (`MINIMAX_API_KEY`).
    - Every DB test uses `:memory:`, `create_app(str(tmp_path / "<any-name>.db"))`, or `monkeypatch.setenv("ROOSTER_TIMELINE_DB", str(tmp_path / "kernel.db"))` + `app.invocation.reset_isolated_db()`.

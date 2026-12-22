@@ -12,9 +12,7 @@ pytest-xdist worker) and publishes the canonical shared fixtures:
   ``tests/test_default_db_guard.py``.
 - shared fixtures: ``isolated_db`` / ``isolated_app`` (forced ``tmp_path``
   isolation), ``fast_ablation`` (deterministic fake Layer 1/2 physics +
-  fail-fast ODE solver guard; see ``tests/helpers/fake_physics.py``) and
-  ``stub_reactive_compute`` (reactive-review compute stub that keeps every
-  rule engine real; see ``tests/helpers/stub_reactive_compute.py``).
+  fail-fast ODE solver guard; see ``tests/helpers/fake_physics.py``).
 """
 import os
 import sqlite3
@@ -166,17 +164,3 @@ def fast_ablation():
         yield
     finally:
         seam_patch.undo()
-
-
-@pytest.fixture
-def stub_reactive_compute(monkeypatch):
-    """Stub ONLY the reactive-review ODE entry; rule engines stay real.
-
-    Replaces ``app.planning.reactive_review.compute`` with a minimal valid
-    model dict (real ``configuration()``, constant ``initial_state.S``) so
-    ``check_plan`` / ``check_sleep_feasibility`` / ``assess_soft_feasibility``
-    / ``check_sleep_deficit`` keep their real semantics.
-    """
-    from tests.helpers.stub_reactive_compute import activate_stub_reactive_compute
-    activate_stub_reactive_compute(monkeypatch)
-    yield

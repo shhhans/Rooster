@@ -1,8 +1,7 @@
 """Phase-2 joint validation — MELATONIN-EVALUATION-01.
 
-Validates the Lead-bound joint candidate (sleep-model's opt-in Breslow13
-melatonin component + planning's decoupled consumption) against the
-independent Phase-1 reference and the frozen decoupling baseline.
+Validates the Lead-bound sleep model's opt-in Breslow13 melatonin component
+against the independent Phase-1 reference.
 
 Identity discipline (M1/M3/M6 + Lead message 309):
 
@@ -15,9 +14,6 @@ Identity discipline (M1/M3/M6 + Lead message 309):
   ``app*``/``rooster_bench*`` are purged from ``sys.modules`` before the first
   candidate import, and per-module ``__file__`` binding assertions hold at the
   moment the comparisons run.
-* ``tests/test_decoupling_baseline.py`` and the frozen fixture are loaded from
-  the evaluation worktree by absolute path (never through ``sys.path`` search,
-  because the candidate ships its own ``tests`` package).
 * The Phase-1 reference module is loaded from its absolute path strictly as the
   independent comparison side — it is never treated as (or named like) the
   candidate, and the joint module contains no import of it (AST-checked).
@@ -28,9 +24,7 @@ J3 reachable suppression-guard behaviour; J4 analytic clearance with a=0 through
 the declared experiment channel; J5 nonnegativity/validity shape and total
 integration failure; J6 units/UTC/grid/input validation; J7 checkpoint
 continuity and identity rejection; J8 oral-zero and dose rejection; J9
-opt-in/default-off against the frozen baseline; J10 planner diagnostic enabled;
-J11 planner diagnostic disabled; J12 no duplicated physiology or policy matrix;
-J13 no saliva, no DLMO, no quality claim.
+opt-in/default-off; J10 integrated model output; J13 no saliva or DLMO claim.
 
 Run (conda ``205agent``, repo root as cwd)::
 
@@ -100,26 +94,16 @@ JOINT_CASES = (
     ('J8', 'oral_zero_and_dose_rejection', '3 (cases 3/6)',
      'H3 identically zero on every endogenous path; oral-dose events rejected; an '
      'external H3=0 checkpoint is accepted and the oral compartment dropped'),
-    ('J9', 'opt_in_default_off_frozen_baseline', '4',
-     'candidate legacy evaluate/adapter.score/plan vs the frozen decoupling-baseline '
-     'expectations through the M1-bound harness; omitted/None selection resolves to '
-     'the original five components and melatonin stays excluded'),
-    ('J10', 'planner_diagnostic_enabled', '5',
-     'an actual call to the candidate public model (counting wrapper); envelope with '
-     'selection echo, versions, window fields; per-interval plasma_pM {min,mean,max} in '
+    ('J9', 'opt_in_default_off', '4',
+     'default selection excludes melatonin and explicit selection includes it'),
+    ('J10', 'integrated_melatonin_output', '5',
+     'an actual call to the candidate public model (counting wrapper); '
+     'versions, window fields and per-interval plasma_pM {min,mean,max} in '
      'pM recomputed from the trace; SynOn/SynOff crossings with direction and '
      'definition; trajectory kinetics vs the independent reference integration'),
-    ('J11', 'planner_diagnostic_disabled', '5',
-     'crossings keys removed when the opt-in is off (no synthesized empty list); '
-     'explicit-selection required; plan() output carries no diagnostic keys'),
-    ('J12', 'no_duplicated_physiology_or_policy_matrix', '5',
-     'source scan of app/planning/** for transcribed model constants; import-boundary '
-     'check (no Breslow13 implementation import, no app.sleep_model internals other '
-     'than the public api); scanned module list recorded'),
     ('J13', 'no_saliva_no_dlmo_no_quality_claim', 'contract limits',
      'no saliva key and no DLMO key anywhere in the candidate outputs; the not-a-DLMO '
-     'statements present in assumptions, deviations and the planning notes; no '
-     'ranking-quality claim'),
+     'statements present in assumptions and deviations'),
 )
 
 
@@ -312,14 +296,10 @@ def load_candidate_modules(manifest):
     import app.sleep_model.melatonin as melatonin_module
     import app.sleep_model.api as api_module
     import app.sleep_model.experiments as experiments_module
-    import app.planning.engine as engine_module
-    import app.planning.melatonin_diagnostics as diagnostics_module
     modules = {
         'app.sleep_model.melatonin': melatonin_module,
         'app.sleep_model.api': api_module,
         'app.sleep_model.experiments': experiments_module,
-        'app.planning.engine': engine_module,
-        'app.planning.melatonin_diagnostics': diagnostics_module,
     }
     for name, module in modules.items():
         module_file = Path(module.__file__).resolve()
@@ -361,17 +341,12 @@ def candidate():
     worktree = Path(manifest['worktree']).resolve()
     modules = load_candidate_modules(manifest)
     binding_assertions(modules, worktree)
-    baseline = _load_module_from_evaluation('tests/test_decoupling_baseline.py',
-                                            'candidate_frozen_baseline_check')
     # Re-verify immediately before the comparisons run.
     verify_candidate_identity(resolve_manifest_path(), resolve_snapshot_path())
     return SimpleNamespace(worktree=worktree, manifest=manifest,
                            melatonin=modules['app.sleep_model.melatonin'],
                            api=modules['app.sleep_model.api'],
-                           experiments=modules['app.sleep_model.experiments'],
-                           engine=modules['app.planning.engine'],
-                           diagnostics=modules['app.planning.melatonin_diagnostics'],
-                           baseline=baseline, frozen=baseline._load_fixture())
+                           experiments=modules['app.sleep_model.experiments'])
 
 
 # ---------------------------------------------------------------------------
@@ -917,36 +892,27 @@ def test_J8_oral_zero_and_dose_rejection(candidate):
     assert any('H3' in item and 'identically zero' in item for item in result['assumptions'])
 
 
-def test_J9_opt_in_default_off_frozen_baseline(candidate):
-    """The frozen decoupling baseline holds against the candidate; opt-in is explicit."""
-    baseline, frozen = candidate.baseline, candidate.frozen
-    schema_problems = baseline._schema_problems(frozen)
-    assert not schema_problems, schema_problems
-    failures = []
-    for case_id in sorted(frozen['cases']):
-        case_problems = baseline.verify_case(case_id, frozen['cases'][case_id])
-        if case_problems:
-            failures.append((case_id, case_problems[:5]))
-    assert not failures, f'frozen baseline mismatches against the candidate: {failures}'
+def test_J9_opt_in_default_off(candidate):
+    """Melatonin selection is explicit and defaults to off."""
     api = candidate.api
     requested, resolved = api.resolve_components(None)
     assert requested == sorted(requested)
-    assert set(resolved) == {'pressure', 'circadian', 'inertia', 'burden', 'metrics'}
+    assert set(resolved) == {'pressure', 'circadian', 'inertia'}
     assert 'melatonin' not in resolved
     start, end = '2027-06-01T00:00:00Z', '2027-06-01T02:00:00Z'
     snapshot = _minimal_snapshot(start, end)
     default_result = api.compute(snapshot, components=None)
     assert 'melatonin' not in default_result
     assert set(default_result['components']['resolved']) == {
-        'pressure', 'circadian', 'inertia', 'burden', 'metrics'}
+        'pressure', 'circadian', 'inertia'}
     opt_in = api.compute(snapshot, components=['melatonin'])
     assert 'melatonin' in opt_in['components']['resolved']
     assert 'melatonin' in opt_in
 
 
-def test_J10_planner_diagnostic_enabled(candidate, monkeypatch):
-    """The enabled selection actually calls the public model and propagates its answer."""
-    diagnostics, api = candidate.diagnostics, candidate.api
+def test_J10_integrated_melatonin_output(candidate, monkeypatch):
+    """The public model exposes summaries, crossings and reference-matched kinetics."""
+    api = candidate.api
     start, middle, end = '2027-06-01T00:00:00Z', '2027-06-01T06:00:00Z', '2027-06-01T12:00:00Z'
     # The observed-light event pins the window to 0 lux so the integrated
     # melatonin run is dark and directly comparable with the reference
@@ -962,24 +928,19 @@ def test_J10_planner_diagnostic_enabled(candidate, monkeypatch):
         return original_compute(*args, **kwargs)
 
     monkeypatch.setattr(api, 'compute', counting_compute)
-    envelope = diagnostics.run(snapshot, melatonin_summaries=requests, melatonin_crossings=True)
+    result = api.compute(snapshot, components=['melatonin'], melatonin_summaries=requests, melatonin_crossings=True)
     assert len(calls) == 1
     assert calls[0]['components'] == ['melatonin']
     assert calls[0]['melatonin_summaries'] == requests
     assert calls[0]['melatonin_crossings'] is True
-    assert envelope['diagnostic'] == 'melatonin'
-    assert envelope['selection'] == {'melatonin_summaries': requests, 'melatonin_crossings': True}
-    assert envelope['crossings_requested'] is True
-    assert envelope['api_version'] and envelope['model_version']
-    assert envelope['mode'] == 'forecast'
-    assert envelope['knowledge_cutoff_utc'] == start
-    assert envelope['evaluation_start_utc'] == start and envelope['evaluation_end_utc'] == end
-    block = envelope['melatonin']
-    # The melatonin component carries its own model identity (the envelope
-    # propagates the compute-level model version; the two are deliberately
-    # different version domains and both must be present).
+    assert result['api_version'] and result['model_version']
+    assert result['mode'] == 'forecast'
+    assert result['knowledge_cutoff_utc'] == start
+    assert result['evaluation_start_utc'] == start and result['evaluation_end_utc'] == end
+    block = result['melatonin']
+    # The component and compute-level model versions identify different domains.
     assert block['model_version'] == candidate.melatonin.MELATONIN_MODEL_VERSION
-    assert envelope['model_version']
+    assert result['model_version']
     assert 'melatonin_config_hash' in block['provenance']
     assert block['provenance']['source']['manifest_sha256'] == \
         'd2635b34eebe9a8e4c59383f10413a452544a4405df6fcc8e3190aa4e7977435'
@@ -1002,7 +963,7 @@ def test_J10_planner_diagnostic_enabled(candidate, monkeypatch):
     # From the pinned initial phase (-2.964 rad) the orbit enters the synthesis
     # window (~4 h in) and leaves it again (~10.7 h in), so a 12 h window must
     # contain exactly one SynOn and one SynOff.
-    crossings = envelope.get('trajectory_crossings') or []
+    crossings = block.get('crossings') or []
     kinds = [record['kind'] for record in crossings]
     assert kinds.count('SynOn') == 1 and kinds.count('SynOff') == 1, \
         f'unexpected crossing sequence: {kinds}'
@@ -1029,93 +990,6 @@ def test_J10_planner_diagnostic_enabled(candidate, monkeypatch):
                 f'{key} at {row["elapsed_hours"]}h: candidate {row[key]!r} vs reference {float(state[index])!r}'
 
 
-def test_J11_planner_diagnostic_disabled(candidate):
-    """With the opt-in off, no crossings field exists anywhere; plan() is untouched."""
-    diagnostics, engine = candidate.diagnostics, candidate.engine
-    start, middle, end = '2027-06-01T00:00:00Z', '2027-06-01T03:00:00Z', '2027-06-01T06:00:00Z'
-    snapshot = _minimal_snapshot(start, end)
-    requests = [{'id': 'interval-a', 'start_utc': start, 'end_utc': middle}]
-    envelope = diagnostics.run(snapshot, melatonin_summaries=requests, melatonin_crossings=False)
-    assert envelope['crossings_requested'] is False
-    assert 'crossings' not in envelope['melatonin']
-    assert 'trajectory_crossings' not in envelope
-    for summary in envelope['melatonin']['summaries']:
-        assert 'crossings' not in summary
-    assert envelope['melatonin']['summaries'][0]['id'] == 'interval-a'
-    assert envelope['melatonin']['summaries'][0]['plasma_pM']['max'] >= \
-        envelope['melatonin']['summaries'][0]['plasma_pM']['min']
-    # The explicit selection is mandatory; nothing is auto-derived.
-    with pytest.raises(ValueError, match='explicit melatonin_summaries'):
-        diagnostics.run(snapshot, melatonin_summaries=[])
-    with pytest.raises(ValueError, match='explicit melatonin_summaries'):
-        diagnostics.run(snapshot)
-    # plan() carries no diagnostic keys at all (the frozen baseline pins its content).
-    plan_result = engine.plan(_planning_snapshot())
-    assert not any('melatonin' in str(key).lower() for key in plan_result)
-
-
-def _planning_snapshot():
-    """Small deterministic planning snapshot (same shape as the frozen baseline cases)."""
-    now, horizon = '2027-06-01T06:00:00Z', '2027-06-02T06:00:00Z'
-    return {'now_utc': now, 'horizon_end_utc': horizon, 'revision': 12,
-            'profile': {'home_timezone': 'Asia/Tokyo', 'sleep_need_hours': 8,
-                        'preferred_sleep_start_hour': 22},
-            'initial_state': {},
-            'events': [
-                {'id': 'env-home', 'kind': 'environment', 'start_utc': now,
-                 'end_utc': '2027-06-03T06:00:00Z', 'timezone': 'Asia/Tokyo',
-                 'location': 'home', 'availability': 'available', 'confirmed': True},
-                {'id': 'sleep-1', 'kind': 'sleep_actual', 'source': 'synthetic_observation',
-                 'start_utc': '2027-05-31T13:00:00Z', 'end_utc': '2027-05-31T21:00:00Z',
-                 'timezone': 'Asia/Tokyo'},
-                {'id': 'duty-1', 'kind': 'duty', 'start_utc': '2027-06-01T22:00:00Z',
-                 'end_utc': '2027-06-02T02:00:00Z', 'timezone': 'Asia/Tokyo'}],
-            'scheduling_policy': {'maximum_wake_hours': 20.0, 'minimum_sleep_minutes': 90}}
-
-
-def test_J12_no_duplicated_physiology_or_policy_matrix(candidate):
-    """app/planning/** transcribes no model constant and imports no model internals."""
-    worktree = candidate.worktree
-    planning_dir = worktree / 'app' / 'planning'
-    scanned = sorted(path.relative_to(worktree).as_posix()
-                     for path in planning_dir.rglob('*.py'))
-    assert scanned, 'no planning modules found to scan'
-    forbidden_fragments = ('1.0422', '3.75192', 'Mmax', 'Hsat', 'betaIP', 'betaCP',
-                           'betaAP', 'H1_threshold', '1 - exp(-delta')
-    for relative in scanned:
-        text = (worktree / relative).read_text(encoding='utf-8')
-        for fragment in forbidden_fragments:
-            assert fragment not in text, \
-                f'{relative} duplicates the model constant {fragment!r}'
-        tree = ast.parse(text)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module]
-            else:
-                continue
-            for name in names:
-                # The Breslow13 implementation module is the strict boundary: the
-                # planning side may use the public api module and the documented
-                # lazy legacy bridges (e.g. app.sleep_model.contracts for the
-                # frozen adapter version constants), but never the melatonin
-                # implementation.
-                assert not name.startswith('app.sleep_model.melatonin'), \
-                    f'{relative} imports the Breslow13 implementation module: {name}'
-    # The only allowed model surface is the public api module, used by the adapter.
-    adapter_text = (worktree / 'app' / 'planning' / 'melatonin_diagnostics.py').read_text(
-        encoding='utf-8')
-    assert 'from app.sleep_model import api' in adapter_text
-    # No physiological policy matrix: no required/soft/hard policy structure.
-    for relative in scanned:
-        text = (worktree / relative).read_text(encoding='utf-8')
-        for fragment in ("'required'", '"required"', "'soft':", '"soft":',
-                         "'hard':", '"hard":'):
-            assert fragment not in text, f'{relative} looks like a physiological policy matrix'
-    print('scanned planning modules: ' + ', '.join(scanned))
-
-
 def test_J13_no_saliva_no_dlmo_no_quality_claim(candidate):
     """No saliva or DLMO key anywhere; the not-a-DLMO statements are present."""
     mel = candidate.melatonin
@@ -1129,14 +1003,6 @@ def test_J13_no_saliva_no_dlmo_no_quality_claim(candidate):
     assert not violations, f'forbidden output keys: {violations}'
     assert any('not a measured DLMO' in item for item in result['assumptions'])
     assert any('no biological validation' in item for item in result['provenance']['deviations'])
-    snapshot = _minimal_snapshot(start, end)
-    envelope = candidate.diagnostics.run(snapshot, melatonin_summaries=[
-        {'id': 'interval-a', 'start_utc': start, 'end_utc': end}], melatonin_crossings=True)
-    envelope_violations = _forbidden_key_violations(envelope, ('saliva', 'dlmo'))
-    assert not envelope_violations, f'forbidden envelope keys: {envelope_violations}'
-    assert any('not a measured DLMO' in note for note in envelope['notes'])
-    assert any('no physiological policy' in note for note in envelope['notes'])
-    assert any('planning-quality claim' in note for note in envelope['notes'])
 
 
 def main(argv=None):

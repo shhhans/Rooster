@@ -10,9 +10,9 @@ import hashlib
 import json
 import uuid
 import calendar
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Any
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, Request
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from zoneinfo import ZoneInfo
@@ -22,7 +22,6 @@ from app.roster_parser.normalize import build_user_text, normalize_preview, pars
 from app.roster_parser.provider import MiniMaxClient, ProviderConfig
 from app.roster_parser.rendering import CONTENT_TYPE_JPEG, CONTENT_TYPE_PDF, CONTENT_TYPE_PNG, RosterLimits, enforce_upload_limit, render_pdf_pages, sniff_content_type
 from app.domain.timeline.baseline import generate_baseline
-from app.services.reactive_timeline import queue_review, run_queued_review
 router = APIRouter()
 
 def _default_provider_factory() -> MiniMaxClient:
@@ -45,7 +44,7 @@ def _generate_month_baseline(store, body):
         return {'status': 'profile_required', 'created': 0}
 
 @router.post('/api/v1/roster/confirm')
-def confirm_roster(body: RosterConfirmation, request: Request, background_tasks: BackgroundTasks):
+def confirm_roster(body: RosterConfirmation, request: Request):
     """Persist the complete confirmed preview and its complete timeline events."""
     service = request.app.state.timeline_service
     proposal = body.proposal
@@ -62,8 +61,6 @@ def confirm_roster(body: RosterConfirmation, request: Request, background_tasks:
             result = json.loads(existing['result_json'])
             if body.profile:
                 result['baseline'] = _generate_month_baseline(service.store, body)
-                if result['baseline']['created'] or result['baseline'].get('profile_changed'):
-                    _queue_month_review(background_tasks, service.store, body)
             return result
         confirmation_id = str(uuid.uuid4())
         imported, pending = [], []
@@ -89,21 +86,8 @@ def confirm_roster(body: RosterConfirmation, request: Request, background_tasks:
         from app.services.commute import sync_commutes
         row = conn.execute('SELECT profile_json FROM sleep_profiles WHERE user_id=?', (body.user_id,)).fetchone()
         result['commute'] = sync_commutes(service.store, body.user_id, json.loads(row[0]) if row else {})
-        if result['baseline']['status'] == 'generated':
-            _queue_month_review(background_tasks, service.store, body)
-        from datetime import datetime, timezone
         conn.execute('INSERT INTO roster_confirmations VALUES (?, ?, ?, ?, ?, ?, ?)', (confirmation_id, body.user_id, file_hash, body.coverage_month, encoded, json.dumps(result, ensure_ascii=False), datetime.now(timezone.utc).isoformat()))
         return result
-
-def _queue_month_review(tasks, store, body):
-    year, month = map(int, body.coverage_month.split('-'))
-    first = date(year, month, 1)
-    last = date(year, month, calendar.monthrange(year, month)[1]) + timedelta(days=1)
-    zone = ZoneInfo(body.profile['home_timezone'])
-    job_id = queue_review(store, body.user_id,
-                          datetime.combine(first, time(), zone).astimezone(timezone.utc),
-                          datetime.combine(last, time(), zone).astimezone(timezone.utc))
-    tasks.add_task(run_queued_review, store, job_id)
 
 @router.get('/api/v1/roster/confirmations')
 def list_confirmations(request: Request, user_id: str):

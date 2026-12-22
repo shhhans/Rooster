@@ -286,50 +286,7 @@ builder behind both soft surfaces; field semantics:
 
 - `app/sleep_model/sleep_forecast.py::sleep_expectation` -- one planned block
   (subset above, no `alertness_ms`).
-- `app/planning/sleep_feasibility.py::assess_soft_feasibility` -- ordered
-  proposals; the UMP kernel replays observed sleep history from the well-rested
-  prior (4-day lookback, or a caller-supplied `initial_state` at the anchor)
-  and advances through the same wake gaps and planned windows as the hard
-  checks. Each proposal is evaluated in its own local frame (its `timezone`,
-  else `home_timezone`); `phase_offset_hours` is the anchor-level delta_phi,
-  `proposal_phase_offsets` overrides per proposal (mapping over exactly the
-  proposal ids, or a sequence aligned with them). Raises `ValueError` on the
-  same ordering violations as `check_sleep_feasibility`.
-
-### 7.3 Soft advisories and review consumption
-
-`assess_soft_feasibility` grades the continuous metrics into structured
-advisories (`soft_issues`) and a composite status (`soft_status`: 'ok' or
-'risk'), with documented flagging thresholds
-(`SOFT_LATENCY_RESISTED_MINUTES = 15`, `SOFT_TRUNCATION_HOURS = 1.0`,
-`SOFT_CLIFF_MARGIN_HOURS = 1.0`):
-
-- `soft_onset_latency` -- predicted SOL in the resisted band
-  (wake-maintenance-zone onset risk);
-- `soft_truncation_deficit` -- natural-sleep truncation beyond 1 h;
-- `soft_cliff_margin` -- planned onset on the short-nap side within 1 h of the
-  short-nap/long-sleep bifurcation boundary (state-dependent; ~18:25 local for
-  the rested 7 h persona, 15:00-17:00 for the published V12 sleep-deprived
-  anchor state).
-
-`app/planning/reactive_review.py::review` computes the soft layer in its own
-guarded block (a soft-layer `ValueError` reports
-`result['soft_feasibility_unavailable']` and never truncates the legacy hard
-report or flips `feasible`) and really consumes it: the result carries
-`result['soft_feasibility']` (per-proposal rows with oscillator-matched
-`delta_phi` -- each proposal's offset comes from the trajectory row closest to
-its own start, in its own frame; the anchor-level offset from the row closest
-to the anchor) plus the top-level `result['soft_advisories']` risk hints that
-ride into the agent's issue-review summary. The legacy verdict, issues,
-thresholds and metrics are untouched; when the model itself is unavailable the
-soft block is absent, exactly like before.
-
-The hard-threshold report (`sleep_onset_pressure_low`,
-`sleep_maintenance_pressure_low`, thresholds, checks) is unchanged: Model A
-(DBB84/BA99 pipeline) and Model B (PR07) remain fully callable as comparison
-selections (`kernel='dbb84'/'ba99'/'pr07'`, `compare_models`,
-`dbb84_feasibility`, `pr07_feasibility`); the UMP kernel is the Route 1
-default Layer 1 main kernel exposed through `app/sleep_model/literature.py`.
+Model A (DBB84/BA99) and Model B (PR07) remain available as comparison kernels; UMP is the default Layer 1 kernel.
 
 ## 8. Verification
 
