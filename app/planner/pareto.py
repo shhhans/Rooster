@@ -65,13 +65,17 @@ def extract_frontier(evaluated: Sequence[EvaluatedPlan]) -> List[EvaluatedPlan]:
     return frontier
 
 
-def min_max_normalize(objectives: Sequence[Tuple[float, ...]]) -> List[Tuple[float, ...]]:
-    """Min-max normalize into ``[0, 1]^4``; zero-span dimensions map to 1.0."""
+def min_max_normalize(objectives: Sequence[Tuple[float, ...]],
+                      *, lower: Sequence[float] | None = None,
+                      upper: Sequence[float] | None = None) -> List[Tuple[float, ...]]:
+    """Min-max normalize into ``[0, 1]^n``; zero-span dimensions map to 1.0."""
     if not objectives:
         return []
     dimensions = len(objectives[0])
-    lower = [min(values[d] for values in objectives) for d in range(dimensions)]
-    upper = [max(values[d] for values in objectives) for d in range(dimensions)]
+    if lower is None:
+        lower = tuple(min(values[d] for values in objectives) for d in range(dimensions))
+    if upper is None:
+        upper = tuple(max(values[d] for values in objectives) for d in range(dimensions))
     normalized = []
     for values in objectives:
         row = []

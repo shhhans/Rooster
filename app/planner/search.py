@@ -3,8 +3,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Sequence, Tuple
 
-from .context import PlacedSleep, PlannerContext
 from .actions import WindowActionExpander
+from .context import PlacedSleep, PlannerContext
+from .pareto import dominates, min_max_normalize
 
 
 @dataclass(frozen=True)
@@ -27,21 +28,6 @@ def blocks_signature(blocks: Sequence[PlacedSleep]) -> Tuple[Tuple[datetime, dat
                  for block in sorted(blocks, key=lambda item: (item.start, item.end)))
 
 
-def _dominates(a: Tuple[float, ...], b: Tuple[float, ...]) -> bool:
-    return all(x >= y for x, y in zip(a, b)) and any(x > y for x, y in zip(a, b))
-
-
-def _normalized_vector(vector: Sequence[float], lower: Sequence[float],
-                       upper: Sequence[float]) -> Tuple[float, ...]:
-    result = []
-    for value, lo, hi in zip(vector, lower, upper):
-        if hi <= lo:
-            result.append(1.0)
-        else:
-            result.append((value - lo) / (hi - lo))
-    return tuple(result)
-
-
 def diversity_order(items: Sequence[Tuple[Tuple[datetime, datetime, str], Tuple[float, ...]]]
                     ) -> List[Tuple[Tuple[datetime, datetime, str], Tuple[float, ...]]]:
     """Deterministic order: dimension extrema, normalized knee, then canonical."""
@@ -54,16 +40,17 @@ def diversity_order(items: Sequence[Tuple[Tuple[datetime, datetime, str], Tuple[
                    key=lambda item: (-item[1][dimension], item[0]))
         if best not in chosen:
             chosen.append(best)
-    lower = [min(item[1][d] for item in ordered_by_sig)
-             for d in range(len(ordered_by_sig[0][1]))]
-    upper = [max(item[1][d] for item in ordered_by_sig)
-             for d in range(len(ordered_by_sig[0][1]))]
-    knee = min(ordered_by_sig, key=lambda item: (
-        sum((1.0 - value) ** 2
-            for value in _normalized_vector(item[1], lower, upper)),
-        item[0]))
-    if knee not in chosen:
-        chosen.append(knee)
+    lower = tuple(min(item[1][d] for item in ordered_by_sig)
+                  for d in range(len(ordered_by_sig[0][1])))
+    upper = tuple(max(item[1][d] for item in ordered_by_sig)
+                  for d in range(len(ordered_by_sig[0][1])))
+    normalized = min_max_normalize([item[1] for item in ordered_by_sig],
+                                   lower=lower, upper=upper)
+    knee = min(range(len(ordered_by_sig)), key=lambda index: (
+        sum((1.0 - value) ** 2 for value in normalized[index]),
+        ordered_by_sig[index][0]))
+    if ordered_by_sig[knee] not in chosen:
+        chosen.append(ordered_by_sig[knee])
     for item in ordered_by_sig:
         if item not in chosen:
             chosen.append(item)
@@ -85,7 +72,7 @@ def select_pareto_diverse(items: Sequence[Tuple[Tuple[datetime, datetime, str],
     selected: List[Tuple[Tuple[datetime, datetime, str], Tuple[float, ...]]] = []
     while remaining and len(selected) < width:
         front = [item for item in remaining
-                 if not any(_dominates(other[1], item[1])
+                 if not any(dominates(other[1], item[1])
                             for other in remaining if other is not item)]
         for item in diversity_order(front):
             if len(selected) >= width:
@@ -121,6 +108,7 @@ def run_beam_search(context: PlannerContext, expanders: Sequence[WindowActionExp
         for state in beam:
             gap_hours = (window_start - state.cursor).total_seconds() / 3600.0
             state_at_window = context.advance_awake(state.physiology, gap_hours)
+            phase_track = context.phase_track_for(state.blocks, window_end)
             # Skip branch: stay awake through the whole free window.
             skip_state = context.advance_awake(state_at_window, window_hours)
             skip_proxy = context.proxy_scores(
@@ -130,10 +118,11 @@ def run_beam_search(context: PlannerContext, expanders: Sequence[WindowActionExp
                 proxy=skip_proxy))
             for expander in expanders:
                 for action in expander.expand(context, state_at_window,
-                                              (window_start, window_end)):
-                    if action.block is None:
+                                              (window_start, window_end),
+                                              phase_track):
+                    if not action.blocks:
                         continue
-                    blocks = state.blocks + (action.block,)
+                    blocks = state.blocks + tuple(action.blocks)
                     proxy = context.proxy_scores(blocks, state=action.end_state,
                                                  until=window_end)
                     expanded.append(BeamState(

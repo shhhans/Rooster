@@ -108,13 +108,30 @@ def plan_sleep_schedules(
     beam_output = run_beam_search(context, expanders, beam_width=beam_width)
 
     # Stage 2: deterministic local boundary refinement of top K terminals.
+    stage1_candidates: List[Tuple[PlacedSleep, ...]] = []
+    seen_stage1 = set()
+    for state in beam_output.terminals:
+        signature = blocks_signature(state.blocks)
+        if signature not in seen_stage1:
+            seen_stage1.add(signature)
+            stage1_candidates.append(tuple(sorted(state.blocks,
+                                                  key=lambda item: (item.start, item.end))))
     targets = select_refinement_targets(beam_output.terminals, refine_top_k)
     refinement = refine_candidates(context, targets, rounds=refine_rounds)
-    original_signatures = {blocks_signature(target.blocks) for target in targets}
+    stage1_signatures = {blocks_signature(blocks) for blocks in stage1_candidates}
+
+    # Keep every deduplicated Stage 1 terminal plus any Stage 2 variants.
+    candidate_pool: List[Tuple[PlacedSleep, ...]] = []
+    seen_pool = set()
+    for blocks in list(stage1_candidates) + list(refinement.candidates):
+        signature = blocks_signature(blocks)
+        if signature not in seen_pool:
+            seen_pool.add(signature)
+            candidate_pool.append(blocks)
 
     # Stage 3: authoritative Layer 2 verification + Pareto/Utopia selection.
     selected_blocks = _select_for_evaluation(
-        context, refinement.candidates, max_evaluated_candidates)
+        context, candidate_pool, max_evaluated_candidates)
     evaluated: List[EvaluatedPlan] = []
     invalid = 0
     for blocks in selected_blocks:
@@ -127,7 +144,7 @@ def plan_sleep_schedules(
         if report.validity_gate.passed is not True:
             invalid += 1
             continue
-        source = 'stage1' if blocks_signature(blocks) in original_signatures else 'refined'
+        source = 'stage1' if blocks_signature(blocks) in stage1_signatures else 'refined'
         evaluated.append(EvaluatedPlan(
             blocks=block_dicts, report=report,
             metrics=metrics_from_report(report), source=source))
@@ -156,11 +173,13 @@ def plan_sleep_schedules(
     stats = PlannerStats(
         free_window_count=len(context.free_windows),
         stage1_expanded_count=beam_output.expanded_count,
-        stage1_terminal_count=beam_output.terminal_count,
+        stage1_terminal_count=len(stage1_candidates),
         refinement_proposals=refinement.proposals,
         refinement_accepted=refinement.accepted,
-        deduplicated_candidates=len(refinement.candidates),
+        refined_candidate_count=refinement.accepted,
+        deduplicated_candidates=len(candidate_pool),
         evaluated_candidates=len(selected_blocks),
+        stage3_truncated_count=max(0, len(candidate_pool) - len(selected_blocks)),
         invalid_candidates=invalid,
         valid_candidates=len(evaluated),
         frontier_size=len(candidates),

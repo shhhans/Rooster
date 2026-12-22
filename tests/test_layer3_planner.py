@@ -1,6 +1,7 @@
 """Layer 3 deterministic Pareto planner contract tests (top-level seam only)."""
 from datetime import datetime, timedelta, timezone
 import math
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -54,6 +55,56 @@ def fixed_commitment(event_id, start_hours, end_hours):
             'start_utc': iso(T0 + timedelta(hours=start_hours)),
             'end_utc': iso(T0 + timedelta(hours=end_hours)),
             'timezone': 'UTC'}
+
+
+def make_travel_snapshot(*, horizon=72.0):
+    """Multi-day New York sleeper with an environment shift to London."""
+    travel_t0 = datetime(2027, 1, 14, 12, 0, tzinfo=UTC)  # 07:00 EST
+    zone = ZoneInfo('America/New_York')
+    events = []
+    for index in range(5):
+        end_local = datetime(2027, 1, 14, 7, 0, tzinfo=zone) - timedelta(days=index)
+        start_local = end_local - timedelta(hours=8)
+        events.append({
+            'id': f'sleep-{index}', 'kind': 'sleep_actual',
+            'source': 'synthetic_observation',
+            'start_utc': iso(start_local), 'end_utc': iso(end_local),
+            'timezone': 'America/New_York',
+        })
+    events.append({
+        'id': 'env-home', 'kind': 'environment', 'location': 'home',
+        'timezone': 'America/New_York', 'availability': 'available',
+        'confirmed': True, 'start_utc': iso(travel_t0 - timedelta(days=6)),
+        'end_utc': iso(travel_t0 + timedelta(hours=24)),
+    })
+    events.append({
+        'id': 'env-travel', 'kind': 'environment', 'location': 'hotel',
+        'timezone': 'Europe/London', 'availability': 'available',
+        'confirmed': True, 'start_utc': iso(travel_t0 + timedelta(hours=24)),
+        'end_utc': iso(travel_t0 + timedelta(hours=horizon)),
+    })
+    for day in range((int(horizon) + 23) // 24):
+        duty_start = (datetime(2027, 1, 14, tzinfo=zone)
+                      + timedelta(days=day)).replace(hour=9)
+        duty_end = duty_start + timedelta(hours=8)
+        if duty_start < travel_t0 + timedelta(hours=horizon):
+            events.append({
+                'id': f'duty-{day}', 'kind': 'duty',
+                'start_utc': iso(duty_start), 'end_utc': iso(duty_end),
+                'timezone': 'America/New_York',
+            })
+    snapshot = {
+        'snapshot_id': 'planner-travel-fixture', 'revision': 1,
+        'now_utc': iso(travel_t0),
+        'horizon_end_utc': iso(travel_t0 + timedelta(hours=horizon)),
+        'profile': {
+            'home_timezone': 'America/New_York',
+            'habit_bed_local': '23:00', 'habit_wake_local': '07:00',
+            'sleep_need_hours': 8,
+        },
+        'initial_state': {}, 'events': events,
+    }
+    return snapshot, travel_t0
 
 
 def parse_interval(item):
@@ -274,6 +325,55 @@ def test_solver_reaches_legitimate_shifted_main_sleep():
             if start < habitual_bed:
                 shifted.append(block)
     assert shifted, 'solver should generate at least one shifted main-sleep block'
-    first = parse_interval(shifted[0])
-    assert first[0] == T0 + timedelta(hours=14)  # 21:00 UTC, two hours earlier
-    assert first[1] == shifted_window_end
+    for block in shifted:
+        start, end = parse_interval(block)
+        # Behavior: the main sleep is materially earlier than the 23:00 habit
+        # and still finishes before the pre-dawn duty; exact clock times are
+        # free to improve as the solver changes.
+        assert start <= habitual_bed - timedelta(hours=1)
+        assert end <= shifted_window_end
+
+
+def test_refine_top_k_zero_keeps_deduplicated_stage1_terminals(scenario):
+    result = plan_sleep_schedules(
+        scenario, reference_time_utc=iso(T0), horizon_hours=MODULE_HORIZON,
+        beam_width=4, refine_top_k=0, refine_rounds=2,
+        max_evaluated_candidates=4)
+    assert result.stats.stage1_terminal_count > 0
+    assert result.stats.refinement_proposals == 0
+    assert result.stats.refinement_accepted == 0
+    assert result.stats.evaluated_candidates > 0
+    assert result.stats.invalid_candidates == 0
+    assert result.candidates
+    assert all(candidate.report.validity_gate.passed is True
+               for candidate in result.candidates)
+    assert all(candidate.source == 'stage1' for candidate in result.candidates)
+    assert result.balanced is not None
+    assert result.waking_first is not None
+    assert result.recovery_first is not None
+    assert result.habit_aligned is not None
+
+
+# ---------------------------------------------------------------------------
+# 6. Multi-day transmeridian phase trajectory alignment
+# ---------------------------------------------------------------------------
+
+def test_multiday_transmeridian_candidates_pass_phase_aligned_validation():
+    horizon = 72.0
+    snapshot, travel_t0 = make_travel_snapshot(horizon=horizon)
+    result = plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(travel_t0), horizon_hours=horizon,
+        beam_width=3, refine_top_k=2, refine_rounds=1,
+        max_evaluated_candidates=4)
+    assert result.stats.evaluated_candidates >= 3
+    assert result.stats.valid_candidates == result.stats.evaluated_candidates
+    assert result.stats.invalid_candidates == 0
+    assert result.candidates
+    # Multi-day plans carry several main-sleep blocks across the timezone shift.
+    assert max(len(candidate.blocks) for candidate in result.candidates) >= 3
+    for candidate in result.candidates:
+        assert candidate.report.validity_gate.passed is True
+        diagnostics = candidate.report.per_block_diagnostics
+        assert len(diagnostics) == len(candidate.blocks)
+        assert all(block.passed and block.track == 'main_sleep'
+                   for block in diagnostics)

@@ -1,11 +1,14 @@
-"""Planning context: free windows, baseline phase sampling and local proxies.
+"""Planning context: free windows, candidate phase tracks and local proxies.
 
-Stage 1 uses the public Layer 1 APIs (``advance_ump``, Eq 2 SOL, Eq 3
-duration) and a single baseline ``api.compute`` trace for the initial
-physiological state and phase-offset sampling. The baseline trace is a
-planning approximation only; Stage 3 re-evaluates every surviving candidate
-through the authoritative Layer 2 ``evaluate_sleep_plan`` facade.
+Stage 1/2 evaluate candidate onsets with the public Layer 1 APIs
+(``advance_ump``, Eq 2 SOL, Eq 3 duration). The circadian phase offset
+``delta_phi`` is read from the real Layer 1 trajectory of the candidate's
+already-placed sleep blocks (via the public ``api.compute`` facade), not from
+an all-awake reference trace, so sleep-gated darkness during earlier planned
+sleeps is reflected before each onset. Stage 3 re-evaluates every surviving
+candidate through the authoritative Layer 2 ``evaluate_sleep_plan`` facade.
 """
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 import math
@@ -99,11 +102,68 @@ class PlacedSleep:
 
 @dataclass(frozen=True)
 class WindowAction:
-    """One action emitted by a window action expander."""
+    """One action emitted by a window action expander.
+
+    ``blocks`` is empty for a skip action, one element for a main-sleep
+    placement, and may carry multiple ordered blocks for future composite
+    actions (for example #59 joint **Strategic Nap** + main sleep). The
+    expander advances the physiological state through every supplied block in
+    order before returning ``end_state`` at the window end.
+    """
 
     kind: str
-    block: Optional[PlacedSleep]
+    blocks: Tuple[PlacedSleep, ...]
     end_state: Tuple[float, float]
+
+
+class PhaseTrack:
+    """Layer 1 ``delta_phi`` time series addressed by real row timestamps."""
+
+    def __init__(self, times: Sequence[datetime], offsets: Sequence[float]):
+        if len(times) != len(offsets) or not times:
+            raise ValueError('phase track requires aligned non-empty samples')
+        self.times = tuple(times)
+        self.offsets = tuple(float(value) for value in offsets)
+
+    @classmethod
+    def from_trace(cls, trace: Sequence[Dict[str, Any]]) -> 'PhaseTrack':
+        times: List[datetime] = []
+        offsets: List[float] = []
+        for row in trace:
+            instant = parse_instant(row['time_utc'])
+            value = row.get('ump_phase_offset_hours')
+            if value is None:
+                value = 0.0
+            if times and instant <= times[-1]:
+                if instant == times[-1]:
+                    offsets[-1] = float(value)
+                continue
+            times.append(instant)
+            offsets.append(float(value))
+        if not times:
+            raise ValueError('phase track trace is empty')
+        return cls(times, offsets)
+
+    def offset_at(self, instant: datetime) -> float:
+        """Interpolate ``delta_phi`` at ``instant`` on the real row timestamps."""
+        instant = parse_instant(instant)
+        if instant <= self.times[0]:
+            return self.offsets[0]
+        if instant >= self.times[-1]:
+            return self.offsets[-1]
+        index = bisect_left(self.times, instant)
+        if self.times[index] == instant:
+            return self.offsets[index]
+        left_time = self.times[index - 1]
+        right_time = self.times[index]
+        left_value = self.offsets[index - 1]
+        right_value = self.offsets[index]
+        fraction = ((instant - left_time).total_seconds()
+                    / (right_time - left_time).total_seconds())
+        # Shortest wrapped arc between adjacent samples (delta_phi is mod 24 h).
+        delta = ((right_value - left_value + 12.0) % 24.0) - 12.0
+        value = left_value + delta * fraction
+        return ((value + 12.0) % 24.0) - 12.0
 
 
 class PlannerContext:
@@ -129,8 +189,10 @@ class PlannerContext:
         self.profile = profile
         self.home_timezone = profile.get('home_timezone', 'UTC')
         self.physiology_config = physiology_config
+        self._phase_cache: Dict[Tuple[Tuple[datetime, datetime, str], ...],
+                                Tuple[datetime, PhaseTrack]] = {}
         self._build_free_windows()
-        self._build_baseline_trace()
+        self._build_reference_trace()
         self._habit_spans = self._build_habit_spans()
 
     # ------------------------------------------------------------------
@@ -142,7 +204,7 @@ class PlannerContext:
         for event in events:
             kind = event.get('kind')
             is_fixed_commitment = (kind == 'commitment'
-                                   and event.get('locked', True) is not False)
+                                   and bool(event.get('locked', True)))
             if kind not in DUTY_EVENT_KINDS and not is_fixed_commitment:
                 continue
             start, end = parse_interval(event)
@@ -168,31 +230,62 @@ class PlannerContext:
         return None
 
     # ------------------------------------------------------------------
-    # Baseline Layer 1 state / phase approximation
+    # Layer 1 state / candidate-specific phase trajectories
     # ------------------------------------------------------------------
-    def _build_baseline_trace(self) -> None:
+    def _build_reference_trace(self) -> None:
         core = sleep_api.compute(
             self.snapshot, [], start_utc=stamp_instant(self.reference_time),
             end_utc=stamp_instant(self.end_time), mode='forecast',
             config=self.physiology_config)
         trace = core['trace']
         if not trace:
-            raise ValueError('Layer 1 baseline trace is empty')
+            raise ValueError('Layer 1 awake reference trace is empty')
         first = trace[0]
         self.initial_state: Tuple[float, float] = (
             float(first['ump_S_ms']), float(first['ump_debt']))
-        self.phase_offsets: Tuple[float, ...] = tuple(
-            float(row.get('ump_phase_offset_hours', 0.0)) for row in trace)
-        self._trace_step_seconds = 60.0
+        self._reference_track = PhaseTrack.from_trace(trace)
+        self._phase_cache[()] = (self.end_time, self._reference_track)
 
-    def phase_offset_at(self, instant: datetime) -> float:
-        elapsed = (instant - self.reference_time).total_seconds()
-        index = int(round(elapsed / self._trace_step_seconds))
-        if index < 0:
-            return self.phase_offsets[0]
-        if index >= len(self.phase_offsets):
-            return self.phase_offsets[-1]
-        return self.phase_offsets[index]
+    @staticmethod
+    def _phase_key(blocks: Sequence[PlacedSleep]) -> Tuple[Tuple[datetime, datetime, str], ...]:
+        return tuple((block.start, block.end, block.role)
+                     for block in sorted(blocks, key=lambda item: (item.start, item.end)))
+
+    @staticmethod
+    def _sleep_dicts(blocks: Sequence[PlacedSleep]) -> List[Dict[str, Any]]:
+        ordered = sorted(blocks, key=lambda item: (item.start, item.end))
+        return [{
+            'id': f'candidate-{index + 1}',
+            'start_utc': stamp_instant(block.start),
+            'end_utc': stamp_instant(block.end),
+            'role': block.role,
+        } for index, block in enumerate(ordered)]
+
+    def phase_track_for(self, blocks: Sequence[PlacedSleep],
+                        end_time: datetime) -> PhaseTrack:
+        """Return the real Layer 1 ``delta_phi`` trajectory for ``blocks``.
+
+        The Layer 1 circadian trajectory is simulated from the reference time
+        through the supplied planned sleep blocks; rows are addressed by their
+        actual timestamps (no fixed 60 s indexing assumption).
+        """
+        end_time = parse_instant(end_time)
+        key = self._phase_key(blocks)
+        cached = self._phase_cache.get(key)
+        if cached is not None and cached[0] >= end_time:
+            return cached[1]
+        if not key:
+            # The all-awake reference trace already spans the full horizon.
+            return self._reference_track
+        requested_end = max(end_time, self.reference_time + timedelta(minutes=1))
+        core = sleep_api.compute(
+            self.snapshot, self._sleep_dicts(blocks),
+            start_utc=stamp_instant(self.reference_time),
+            end_utc=stamp_instant(requested_end), mode='forecast',
+            config=self.physiology_config)
+        track = PhaseTrack.from_trace(core['trace'])
+        self._phase_cache[key] = (requested_end, track)
+        return track
 
     def _build_habit_spans(self) -> Tuple[Tuple[datetime, datetime], ...]:
         try:
@@ -233,9 +326,9 @@ class PlannerContext:
         return sleep_api.advance_ump(state, hours, asleep=True)
 
     def _block_physiology(self, state: Tuple[float, float], start: datetime,
-                          end: datetime) -> Dict[str, Any]:
+                          phase_track: PhaseTrack) -> Dict[str, Any]:
         clock = local_clock_hour(start, self.home_timezone)
-        phase = self.phase_offset_at(start)
+        phase = phase_track.offset_at(start)
         sol_minutes = sleep_api.sleep_latency_minutes(
             state, clock_hours=clock, phase_offset_hours=phase)
         natural = sleep_api.spontaneous_sleep_duration_hours(
@@ -276,12 +369,12 @@ class PlannerContext:
         return planned
 
     def is_block_gate_feasible(self, state: Tuple[float, float], start: datetime,
-                               end: datetime) -> bool:
+                               end: datetime, phase_track: PhaseTrack) -> bool:
         """Cheap Layer 1 mirror of the Layer 2 main-sleep validity rules."""
         planned_hours = (end - start).total_seconds() / 3600.0
         if planned_hours <= NAP_MAX_HOURS:
             return False
-        info = self._block_physiology(state, start, end)
+        info = self._block_physiology(state, start, phase_track)
         sol_minutes = info['sol_minutes']
         natural = info['natural_hours']
         if sol_minutes > SOL_HARD_GATE_MINUTES:
@@ -298,22 +391,35 @@ class PlannerContext:
         return efficiency >= SLEEP_EFFICIENCY_MIN
 
     def plan_is_feasible(self, blocks: Sequence[PlacedSleep]) -> bool:
+        """Full main-sleep gate screen using the plan's own real phase track."""
         ordered = sorted(blocks, key=lambda block: block.start)
-        state = self.initial_state
-        cursor = self.reference_time
-        for block in ordered:
-            if block.start < cursor or block.start < self.reference_time \
-                    or block.end > self.end_time or block.end <= block.start:
+        if not ordered:
+            return True
+        for index, block in enumerate(ordered):
+            if block.start < self.reference_time or block.end > self.end_time \
+                    or block.end <= block.start:
                 return False
             if self.window_containing(block) is None:
                 return False
+            if index and block.start < ordered[index - 1].end:
+                return False
+        track = self.phase_track_for(ordered, ordered[-1].end)
+        state = self.initial_state
+        cursor = self.reference_time
+        for block in ordered:
             state = self.advance_awake(state, (block.start - cursor).total_seconds() / 3600.0)
-            if not self.is_block_gate_feasible(state, block.start, block.end):
+            if not self.is_block_gate_feasible(state, block.start, block.end, track):
                 return False
             state = self.advance_asleep(
                 state, (block.end - block.start).total_seconds() / 3600.0)
             cursor = block.end
         return True
+
+    def block_is_feasible_after(self, prior_blocks: Sequence[PlacedSleep],
+                                block: PlacedSleep, phase_track: PhaseTrack) -> bool:
+        """Check one block after unchanged prior blocks with its real phase track."""
+        state = self.simulate_state_at(prior_blocks, block.start)
+        return self.is_block_gate_feasible(state, block.start, block.end, phase_track)
 
     # ------------------------------------------------------------------
     # Deterministic local proxy for Stage 1 pruning / Stage 2 moves

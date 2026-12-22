@@ -21,10 +21,7 @@ planning claim must come from this solver and its Layer 2 reports.
 
 ### 2. Strict one-way dependency boundary and independent positive evaluation
 
-`app/planner/` imports only the public Layer 1 API (`app.sleep_model.api`)
-and the public Layer 2 facade (`app.evaluation`). It has zero imports or
-references to the retired legacy `app.planning/` package. The package exposes
-one top-level facade:
+`app/planner/` imports only the public Layer 1 interface (`app.sleep_model.api` plus the registered public model-constant subentry `app.sleep_model.literature` for published bounds such as `BIFURCATION_LONG_HOURS`) and the public Layer 2 facade (`app.evaluation`). It has zero imports or references to the retired legacy `app.planning/` package. The package exposes one top-level facade:
 
 ```python
 plan_sleep_schedules(
@@ -58,7 +55,12 @@ window, scan onsets on a 15–30 min grid using Layer 1 `advance_ump` along the
 waking branch, predict SOL with the Eq 2 latency equation, and admit only
 onsets with `SOL <= 30 min` that sit on the Eq 3 long-sleep side
 (`spontaneous duration > 6 h`, or open-ended when Eq 3 finds no termination
-within its 18 h search window). Feasible planned durations respect Eq 17,
+within its 18 h search window). Every onset's `delta_phi` (and therefore SOL
+and Eq 3 duration) is read from the real Layer 1 trajectory of the candidate
+prefix's already-placed sleep blocks via the public `api.compute` facade,
+never from an all-awake reference trace; prefix phase tracks are cached and
+addressed by real row timestamps so multi-day sleep-gated darkness is
+reflected before each later onset. Feasible planned durations respect Eq 17,
 Eq 18, the NSF 85% adult sleep-efficiency bound (SOL deducted once), the
 main-sleep track (`> 40 min`), and the containing free window. Each window
 expands deterministic place/skip branches; prefixes are deduplicated and
@@ -66,8 +68,10 @@ pruned with Pareto fronts over a three-dimensional local physiological proxy
 (recovery, alertness, **Habit** alignment), retaining dimension extremes and
 a normalized knee within the beam width. The action space is decoupled from
 the beam skeleton: a `WindowActionExpander` receives the physiological state
-at the window start and returns actions with the real post-sleep state at the
-window end. Slice 1 ships `MainSleepActionExpander`; Issue #59 can mount a
+at the window start and returns actions whose `blocks` tuple carries the
+ordered placed sleeps (empty skip, one main sleep, or a future composite
+nap + main sleep) together with the real post-sleep physiological state at
+the window end. Slice 1 ships `MainSleepActionExpander`; Issue #59 can mount a
 joint causal **Strategic Nap** expander (`<= 40 min`) in the same window
 alongside main-sleep and skip branches without rewriting the beam search.
 
@@ -76,10 +80,13 @@ terminal candidates, try one- and two-round coordinate shifts of block start
 and end boundaries by `±15 min` and `±30 min`. A move is retained only if the
 block stays inside its own free window, blocks remain non-overlapping, the
 plan stays inside the horizon, the cheap Layer 1 main-sleep validity screen
-still holds, and the plan strictly Pareto-improves (or equivalently improves
-without regressing any proxy dimension) its three-dimensional local proxy.
-Cumulative boundary displacement stays within `±30 min` of the Stage 1
-terminal.
+still holds using the moved block's phase-correct prior-prefix trajectory,
+and the plan strictly Pareto-improves (or equivalently improves without
+regressing any proxy dimension) its three-dimensional local proxy. Cumulative
+boundary displacement stays within `±30 min` of the Stage 1 terminal. All
+deduplicated Stage 1 terminals remain in the Stage 3 candidate pool even when
+`refine_top_k` selects only a subset (including `refine_top_k=0`, which simply
+skips refinement).
 
 **Stage 3 — authoritative Layer 2 verification and 4D Pareto frontier.** Every
 deduplicated terminal candidate (capped deterministically by proxy Pareto

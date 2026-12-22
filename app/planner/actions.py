@@ -16,7 +16,7 @@ from app.sleep_model import api as sleep_api
 
 from .constants import (BOUNDARY_EPSILON_HOURS, EQ3_LONG_SLEEP_SIDE_HOURS,
                         EQ3_SEARCH_HOURS)
-from .context import PlacedSleep, PlannerContext, WindowAction, local_clock_hour
+from .context import PhaseTrack, PlacedSleep, PlannerContext, WindowAction, local_clock_hour
 
 
 class WindowActionExpander(Protocol):
@@ -25,7 +25,7 @@ class WindowActionExpander(Protocol):
     name: str
 
     def expand(self, context: PlannerContext, state_at_window_start: Tuple[float, float],
-               window: Tuple[datetime, datetime]) -> Sequence[WindowAction]:
+               window: Tuple[datetime, datetime], phase_track: PhaseTrack) -> Sequence[WindowAction]:
         ...
 
 
@@ -42,7 +42,7 @@ class MainSleepActionExpander:
     name = 'main_sleep'
 
     def expand(self, context: PlannerContext, state_at_window_start: Tuple[float, float],
-               window: Tuple[datetime, datetime]) -> List[WindowAction]:
+               window: Tuple[datetime, datetime], phase_track: PhaseTrack) -> List[WindowAction]:
         window_start, window_end = window
         window_hours = (window_end - window_start).total_seconds() / 3600.0
         if window_hours <= NAP_MAX_HOURS + BOUNDARY_EPSILON_HOURS:
@@ -59,7 +59,7 @@ class MainSleepActionExpander:
             elapsed_hours = offset.total_seconds() / 3600.0
             state_onset = context.advance_awake(state_at_window_start, elapsed_hours)
             onset_clock = local_clock_hour(onset, context.home_timezone)
-            phase = context.phase_offset_at(onset)
+            phase = phase_track.offset_at(onset)
             sol_minutes = sleep_api.sleep_latency_minutes(
                 state_onset, clock_hours=onset_clock, phase_offset_hours=phase)
             if sol_minutes <= SOL_HARD_GATE_MINUTES:
@@ -80,7 +80,7 @@ class MainSleepActionExpander:
                             seen.add(wake)
                             actions.append(WindowAction(
                                 kind=self.name,
-                                block=PlacedSleep(start=onset, end=wake, role='main'),
+                                blocks=(PlacedSleep(start=onset, end=wake, role='main'),),
                                 end_state=end_state))
             offset += step
         return actions

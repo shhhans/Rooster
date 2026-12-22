@@ -82,8 +82,10 @@ class PlannerStats:
     stage1_terminal_count: int
     refinement_proposals: int
     refinement_accepted: int
+    refined_candidate_count: int
     deduplicated_candidates: int
     evaluated_candidates: int
+    stage3_truncated_count: int
     invalid_candidates: int
     valid_candidates: int
     frontier_size: int
