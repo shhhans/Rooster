@@ -282,3 +282,31 @@ export interface PanelData {
 export function gridOf(data: PanelData, view: PanelView): PanelGrid {
   return data.grids[view.grid_id]
 }
+
+/** Track visibility keys for the five synchronized tracks (Issue #32). */
+export type TrackKey = 1 | 2 | 3 | 4 | 5
+
+/** Per-curve visibility keys across Tracks 2–5. */
+export type CurveKey = 'p' | 's' | 't' | 'sol' | 'spont' | 'reserve' | 'dbar' | 'd'
+  | 'dphi' | 'cpd'
+
+export interface CurveVisibility {
+  p: boolean
+  s: boolean
+  t: boolean
+  sol: boolean
+  spont: boolean
+  reserve: boolean
+  dbar: boolean
+  d: boolean
+  dphi: boolean
+  cpd: boolean
+}
+
+export const ALL_CURVES_ON: CurveVisibility = {
+  p: true, s: true, t: true, sol: true, spont: true,
+  reserve: true, dbar: true, d: true, dphi: true, cpd: true,
+}
+
+/** Dual-arm rendering: overlay baseline + comparison, or focus one arm. */
+export type ArmFocus = 'both' | 'focus'

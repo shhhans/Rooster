@@ -1,21 +1,38 @@
 /**
  * <PhysiologyPanelApp /> — root of the Rooster Physiology & Schedule Panel
- * (Slice 1, Issue #31).
+ * (Slice 1, Issue #31; Slice 2, Issue #32).
  *
  * Pure static consumer of the rooster-panel-v1 snapshot (ADR-0004): pass the
  * parsed document via the `data` prop, or let the root fetch it from
  * `dataUrl` (default `/data/panel-data.json`). The panel computes no
  * physiology; it renders, slices and formats the exported contract.
+ *
+ * Slice 2 adds: five synchronized tracks (schedule swimlanes + four curve
+ * tracks on the identical 15-min lattice), the cross-track crosshair with
+ * the bottom monospace readout bar, per-track / per-curve visibility
+ * switches, dual-arm overlay vs single-arm focus, the Realized Sensitivity
+ * dashed overlay, the 2-column per-block diagnostic card grid and the
+ * green-bordered scenario insight box.
  */
 import { useEffect, useMemo, useState } from 'react'
-import type { Lang, PanelData, PanelRun, PanelView, TimezoneFrame } from './types'
+import type { CurveKey, CurveVisibility, Lang, PanelData, PanelRun, PanelView,
+  TimezoneFrame, TrackKey } from './types'
+import { ALL_CURVES_ON } from './types'
 import { makeT } from './i18n'
+import { useCrosshair } from './CrosshairContext'
 import { TopBar } from './components/TopBar'
 import { ScenarioPills } from './components/ScenarioPills'
 import { ControlBar } from './components/ControlBar'
 import { SampleTabs } from './components/SampleTabs'
 import { KpiCards } from './components/KpiCards'
 import { Track1Swimlanes } from './components/Track1Swimlanes'
+import { Track2Alertness } from './components/Track2Alertness'
+import { Track3Feasibility } from './components/Track3Feasibility'
+import { Track4Recovery } from './components/Track4Recovery'
+import { Track5Circadian } from './components/Track5Circadian'
+import { ReadoutBar } from './components/ReadoutBar'
+import { DiagnosticCards } from './components/DiagnosticCards'
+import { CrosshairProvider } from './CrosshairContext'
 import './styles.css'
 
 export interface PhysiologyPanelAppProps {
@@ -37,6 +54,21 @@ export function resolveView(run: PanelRun | undefined, mode: ViewMode): PanelVie
   return run.effective ?? run.raw
 }
 
+/**
+ * R1 Standards S1: clamp the shared crosshair index when the visible domain
+ * shrinks (e.g. 144 h Tail turned off), so no stale pre-clamp index can leak
+ * into any track, timestamp, state chip or readout cell.
+ */
+function CrosshairDomainClamp({ maxIndex }: { maxIndex: number | null }) {
+  const crosshair = useCrosshair()
+  useEffect(() => {
+    if (maxIndex !== null && crosshair.index !== null && crosshair.index > maxIndex) {
+      crosshair.commitIndex(maxIndex)
+    }
+  }, [maxIndex, crosshair])
+  return null
+}
+
 export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
   const [loaded, setLoaded] = useState<PanelData | null>(data ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -47,6 +79,12 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
   const [mode, setMode] = useState<ViewMode>('effective')
   const [frame, setFrame] = useState<TimezoneFrame>('home')
   const [tailOn, setTailOn] = useState(false)
+  const [trackVisible, setTrackVisible] = useState<Record<TrackKey, boolean>>({
+    1: true, 2: true, 3: true, 4: true, 5: true,
+  })
+  const [curves, setCurves] = useState<CurveVisibility>(ALL_CURVES_ON)
+  const [armFocus, setArmFocus] = useState<'both' | 'focus'>('both')
+  const [realizedOn, setRealizedOn] = useState(false)
 
   useEffect(() => {
     if (data) {
@@ -90,11 +128,36 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
 
   const activeArm = arm && comparisonArms.includes(arm) ? arm : comparisonArms[0] ?? ''
 
+  // Baseline arm is identified by its declared role (ADR-0004 §1), never by
+  // a hardcoded arm-name string.
+  const baselineArm = useMemo(() => {
+    if (!panel) {
+      return ''
+    }
+    return Object.entries(panel.arms).find(([, meta]) => meta.role === 'baseline')?.[0]
+      ?? Object.keys(panel.arms)[0] ?? ''
+  }, [panel])
+  const baselineArmLabel = panel?.arms[baselineArm]?.label ?? 'Baseline'
+
   const scenario = panel?.scenarios[Math.min(scenarioIndex, (panel?.scenarios.length ?? 1) - 1)]
   const run = scenario?.runs[activeArm]?.[Math.min(sampleIndex, (scenario?.runs[activeArm]?.length ?? 1) - 1)]
   const view = resolveView(run, mode)
-  const baselineRun = scenario?.runs['instinctive']?.[Math.min(sampleIndex, (scenario?.runs['instinctive']?.length ?? 1) - 1)]
+  const baselineRun = scenario?.runs[baselineArm]?.[Math.min(sampleIndex, (scenario?.runs[baselineArm]?.length ?? 1) - 1)]
   const baselineView = resolveView(baselineRun, 'effective')
+
+  const onCurve = (key: CurveKey) => {
+    setCurves((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+  const onTrack = (key: TrackKey) => {
+    setTrackVisible((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  // Realized Sensitivity overlay rides on the current view's realized grid
+  // (present for effective passing plans only — honest availability).
+  const realizedAvailable = Boolean(view?.realized)
+  const realizedGrid = realizedOn && view?.realized
+    ? panel?.grids[view.realized.grid_id] ?? null
+    : null
 
   if (error) {
     return (
@@ -138,40 +201,133 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
         onTail={setTailOn}
         rawAvailable={Boolean(run?.raw) && run?.raw !== run?.effective}
         scenario={scenario}
+        trackVisible={trackVisible}
+        onTrack={onTrack}
+        armFocus={armFocus}
+        onArmFocus={setArmFocus}
+        realizedOn={realizedOn}
+        onRealized={setRealizedOn}
+        realizedAvailable={realizedAvailable}
         t={t}
       />
-      <div className="panel-body">
-        <main className="panel-main">
-          {mode === 'raw' && run && !run.raw && (
-            <div className="panel-note" role="status">{t('noRawPlan')}</div>
-          )}
-          <KpiCards
-            baselineView={baselineView}
-            view={view}
-            comparison={view?.comparison ?? null}
-            baselineArmLabel={panel.arms['instinctive']?.label ?? 'Instinctive Sleeper'}
-            comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
-            run={run}
+      <CrosshairProvider>
+        <CrosshairDomainClamp maxIndex={tailOn ? null : panel.grid.horizon_end_index} />
+        <div className="panel-body">
+          <main className="panel-main">
+            {mode === 'raw' && run && !run.raw && (
+              <div className="panel-note" role="status">{t('noRawPlan')}</div>
+            )}
+            <KpiCards
+              baselineView={baselineView}
+              view={view}
+              comparison={view?.comparison ?? null}
+              baselineArmLabel={baselineArmLabel}
+              comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
+              run={run}
+              realizedKpis={realizedOn ? view?.realized?.kpis ?? null : null}
+              t={t}
+            />
+            {trackVisible[1] && (
+              <Track1Swimlanes
+                panel={panel}
+                scenario={scenario}
+                baselineView={baselineView}
+                view={view}
+                mode={mode}
+                frame={frame}
+                tailOn={tailOn}
+                armFocus={armFocus}
+                t={t}
+              />
+            )}
+            {trackVisible[2] && (
+              <Track2Alertness
+                panel={panel}
+                scenario={scenario}
+                frame={frame}
+                tailOn={tailOn}
+                view={view}
+                baselineView={baselineView}
+                realizedGrid={realizedGrid}
+                curves={curves}
+                onCurve={onCurve}
+                armFocus={armFocus}
+                t={t}
+              />
+            )}
+            {trackVisible[3] && (
+              <Track3Feasibility
+                panel={panel}
+                scenario={scenario}
+                frame={frame}
+                tailOn={tailOn}
+                view={view}
+                baselineView={baselineView}
+                realizedGrid={realizedGrid}
+                curves={curves}
+                onCurve={onCurve}
+                armFocus={armFocus}
+                t={t}
+              />
+            )}
+            {trackVisible[4] && (
+              <Track4Recovery
+                panel={panel}
+                scenario={scenario}
+                frame={frame}
+                tailOn={tailOn}
+                view={view}
+                baselineView={baselineView}
+                realizedGrid={realizedGrid}
+                curves={curves}
+                onCurve={onCurve}
+                armFocus={armFocus}
+                t={t}
+              />
+            )}
+            {trackVisible[5] && (
+              <Track5Circadian
+                panel={panel}
+                scenario={scenario}
+                frame={frame}
+                tailOn={tailOn}
+                view={view}
+                baselineView={baselineView}
+                realizedGrid={realizedGrid}
+                curves={curves}
+                onCurve={onCurve}
+                armFocus={armFocus}
+                t={t}
+              />
+            )}
+            <ReadoutBar
+              panel={panel}
+              scenario={scenario}
+              baselineView={baselineView}
+              view={view}
+              frame={frame}
+              tailOn={tailOn}
+              baselineArmLabel={baselineArmLabel}
+              comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
+              t={t}
+            />
+            <DiagnosticCards
+              scenario={scenario}
+              view={view}
+              mode={mode}
+              comparison={view?.comparison ?? null}
+              lang={lang}
+              t={t}
+            />
+          </main>
+          <SampleTabs
+            runs={scenario.runs[activeArm] ?? []}
+            activeIndex={Math.min(sampleIndex, (scenario.runs[activeArm]?.length ?? 1) - 1)}
+            onSelect={setSampleIndex}
             t={t}
           />
-          <Track1Swimlanes
-            panel={panel}
-            scenario={scenario}
-            baselineView={baselineView}
-            view={view}
-            mode={mode}
-            frame={frame}
-            tailOn={tailOn}
-            t={t}
-          />
-        </main>
-        <SampleTabs
-          runs={scenario.runs[activeArm] ?? []}
-          activeIndex={Math.min(sampleIndex, (scenario.runs[activeArm]?.length ?? 1) - 1)}
-          onSelect={setSampleIndex}
-          t={t}
-        />
-      </div>
+        </div>
+      </CrosshairProvider>
     </div>
   )
 }

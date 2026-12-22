@@ -9,6 +9,12 @@
  * window shading and dual-gate eligible shading. Narrow blocks degrade
  * gracefully: inline text only when it fits, <title> tooltips always.
  *
+ * Slice 2 (Issue #32): the track consumes the shared layout contract
+ * (`trackLayout.ts`) so its plot geometry is pixel-identical to Tracks 2–5,
+ * renders the shared zone-shading / time-axis layers via the same components,
+ * participates in the synchronized cross-track crosshair (pointer / click /
+ * keyboard), and supports single-arm focus (baseline lane hidden).
+ *
  * Paint-order invariant (Standards fix B1, PR #33 R1 review): the SVG is
  * composed of strictly ordered layers —
  *   1. `layer-lane-bases`  opaque white lane frames (painted FIRST),
@@ -16,7 +22,8 @@
  *      local-daytime / dual-gate shading on top of the frames,
  *   3. `layer-reference`   Reference Time + horizon-end lines,
  *   4. `layer-bars`        Duty / Commitment / sleep blocks,
- *   5. `layer-axis`        time ticks.
+ *   5. `layer-axis`        time ticks,
+ *   6. `layer-crosshair`   synchronized crosshair (topmost).
  * The layer groups carry stable testids so the DOM order is asserted in
  * tests — shading must never regress behind the opaque lane frames again.
  *
@@ -34,10 +41,11 @@ import type { BlockSpan, PanelData, PanelScenario, PanelView, SleepBlockDiagnost
   TimezoneFrame } from '../types'
 import type { TFunc } from '../i18n'
 import type { ViewMode } from '../PhysiologyPanelApp'
-import { dayLabel, formatTick, frameOffsetMinutes } from '../format'
+import { LABEL_W, PLOT_W, makeXScale } from '../trackLayout'
+import { TimeAxisTicks } from './TimeAxis'
+import { TrackZones } from './TrackZones'
+import { useCrosshairIndex, handleCrosshairKeyDown } from './TrackSvg'
 
-const LABEL_W = 150
-const PLOT_W = 1100
 const WIDTH = LABEL_W + PLOT_W
 const LANE_GAP = 6
 
@@ -114,7 +122,7 @@ function buildSleepHoverRows(block: BlockSpan,
 }
 
 export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, frame,
-                                  tailOn, t }: {
+                                  tailOn, armFocus, t }: {
   panel: PanelData
   scenario: PanelScenario
   baselineView: PanelView | null
@@ -122,14 +130,15 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
   mode: ViewMode
   frame: TimezoneFrame
   tailOn: boolean
+  armFocus: 'both' | 'focus'
   t: TFunc
 }) {
   const gridMeta = panel.grid
   const domainStart = gridMeta.start_offset_hours
   const domainEnd = tailOn ? gridMeta.tail_end_offset_hours : gridMeta.horizon_end_offset_hours
-  const referenceMs = Date.parse(scenario.reference_time_utc)
-  const pxPerHour = PLOT_W / (domainEnd - domainStart)
-  const x = (offsetHours: number) => LABEL_W + (offsetHours - domainStart) * pxPerHour
+  const scale = makeXScale(domainStart, domainEnd)
+  const x = scale.x
+  const pxPerHour = scale.pxPerHour
 
   const lanes: Lane[] = [
     { key: 'duty', label: t('laneDuty'), height: 32 },
@@ -137,14 +146,16 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
     { key: 'actual', label: t('laneActualSleep'), height: 24 },
     { key: 'baseline', label: t('laneBaseline'), height: 36 },
     { key: 'comparison', label: t('laneComparison'), height: 36 },
-  ].filter((lane) => lane.key !== 'commitments' || scenario.commitments.length > 0)
+  ].filter((lane) => (lane.key !== 'commitments' || scenario.commitments.length > 0)
+    && (lane.key !== 'baseline' || armFocus === 'both'))
 
   const viewGrid = view ? panel.grids[view.grid_id] : null
   const laneTop = (index: number) =>
     lanes.slice(0, index).reduce((sum, lane) => sum + lane.height + LANE_GAP, 0)
   const plotHeight = laneTop(lanes.length)
-  const axisHeight = 30
-  const height = plotHeight + axisHeight + 10
+  // 44 px below the bands: tick row (15) + day row (26) + frame caption (40)
+  // share the reserved bottom strip with zero clipping (shared with Tracks 2–5).
+  const height = plotHeight + 44
 
   // Instant hover detail card (acceptance suggestion): blocks show the key
   // inline readout compactly and reveal the full diagnostics on hover.
@@ -186,13 +197,17 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
     baselineDiagnostics.set(block.block_id, block)
   }
 
-  const ticks: number[] = []
-  for (let tick = domainStart; tick <= domainEnd + 1e-9; tick += 12) {
-    ticks.push(Math.round(tick * 100) / 100)
-  }
-
   const dutyBlocks = scenario.duties.filter(
     (duty) => tailOn || duty.end_offset_hours <= domainEnd + 1e-9)
+
+  // Synchronized cross-track crosshair (shared 15-min lattice index).
+  const svgRef = useRef<SVGSVGElement>(null)
+  const { crosshair, indexFromEvent, startIdx, endIdx } =
+    useCrosshairIndex(svgRef, scale, gridMeta, viewGrid, tailOn)
+  const crosshairX = crosshair.index !== null && crosshair.index >= startIdx
+    && crosshair.index <= endIdx
+    ? x(gridMeta.start_offset_hours + crosshair.index * (gridMeta.step_minutes / 60))
+    : null
 
   const renderLaneLabel = (lane: Lane, top: number) => {
     const [head, qualifier] = splitLaneLabel(lane.label)
@@ -218,7 +233,9 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
         <LegendChip color={COLORS.commitmentFill} stroke={COLORS.commitmentStroke} label={t('legendCommitment')} />
         <LegendChip color={COLORS.daytimeFill} label={t('legendDaytime')} />
         <LegendChip color={COLORS.dualGateFill} label={t('legendDualGate')} />
-        <LegendChip color={COLORS.baselineFill} label={t('legendSleepBaseline')} />
+        {armFocus === 'both' && (
+          <LegendChip color={COLORS.baselineFill} label={t('legendSleepBaseline')} />
+        )}
         <LegendChip color={COLORS.comparisonFill} label={t('legendSleepComparison')} />
         <LegendChip color={COLORS.comparisonFailFill} stroke={COLORS.comparisonFailStroke} label={t('legendSleepFail')} />
         <LegendChip color={COLORS.historyFill} label={t('legendHistory')} />
@@ -232,6 +249,27 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
         aria-label={t('track1Title')}
         data-testid="track1-svg"
         data-frame={frame}
+        data-grid-id={viewGrid?.grid_id ?? -1}
+        tabIndex={0}
+        ref={svgRef}
+        onPointerMove={(event) => {
+          const idx = indexFromEvent(event)
+          if (idx !== null) {
+            crosshair.hoverIndex(idx)
+          }
+        }}
+        onPointerLeave={() => crosshair.hoverIndex(null)}
+        onClick={(event) => {
+          const idx = indexFromEvent(event)
+          if (idx !== null) {
+            crosshair.toggleLock(idx)
+          }
+        }}
+        onKeyDown={(event) => {
+          if (viewGrid) {
+            handleCrosshairKeyDown(event, crosshair, startIdx, endIdx)
+          }
+        }}
       >
         {/* Layer 1 — opaque white lane frames, painted first so the
             semi-transparent zone shading above them stays visible. */}
@@ -254,33 +292,16 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
             BEFORE any bar or reference line; the fills stay translucent so
             the lane separators beneath them remain visible. */}
         <g data-testid="layer-zone-shading">
-          <rect x={x(domainStart)} y={0} width={x(0) - x(domainStart)}
-            height={plotHeight} fill={COLORS.historyFill} fillOpacity={0.6}
-            data-testid="zone-history" />
-          {tailOn && (
-            <rect x={x(gridMeta.horizon_end_offset_hours)} y={0}
-              width={x(domainEnd) - x(gridMeta.horizon_end_offset_hours)}
-              height={plotHeight} fill={COLORS.tailFill} fillOpacity={0.6}
-              strokeDasharray="6 4" stroke={COLORS.axis} data-testid="zone-tail" />
-          )}
-          {scenario.local_daytime_windows.map((window_, index) => {
-            const start = Math.max(window_.start_offset_hours, domainStart)
-            const end = Math.min(window_.end_offset_hours, domainEnd)
-            return end <= start ? null : (
-              <rect key={`day-${index}`} x={x(start)} y={0} width={(end - start) * pxPerHour}
-                height={plotHeight} fill={COLORS.daytimeFill} opacity={0.4}
-                data-testid="shading-daytime" />
-            )
-          })}
-          {(viewGrid?.dual_gate_windows ?? []).map((window_, index) => {
-            const start = Math.max(window_.start_offset_hours, domainStart)
-            const end = Math.min(window_.end_offset_hours, domainEnd)
-            return end <= start ? null : (
-              <rect key={`gate-${index}`} x={x(start)} y={0} width={(end - start) * pxPerHour}
-                height={plotHeight} fill={COLORS.dualGateFill} opacity={0.6}
-                data-testid="shading-dual-gate" />
-            )
-          })}
+          <TrackZones
+            scenario={scenario}
+            gridMeta={gridMeta}
+            viewGrid={viewGrid}
+            tailOn={tailOn}
+            domainStart={domainStart}
+            domainEnd={domainEnd}
+            scale={scale}
+            plotHeight={plotHeight}
+          />
         </g>
 
         {/* Layer 3 — Reference Time line + horizon end line. */}
@@ -363,7 +384,7 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
           })}
 
           {/* baseline sleep lane (always the effective plan) */}
-          {(baselineView?.blocks ?? []).map((block, index) => {
+          {armFocus === 'both' && (baselineView?.blocks ?? []).map((block, index) => {
             const laneIndex = lanes.findIndex((lane) => lane.key === 'baseline')
             const top = laneTop(laneIndex)
             const diag = baselineDiagnostics.get(block.id)
@@ -417,28 +438,34 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
           })}
         </g>
 
-        {/* Layer 5 — time axis. */}
+        {/* Layer 5 — time axis (shared component, identical to Tracks 2–5). */}
         <g data-testid="layer-axis">
-          {ticks.map((tick) => {
-            const offsetMinutes = frameOffsetMinutes(
-              scenario, frame, tick, referenceMs,
-              viewGrid?.local_offset_minutes ?? null,
-              gridMeta.start_offset_hours, gridMeta.step_minutes / 60)
-            const label = formatTick(referenceMs + tick * 3_600_000, offsetMinutes)
-            const day = dayLabel(tick)
-            return (
-              <g key={`tick-${tick}`} data-testid={`axis-tick-${tick}`}>
-                <line x1={x(tick)} x2={x(tick)} y1={plotHeight} y2={plotHeight + 6}
-                  stroke={COLORS.axis} />
-                <text x={x(tick) + 3} y={plotHeight + 15} fontSize={10}
-                  fill={COLORS.axis}>{label}</text>
-                {day && (
-                  <text x={x(tick) + 3} y={plotHeight + 26} fontSize={10}
-                    fontWeight={700} fill={COLORS.reference}>{day}</text>
-                )}
-              </g>
-            )
-          })}
+          <TimeAxisTicks
+            scenario={scenario}
+            frame={frame}
+            gridMeta={gridMeta}
+            viewGrid={viewGrid}
+            scale={scale}
+            plotHeight={plotHeight}
+            domainEnd={domainEnd}
+            t={t}
+          />
+        </g>
+
+        {/* Layer 6 — synchronized crosshair, topmost. */}
+        <g data-testid="layer-crosshair">
+          {crosshairX !== null && (
+            <line
+              data-testid="crosshair"
+              x1={crosshairX}
+              x2={crosshairX}
+              y1={0}
+              y2={plotHeight}
+              stroke={crosshair.locked ? '#D97706' : '#475569'}
+              strokeWidth={crosshair.locked ? 1.6 : 1.1}
+              strokeDasharray={crosshair.locked ? undefined : '3 3'}
+            />
+          )}
         </g>
       </svg>
       {hover && (
