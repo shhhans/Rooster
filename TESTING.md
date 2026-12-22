@@ -14,7 +14,9 @@ Every test declares one clear proving target. Budgets below are single-process p
 | **Numeric & Integration** | `≤ 5 s` | Layer 1/2 model behavior and caller seams | Real solver on the shortest valid window | No redundant full-month or multi-scenario loops |
 | **Scientific Regression & E2E** | Baseline-tracked | Step-halving convergence, literature PRC, full multi-scenario ablation smoke | Full real ODE & real scenario fixtures (mock LLM proves orchestration only) | Never copy into mechanism tests |
 
-## 2. Canonical Fixtures & Test Helpers
+## 2. Canonical Assets, Testing Seams & What NOT to Test
+
+### 2.1 Canonical Fixtures & Test Helpers
 
 Reuse shared test assets instead of building ad-hoc heavy snapshots or calling full 120 h Eva scenarios from unit tests. All assets below landed with `#36`.
 
@@ -27,6 +29,42 @@ Reuse shared test assets instead of building ad-hoc heavy snapshots or calling f
 | Ablation / CLI / resilience mechanics | `tests/conftest.py` `fast_ablation` (doubles in `tests/helpers/fake_physics.py`) | Deterministic ms-level evaluator & instinctive stub preserving real geometric `duty_overlap` gate semantics; locked by a parity test against the real gate across mock sample classes (`tests/test_fake_physics_parity.py`) |
 | Isolated DB / FastAPI app | `tests/conftest.py` `isolated_db` / `isolated_app` | Forces `tmp_path`; never touches default disk DB |
 
+### 2.2 Canonical Testing Seams
+
+Every subsystem exposes one highest-level public seam. New tests target these entries; do not reach past them into private helpers unless the table explicitly names a lower-level public entry.
+
+The table lists representative public entry points, not an exhaustive mirror of each module's exports; for Layer 1, `app.sleep_model.api.__all__` is the authoritative re-export list. When a symbol is re-exported by `app.sleep_model.api`, tests must import it from `app.sleep_model.api` rather than from the underlying kernel module. Any lower-level module contract that a kernel/component test genuinely needs beyond `api` must be registered below with its scope.
+
+| Subsystem | Canonical public seam | Representative public entry points (not exhaustive) | Typical test location |
+| --- | --- | --- | --- |
+| **Layer 1** | `app.sleep_model.api` | `compute`, `initialize`, `advance_state`, `concatenate_traces`, `resolve_components`, `sleep_expectation`, `phase_markers`, `sleep_hours`, `soft_metrics_row`, `UNITS`, `resolve_layer1_kernel`, `LAYER1_KERNELS`, `DEFAULT_LAYER1_KERNEL`, `initial_ump_state`, `advance_ump`, `alertness_impairment`, `sleep_latency_minutes`, `spontaneous_sleep_duration_hours`, `cliff_analysis`, `circadian_phase_offset_hours`, `entrained_baseline`, `entrained_cbtmin_local_hour`, `kernel_label` | `tests/test_model_public_api.py`, `tests/test_sleep_model_v2.py`, `tests/test_ump_vl2021_kernel.py`, `tests/test_sleep_model_rollout.py` |
+| **Layer 2** | `app.evaluation.facade` | `evaluate_sleep_plan`, `compare_sleep_plans` (re-exported by `app.evaluation` together with `simulate_instinctive_schedule` and report dataclasses) | `tests/test_layer2_evaluation.py`, `tests/test_layer2_instinctive_realized.py`, `tests/test_fake_physics_parity.py` |
+| **Layer 3** *(planned `#49`)* | `app.planner` | Planned public planning seam; not present on current `main` yet (do not reintroduce retired legacy planning paths) | Reserved for `#49` specs and tests |
+| **Read-only Observation** | `app.observation` | `observe_track`, `observe_event` | `tests/test_observation_tools.py` |
+| **HTTP / Timeline API** | `app.main.create_app` + `fastapi.testclient.TestClient`; `app.invocation` direct-import surface | Timeline/sleep/roster/baseline/commute routes via `TestClient(create_app(tmp_db))`; invocation `ingest_*`, `correct_*`, `retract_*`, `list_*`, `get_*`, `reset_isolated_db` | `tests/validation/test_rooster_sleep.py`, `tests/validation/test_rooster_002_timeline.py`, `tests/test_schedule_correction_idempotency.py`, `tests/test_proposal_isolation.py`, `tests/roster_parser/test_roster_routes.py` |
+| **`rooster_eval`** | `rooster_eval.ablation` package exports + CLI `python -m rooster_eval.ablation` (`rooster_eval.ablation.cli`); sandbox seam `rooster_eval.sandbox.create_sandbox` | `run_ablation`, `RunConfig`, `read_trace_lines`, `write_outputs`, `load_scenario(s)`, `validate_scenario`, `extract_fixtures`, `default_registry`, `PlannerArm`/arm classes, `export_panel_data`, `write_panel_data` | `tests/test_eval_ablation_*.py`, `tests/test_panel_export.py`, `tests/test_fake_physics_parity.py` |
+| **Frontend (`web/physiology-panel`)** | Root app `<PhysiologyPanelApp />` (`web/physiology-panel/src/PhysiologyPanelApp.tsx`) with Vitest + React Testing Library | `pnpm test` (`vitest run`, jsdom + `src/test/setup.ts`) | `web/physiology-panel/src/test/PhysiologyPanelApp.test.tsx` |
+
+**Seam rule**: new Specs (`/to-spec`) and test changes must reuse a seam registered in this table by default. If a spec genuinely requires a new seam, state the reason explicitly in the spec/PR and register that seam in this table in the same change. Tests changed in a PR must follow the registered seam and subentry rules above (no direct imports of unregistered lower-level modules, and no calls to private helper signatures).
+
+**Layer 1 kernel public subentries** (registered lower-level contracts for kernel-level tests that cannot or should not go through `api.compute`):
+
+- **`app.sleep_model.contracts`**: `DEFAULTS`, `PHYSIOLOGICAL_DEFAULTS`, `digest`, `physiological_configuration` — configuration separation, default-pinning, and artifact-digest contract tests.
+- **`app.sleep_model.literature`** (re-exporting raw `app.sleep_model.ump` / anchor math where `api` does not re-export it): `NOMINAL_CBTMIN_LOCAL_HOUR`, `baseline_orbit_hours`, `sample_row_phase_offset`, `state_from_sleep_history`, `circadian_process`, `latency_band`, `sleep_termination_threshold_ms`, `soft_feasibility_score`, `UMP_PARAMETERS`, `VL2021_DURATION_PARAMETERS`, `VL2021_SOL_PARAMETERS`, `MODE_BPRIME`, `MODE_PAPER`, kernel constants/anchor values (`BIFURCATION_LONG_HOURS`, `CIRCADIAN_ORIGIN_HOURS`, `D0`, `D_MEAN_HABITUAL_BPRIME`, `D_SLEEP_ASYMPTOTE_BPRIME`, `D_SLEEP_ASYMPTOTE_PAPER`, `HABITUAL_SLEEP_HOURS`, `HABITUAL_WAKE_HOURS`, `HARMONIC_AMPLITUDES`, `SLEEP_DEBT_FLOOR`), `PR07_VARIANTS`, `dbb84_advance`, `pr07_rhs` — kernel equation, published-anchor, phase-offset, and body-orbit unit tests only. Symbols re-exported by `api` (`advance_ump`, `circadian_phase_offset_hours`, `sleep_latency_minutes`, `spontaneous_sleep_duration_hours`, `entrained_baseline`, `dbb84_feasibility`, `pr07_feasibility`, etc.) must still be imported from `app.sleep_model.api`.
+- **`app.sleep_model.entrainment`**: non-re-exported alignment helpers (`MELATONIN_ALIGNMENT_LABEL`, `melatonin_aligned_clock_hours`, `melatonin_aligned_initial_state`, `melatonin_phase_offsets`) — endogenous/exogenous entrainment alignment tests.
+- **`app.sleep_model.melatonin`**: component-level public configuration/constants and model helpers (`melatonin_configuration`, `MELATONIN_*`, `SOURCE_*`, `EXOGENOUS_*`, `ORAL_*`, `BLOOD_VOLUME_LITERS`, `PICO_MOLAR_PER_MG`, etc.) — melatonin component/channel contract tests; end-to-end computation stays on `app.sleep_model.api`.
+- **`app.sleep_model.circadian`**, **`app.sleep_model.homeostat`**, **`app.sleep_model.light`**, **`app.sleep_model.normalize`**: lower-level Layer 1 equation/time/light primitives (`circadian.rhs`, `homeostat.advance`, `light_at`, `INDOOR_ACTIVITY_LUX`, `dt`) — equation, photopic-light, time-normalization unit tests, and re-export identity tests.
+- **`app.sleep_model.experiments`**: `experiments.run` — explicit experiments-wrapper contract tests.
+- **Shared time contract**: `app.contracts.time` / `app.contracts` (`dt`, `stamp`, `interval`, `overlap`, `merge`, `local_instant`, `clock_hours`) — neutral time primitive tests and legacy `app.sleep_model.normalize` re-export identity tests.
+- **Timeline baseline setup**: `app.domain.timeline.baseline.generate_baseline` on an isolated `client.app.state.timeline_service.store` — baseline setup for HTTP/timeline route validation tests only.
+
+### 2.3 What NOT to Test
+
+- **No scientific/heuristic effectiveness assertions in unit tests**: never hard-code research goals such as "the solver must beat baseline X" into unit test assertions; those effectiveness comparisons belong in offline ablation reports and the visualization panel.
+- **No brittle automation for one-off work or manual visual checks**: do not write fragile automated tests for one-off data extraction/repair scripts or scenarios a Spec explicitly marks for manual visual verification.
+- **No PR/rework archaeology files**: never create test files named after a PR or rework round (e.g., `test_*_fix1_rework.py`); valid regressions must live in the corresponding domain behavior test file.
+- **No bypassing public seams**: never lock private helper signatures, internal implementation details, or cross-platform bit-exact float hashes by reaching around a registered public seam.
+
 ## 3. Hard Guardrails
 
 1. **No ODE tax in mechanism tests**: Tests proving persistence, resume, concurrency, CLI flags, HTTP routes, or rule checks must never run repeated real ODE solves in test bodies—use `fast_ablation` (or equivalent isolated seams / module-scoped read-only baseline). `fast_ablation` includes a **fail-fast solver guard** (`tests/test_ode_solver_guard.py`) that raises immediately if a mechanism test accidentally invokes the real Layer 1/2 ODE solver, plus a parity test against the real gate (`tests/test_fake_physics_parity.py`).
@@ -35,14 +73,14 @@ Reuse shared test assets instead of building ad-hoc heavy snapshots or calling f
    - Every DB test uses `:memory:`, `create_app(str(tmp_path / "<any-name>.db"))`, or `monkeypatch.setenv("ROOSTER_TIMELINE_DB", str(tmp_path / "kernel.db"))` + `app.invocation.reset_isolated_db()`.
    - Test startup installs a **default-DB guard** (`tests/conftest.py`, self-tested in `tests/test_default_db_guard.py`) that rejects opening any `.timeline_kens/kernel.db` layout or `evaluation-initial-2026-11.db` before SQLite connects.
    - All tests must be `pytest-xdist` worker-safe (no shared cwd files, fixed ports, or unisolated global mutable state).
-3. **Cross-platform numerical assertions vs. bit-exact provenance**:
+3. **Cross-platform numerical assertions**:
    - Use exact equality for discrete outputs (including exact discrete/integer arrays), raw input/file hashes, and same-environment byte-identity contracts.
    - For cross-platform continuous quantities, assert with physically justified `atol` / `rtol` (`rel_tol=0` is valid when paired with a justified positive `abs_tol`, e.g., near zero; compare circadian phase by circular difference). Never round historical hashes to silence a mismatch.
-   - Do not add `sha256(raw float trace)`, bit-exact float equality (`rel_tol=0` and `abs_tol=0`), or cross-BLAS floating-point `np.array_equal` to portable regression tests. Separate portable semantic assertions from platform-bound bit-exact provenance checks; mark only the bit-exact portion `@pytest.mark.provenance_platform_bound` with evidence from CI and local frozen-toolchain verification (cross-platform governance tracked in `#35`).
+   - Do not add `sha256(raw float trace)`, bit-exact float equality (`rel_tol=0` and `abs_tol=0`), or cross-BLAS floating-point `np.array_equal` to regression tests. Platform-bound provenance hashes are retired: the same portable test suite runs unchanged on Windows local and Linux CI.
 4. **Markers — stratify only, never weaken**:
-   - Keep only the two registered markers in `pyproject.toml` (`--strict-markers`): `slow` and `provenance_platform_bound`. Do not invent per-tier markers.
+   - Keep only the one registered marker in `pyproject.toml` (`--strict-markers`): `slow`. Do not invent per-tier markers.
    - Never delete, skip, or loosen assertions to make a test faster.
-   - **`slow` lifecycle**: CI runs the whole portable suite in a single `test` job (see Section 5). After that transition, `@pytest.mark.slow` is strictly an optional local TDD filter covering at most 5 eligible `>= 30 s` single-process scientific/E2E nodeids (currently: the 6-scenario full-fidelity mock ablation E2E, the Burgess PRC literature regression, and the half-step numerical-convergence rollout); ordinary tests never need `slow`.
+   - **`slow` lifecycle**: CI runs the whole suite in a single `test` job (see Section 5). `@pytest.mark.slow` is strictly an optional local TDD filter covering at most 5 eligible `>= 30 s` single-process scientific/E2E nodeids (currently: the 6-scenario full-fidelity mock ablation E2E, the Burgess PRC literature regression, and the half-step numerical-convergence rollout); ordinary tests never need `slow`.
 
 ## 4. Running Tests Locally
 
@@ -59,8 +97,7 @@ PY="D:/Environments/Miniforge/envs/205agent/python.exe"
 | Targeted TDD loop (preferred during edits) | `$PY -m pytest tests/<file>.py -k "<expr>" -q` |
 | Fast suite (parallel, Windows default `-n 4`) | `$PY -m pytest tests -n 4 --dist worksteal -m "not slow" --tb=short -q` |
 | Full suite (parallel, Windows) | `$PY -m pytest tests -n 4 --dist worksteal --tb=short -q` |
-| Full suite (Linux local, includes platform-bound) | `pytest tests -n auto --dist worksteal --tb=short -q` |
-| Portable suite (matches Linux CI scope) | `pytest tests -n auto --dist worksteal -m "not provenance_platform_bound" --tb=short -q` |
+| Full suite (Linux local) | `pytest tests -n auto --dist worksteal --tb=short -q` |
 | Inspect slow tail | `$PY -m pytest tests --durations=20 -q` |
 | Static checks | `$PY -m ruff check .` |
 
@@ -70,11 +107,15 @@ PY="D:/Environments/Miniforge/envs/205agent/python.exe"
 
 - **CI gates** (`.github/workflows/ci.yml`, `ubuntu-latest`, fixed branch-protection names `checks` and `test`):
   - `checks`: runs `ruff check .` (ruff spec extracted from `requirements-dev.txt`, hardened against trailing comments and unmatched lines).
-  - `test`: the single pytest lane — `pytest tests -n auto --dist worksteal -m "not provenance_platform_bound" --tb=short -q --durations=10` with the public-invocation env vars (`ROOSTER_IMPORT_PATH` / `ROOSTER_RESET_FN`). No `fast-test` / `slow-test` split: mechanism tests run on the `fast_ablation` seam, so the handful of `slow` scientific/E2E regressions fit inside the same parallel run.
+  - `test`: the single pytest lane — `pytest tests -n auto --dist worksteal --tb=short -q --durations=10` with the public-invocation env vars (`ROOSTER_IMPORT_PATH` / `ROOSTER_RESET_FN`). No marker exclusion: Windows local and Linux CI run 100% the same suite. No `fast-test` / `slow-test` split: mechanism tests run on the `fast_ablation` seam, so the handful of `slow` scientific/E2E regressions fit inside the same parallel run.
   - Honest current baseline: the Linux CI single `test` job measures ~5 min total; the critical path is the full-fidelity-physics `test_end_to_end_mock_full_suite` alone (~225 s on the runner). Moving that E2E to nightly is the pending C2 decision, so the single `test` gate is collapsed first while keeping full-fidelity coverage.
 - **Standards Review blocking criteria** (cold-start PR review):
   - Mechanism/API/rule test running real Layer 1/2 ODE solves in its test body without justification;
   - Bare `create_app()` or unisolated disk DB / shared mutable state under `pytest-xdist`;
   - Stubbing the unit under test, deleting the sole real-physics coverage, or loosening numerical tolerances without physical justification;
-  - Adding `@pytest.mark.provenance_platform_bound` without cross-platform failure evidence + local frozen-toolchain pass evidence;
+  - Unit test asserting a scientific/heuristic effectiveness target (e.g., "solver must beat baseline X") instead of leaving it to offline ablation reports and visualization;
+  - Brittle automated test for one-off data extraction/repair or a scenario explicitly marked for manual visual verification;
+  - PR/rework-round test file (e.g., `test_*_fix1_rework.py`) instead of a domain behavior test;
+  - Test bypassing a registered public seam to lock private helper signatures, internal implementation details, or cross-platform bit-exact float hashes;
+  - New seam introduced without explicit justification and registration in Section 2.2;
   - Undeclared direct test dependencies missing from `requirements-dev.txt`.

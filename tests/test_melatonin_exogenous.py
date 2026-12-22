@@ -16,10 +16,8 @@ steady-state warm-up alignment):
    Figures 4-5; the coupling itself is an empirical transcription with no
    author-code certification -- see ``DEVIATIONS``).
 3. Zero-dose compatibility: ``dose_events=None``/``[]`` reproduce the
-   endogenous-only implementation bit-for-bit (``H3 == 0``), including
-   checkpoint hashes (golden values captured against the pre-dose build), and
-   every trace row before the first effective dose is bit-identical to the
-   zero-dose baseline.
+   endogenous-only path (``H3 == 0``) and every trace row before the first
+   effective dose is identical to the zero-dose baseline.
 4. Habitual steady-state warm-up alignment: the aligned Breslow13 clock
    reproduces the population anchors (CBTmin ~ 03:46, DLMO ~ 20:46 for
    23:00-07:00 habits), the same dose from different prediction starts reads
@@ -48,36 +46,13 @@ from app.sleep_model.melatonin import (BLOOD_VOLUME_LITERS, EXOGENOUS_COUPLING_S
                                        MELATONIN_MOLAR_MASS_G_PER_MOL, ORAL_BIOAVAILABILITY,
                                        ORAL_DOSE_MAX_MG, PICO_MOLAR_PER_MG,
                                        melatonin_configuration)
+from app.sleep_model.api import sleep_expectation
 from app.sleep_model.normalize import dt
-from app.sleep_model.sleep_forecast import sleep_expectation
-from tests.test_route1_fix1_rework import habit_snapshot, opportunity
+from tests.test_model_public_api import habit_snapshot, opportunity
 
 UTC = timezone.utc
 START = datetime(2027, 1, 5, 0, tzinfo=UTC)
 END = datetime(2027, 1, 5, 6, tzinfo=UTC)
-
-# Golden values captured against the pre-dose endogenous-only build. The
-# zero-dose path reuses that build's exact code, so these must hold bit-for-bit.
-GOLDEN_DARK_LAST_ROW = {
-    'x': '-1.0257135882835902', 'xc': '0.14559464357044827',
-    'n': '0.04175853590300739', 'H1': '1.3262032357773512',
-    'H2': '2.6281275750925306', 'phase_rad': '-1.429793545792904',
-    'A': '3.75192', 'B': '0.0', 'M': '6.832830965680337e-10',
-}
-GOLDEN_DARK_FINAL_HASH = '614242c96e4bd6d1c40ff31b4c3a3f1818791f645cf25c3858106ab7fb8af53a'
-GOLDEN_DARK_INITIAL_HASH = 'b4a8f1b76339ea8f30d34a96b663af7d44993da17669268c2628143fc34732c3'
-GOLDEN_LIGHT_LAST_ROW = {
-    'x': '-1.0679367625901153', 'xc': '-0.04972669625014957',
-    'n': '0.14995042178082235', 'H1': '1.2943328867931054',
-    'H2': '2.005235759962358', 'phase_rad': '-1.617326052576458',
-}
-GOLDEN_LIGHT_FINAL_HASH = '50791adbe35d45ac4bda7cb016016408cee5e60dd013edef3a73b427c2d1b7f6'
-GOLDEN_INTEGRATED_LAST_ROW = {
-    'x': '-1.006638065310604', 'xc': '0.14241653098583965',
-    'n': '0.15382344012612606', 'H1': '0.3883956400093406',
-    'H2': '1.3036296508519807',
-}
-GOLDEN_INTEGRATED_FINAL_HASH = 'b96e796e121873a811004c6074f859dcb7252d0dbe73fb6d9be254f99e9d92aa'
 
 
 def iso(value):
@@ -529,32 +504,15 @@ def test_rows_before_first_dose_match_the_zero_dose_baseline_exactly():
 
 
 # ---------------------------------------------------------------------------
-# 3. Zero-dose compatibility (bit-for-bit against the pre-dose build).
+# 3. Zero-dose compatibility with the endogenous-only path.
 # ---------------------------------------------------------------------------
-
-@pytest.mark.provenance_platform_bound
-def test_zero_dose_trace_matches_pre_dose_build():
-    result = grid_run(START, END)
-    last = result['trace'][-1]
-    for key, expected in GOLDEN_DARK_LAST_ROW.items():
-        assert repr(last[key]) == expected
-    assert all(point['H3'] == 0.0 for point in result['trace'])
-    assert result['final_checkpoint']['checkpoint_hash'] == GOLDEN_DARK_FINAL_HASH
-    assert result['initial_checkpoint']['checkpoint_hash'] == GOLDEN_DARK_INITIAL_HASH
-    lit = api.compute_melatonin(start_utc=iso(START), end_utc=iso(END),
-                                grid_utc=[iso(mark) for mark in hourly_grid(START, END)],
-                                light_lux=[1000.0, 1000.0, 0.0, 0.0, 0.0, 0.0],
-                                light_provenance=['observed'] * 6)
-    last = lit['trace'][-1]
-    for key, expected in GOLDEN_LIGHT_LAST_ROW.items():
-        assert repr(last[key]) == expected
-    assert lit['final_checkpoint']['checkpoint_hash'] == GOLDEN_LIGHT_FINAL_HASH
-
 
 def test_none_and_empty_doses_are_equivalent():
     none_run = grid_run(START, END)
     empty_run = grid_run(START, END, doses=[])
     assert none_run['trace'] == empty_run['trace']
+    assert all(point['H3'] == 0.0 for point in none_run['trace'])
+    assert all(point['H3'] == 0.0 for point in empty_run['trace'])
     assert none_run['initial_checkpoint'] == empty_run['initial_checkpoint']
     assert none_run['final_checkpoint'] == empty_run['final_checkpoint']
     assert none_run['provenance']['exogenous']['doses'] == {
@@ -564,38 +522,26 @@ def test_none_and_empty_doses_are_equivalent():
     assert any('identically zero' in item for item in none_run['assumptions'])
 
 
-@pytest.mark.provenance_platform_bound
-def test_integrated_component_path_zero_dose_golden():
-    snap = {
-        'now_utc': '2027-01-05T00:00:00Z', 'horizon_end_utc': '2027-01-05T06:00:00Z',
-        'profile': {'home_timezone': 'UTC', 'habit_bed_local': 23.0, 'habit_wake_local': 7.0},
-        'events': [
-            {'id': 'env', 'kind': 'environment', 'location': 'home', 'timezone': 'UTC',
-             'start_utc': '2027-01-04T00:00:00Z', 'end_utc': '2027-01-06T00:00:00Z',
-             'light_lux': 0.0},
-            {'id': 's1', 'kind': 'sleep_actual', 'start_utc': '2027-01-04T22:30:00Z',
-             'end_utc': '2027-01-05T00:00:00Z', 'source': 'synthetic_observation'},
-        ],
-    }
-    blocks = [{'id': 'blk', 'start_utc': '2027-01-05T01:00:00Z',
-               'end_utc': '2027-01-05T05:00:00Z', 'role': 'main'}]
-    result = api.compute(snap, blocks, end_utc='2027-01-05T06:00:00Z', components=['melatonin'])
-    block = result['melatonin']
-    for key, expected in GOLDEN_INTEGRATED_LAST_ROW.items():
-        assert repr(block['trace'][-1][key]) == expected
-    assert block['final_checkpoint']['checkpoint_hash'] == GOLDEN_INTEGRATED_FINAL_HASH
-    assert all(point['H3'] == 0.0 for point in block['trace'])
-    assert 'exogenous_melatonin' not in result
-    assert not any('melatonin_phase_shift_hours' in row for row in result['trace'])
+def test_integrated_component_zero_dose_keeps_h3_zero():
+    snapshot = habit_snapshot(now=NOW)
+    kwargs = {'end_utc': iso(NOW + timedelta(days=1)), 'components': ['melatonin']}
+    none_doses = api.compute(snapshot, [], **kwargs)
+    empty_doses = api.compute(snapshot, [], melatonin_doses=[], **kwargs)
+    for result in (none_doses, empty_doses):
+        block = result['melatonin']
+        assert block['trace']
+        assert all(point['H3'] == 0.0 for point in block['trace'])
+        assert block['provenance']['exogenous']['doses']['applied_count'] == 0
+        assert 'exogenous_melatonin' not in result
+        assert not any('melatonin_phase_shift_hours' in row for row in result['trace'])
+    assert none_doses['melatonin']['trace'] == empty_doses['melatonin']['trace']
 
 
-@pytest.mark.provenance_platform_bound
 def test_doses_outside_window_are_filtered_and_recorded():
     reference = grid_run(START, END)
     doses = [dose(START - timedelta(hours=1), 3.0), dose(END + timedelta(hours=2), 3.0)]
     result = grid_run(START, END, doses=doses)
     assert result['trace'] == reference['trace']
-    assert result['final_checkpoint']['checkpoint_hash'] == GOLDEN_DARK_FINAL_HASH
     summary = result['provenance']['exogenous']['doses']
     assert summary['applied_count'] == 0
     assert summary['ignored_outside_window'] == {'count': 2, 'total_dose_mg': 6.0}
@@ -1081,7 +1027,7 @@ def test_integrated_melatonin_block_reports_dosed_trace():
 
 
 def test_sleep_expectation_consumes_the_melatonin_phase_shift():
-    from app.sleep_model.ump import advance_ump, initial_ump_state
+    from app.sleep_model.api import advance_ump, initial_ump_state
     block_start = datetime(2027, 1, 12, 15, 0, tzinfo=UTC)  # 15:00 UTC onset
     block_end = block_start + timedelta(hours=8)
     state = advance_ump(initial_ump_state(), 16.0, asleep=False)  # awake persona

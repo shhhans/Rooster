@@ -2,8 +2,7 @@
 
 Covers legal inputs, unsupported types, invalid/oversized PDFs, provider
 failure/timeout, invalid model JSON, malformed context and the response
-contract. Real-sample verification lives separately in
-test_roster_real_sample.py (gated).
+contract.
 """
 from __future__ import annotations
 
