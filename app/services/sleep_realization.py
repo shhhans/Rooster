@@ -1,5 +1,5 @@
 """Realize completed, accepted agent sleep plans."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from app.domain.timeline.sleep_track import _resolve_sleep_local
 from app.domain.timeline.store import _iso_z, _row_to_event
@@ -39,11 +39,3 @@ def realize_completed_sleep(store, now=None):
         for user_id in changed:
             trim_commutes_for_actual_sleep(store, user_id, now)
     return changed
-
-
-def realize_and_refresh(store):
-    from app.services.reactive_timeline import refresh_issues
-    users = realize_completed_sleep(store)
-    now = datetime.now(timezone.utc)
-    for user_id in users:
-        refresh_issues(store, user_id, now, now + timedelta(hours=48))

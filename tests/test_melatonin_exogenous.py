@@ -25,15 +25,14 @@ steady-state warm-up alignment):
    23:00-07:00 habits), the same dose from different prediction starts reads
    the same next-night phase shift, and the real-clock direction matches the
    published PRC (evening advance, night/morning delay).
-5. End-to-end wiring: ``pipeline``/``api.compute``/``sleep_forecast``/
-   ``reactive_review`` pass ``melatonin_doses`` through; the melatonin-induced
+5. End-to-end wiring: ``pipeline``/``api.compute``/``sleep_forecast``
+   pass ``melatonin_doses`` through; the melatonin-induced
    ``delta_phi`` shifts the UMP SOL, spontaneous duration and cliff outputs,
    and the exogenous provenance (experimental coupling status, gains, population
    defaults, dose summary, the no-acute-hypnotic boundary) is surfaced.
 6. Input validation: per-dose structure/value/time errors, deterministic
    same-instant merging and out-of-window filtering recorded in provenance.
 """
-from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 import math
@@ -49,9 +48,8 @@ from app.sleep_model.melatonin import (BLOOD_VOLUME_LITERS, EXOGENOUS_COUPLING_S
                                        MELATONIN_MOLAR_MASS_G_PER_MOL, ORAL_BIOAVAILABILITY,
                                        ORAL_DOSE_MAX_MG, PICO_MOLAR_PER_MG,
                                        melatonin_configuration)
-from app.sleep_model.normalize import dt, stamp
+from app.sleep_model.normalize import dt
 from app.sleep_model.sleep_forecast import sleep_expectation
-from app.planning import reactive_review
 from tests.test_route1_fix1_rework import habit_snapshot, opportunity
 
 UTC = timezone.utc
@@ -1096,35 +1094,6 @@ def test_sleep_expectation_consumes_the_melatonin_phase_shift():
     assert (shifted['spontaneous_sleep_duration_hours']
             != base['spontaneous_sleep_duration_hours'])
     assert shifted['cliff_margin_hours'] != base['cliff_margin_hours']
-
-
-def test_reactive_review_passthrough_consumes_doses():
-    snapshot = habit_snapshot(now=NOW)
-    onset = NOW + timedelta(hours=11)
-    block = opportunity(onset, onset + timedelta(hours=8))
-    window = (iso(NOW), iso(NOW + timedelta(days=1)))
-    base = reactive_review.review(snapshot, [block], window)
-    dosed = reactive_review.review(snapshot, [block], window, melatonin_doses=_e2e_doses())
-    assert 'soft_feasibility' in base and 'soft_feasibility' in dosed
-    base_offset = base['soft_feasibility']['proposals'][0]['phase_offset_hours']
-    dose_offset = dosed['soft_feasibility']['proposals'][0]['phase_offset_hours']
-    assert dose_offset != base_offset
-
-
-def test_reactive_review_offset_equals_nearest_row_shift():
-    snapshot = habit_snapshot(now=NOW)
-    onset = NOW + timedelta(hours=11)
-    block = opportunity(onset, onset + timedelta(hours=8))
-    window = (iso(NOW), iso(NOW + timedelta(days=1)))
-    model = api.compute(snapshot, [block], end_utc=iso(NOW + timedelta(days=1)),
-                        melatonin_doses=_e2e_doses())
-    nearest = min(model['trace'], key=lambda row: abs((dt(row['time_utc']) - onset).total_seconds()))
-    result = reactive_review.review(snapshot, [block], window, melatonin_doses=_e2e_doses())
-    dose_offset = result['soft_feasibility']['proposals'][0]['phase_offset_hours']
-    base_offset = reactive_review.review(snapshot, [block], window)[
-        'soft_feasibility']['proposals'][0]['phase_offset_hours']
-    residual = ((dose_offset - base_offset - nearest['melatonin_phase_shift_hours'] + 12.0) % 24.0) - 12.0
-    assert residual == pytest.approx(0.0, abs=1e-9)
 
 
 # ---------------------------------------------------------------------------

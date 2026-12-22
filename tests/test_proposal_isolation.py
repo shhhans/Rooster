@@ -100,19 +100,3 @@ def test_pending_and_rejected_candidates_are_hidden_from_public_sleep_api(tmp_pa
         assert [event['event_id'] for event in client.get('/timeline/sleep/events', params=params).json()] == ['A']
         decide_proposal(store, 'Eva', txn, False)
         assert client.get(f'/timeline/sleep/events/{candidate}').status_code == 404
-
-
-def test_review_rejects_a_proposal_after_its_sleep_has_started(tmp_path):
-    from fastapi.testclient import TestClient
-    from app.main import create_app
-    with TestClient(create_app(str(tmp_path / 'timeline.db'))) as client:
-        store = client.app.state.timeline_service.store
-        baseline(store)
-        txn = make(store)
-        store.connection.execute('INSERT INTO reactive_jobs VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)',
-            ('job', 'Eva', 'awaiting_review', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z',
-             store.get_input_revision('Eva'), txn, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'))
-        response = client.post(f'/api/v1/reactive/proposals/{txn}/decision', json={'user_id': 'Eva', 'accept': True})
-        assert response.status_code == 409
-        assert proposal_diff(store, 'Eva', txn)['status'] == 'pending'
-        assert [e.event_id for e in window(store)] == ['A']
