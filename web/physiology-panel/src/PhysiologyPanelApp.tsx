@@ -119,14 +119,13 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
 
   // Default arm: the first non-baseline comparison arm (baseline stays as the
   // fixed left KPI card).
+  const scenario = panel?.scenarios[Math.min(scenarioIndex, (panel?.scenarios.length ?? 1) - 1)]
   const comparisonArms = useMemo(() => {
     if (!panel) {
       return [] as string[]
     }
-    return Object.keys(panel.arms).filter((name) => panel.arms[name].role !== 'baseline')
-  }, [panel])
-
-  const activeArm = arm && comparisonArms.includes(arm) ? arm : comparisonArms[0] ?? ''
+    return Object.keys(panel.arms).filter((name) => panel.arms[name].role !== 'baseline' && scenario?.runs[name]?.length)
+  }, [panel, scenario])
 
   // Baseline arm is identified by its declared role (ADR-0004 §1), never by
   // a hardcoded arm-name string.
@@ -139,7 +138,8 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
   }, [panel])
   const baselineArmLabel = panel?.arms[baselineArm]?.label ?? 'Baseline'
 
-  const scenario = panel?.scenarios[Math.min(scenarioIndex, (panel?.scenarios.length ?? 1) - 1)]
+  const availableArms = comparisonArms.length ? comparisonArms : [baselineArm]
+  const activeArm = arm && availableArms.includes(arm) ? arm : availableArms[0] ?? ''
   const run = scenario?.runs[activeArm]?.[Math.min(sampleIndex, (scenario?.runs[activeArm]?.length ?? 1) - 1)]
   const view = resolveView(run, mode)
   const baselineRun = scenario?.runs[baselineArm]?.[Math.min(sampleIndex, (scenario?.runs[baselineArm]?.length ?? 1) - 1)]
@@ -190,7 +190,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
       />
       <ControlBar
         arms={panel.arms}
-        comparisonArms={comparisonArms}
+        comparisonArms={availableArms}
         arm={activeArm}
         onArm={setArm}
         mode={mode}

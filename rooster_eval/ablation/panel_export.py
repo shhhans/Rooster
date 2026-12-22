@@ -916,7 +916,6 @@ def export_panel_data(trace_path=None, *, trace_lines=None, fixture_dir=None,
     units = {}
     snapshot_time = None
     trace_schema_version = None
-    run_meta = None
     for line in trace_lines:
         missing = [key for key in ('scenario_id', 'arm', 'sample_index', 'final',
                                    'evaluation_120h') if key not in line]
@@ -930,7 +929,6 @@ def export_panel_data(trace_path=None, *, trace_lines=None, fixture_dir=None,
         if wall and (snapshot_time is None or wall > snapshot_time):
             snapshot_time = wall
         trace_schema_version = trace_schema_version or line.get('schema_version')
-        run_meta = line.get('run') or run_meta
     if arms:
         wanted = set(arms)
         units = {unit: line for unit, line in units.items() if unit[1] in wanted}
@@ -950,6 +948,13 @@ def export_panel_data(trace_path=None, *, trace_lines=None, fixture_dir=None,
     for scenario_id in sorted({unit[0] for unit in units}):
         if scenario_id not in scenarios:
             raise PanelExportError(f'no frozen fixture found for trace scenario {scenario_id}')
+    for unit, line in units.items():
+        fingerprints = (line.get('run') or {}).get('fingerprints') or {}
+        recorded = fingerprints.get('fixture_sha256')
+        if isinstance(recorded, dict):
+            recorded = recorded.get(unit[0])
+        if recorded is not None and recorded != scenarios[unit[0]].fixture['fixture_sha256']:
+            raise PanelExportError(f'fixture SHA256 mismatch for trace scenario {unit[0]}')
 
     trace_scenario_ids = sorted({unit[0] for unit in units})
     arm_order = []
@@ -987,13 +992,18 @@ def export_panel_data(trace_path=None, *, trace_lines=None, fixture_dir=None,
         context['runs'] = runs
         payload_scenarios.append(context)
 
+    def source_field(key):
+        values = {(line.get('run') or {}).get(key) for line in units.values()}
+        values.discard(None)
+        return next(iter(values)) if len(values) == 1 else ('mixed' if values else None)
+
     source = {
         'kind': 'ablation-traces',
         'trace_schema_version': trace_schema_version,
         'harness_version': HARNESS_VERSION,
-        'mode': (run_meta or {}).get('mode'),
-        'provider': (run_meta or {}).get('provider'),
-        'model': (run_meta or {}).get('model'),
+        'mode': source_field('mode'),
+        'provider': source_field('provider'),
+        'model': source_field('model'),
         'arms': arm_order,
         'samples_per_arm': max(len({unit[2] for unit in units if unit[1] == arm})
                                for arm in arm_order) if arm_order else 0,

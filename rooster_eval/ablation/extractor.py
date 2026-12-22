@@ -22,11 +22,11 @@ Source of truth: the static backup ``.timeline_kens/evaluation-initial-2026-11.d
 - serializes versioned, fingerprinted JSON fixtures deterministically
   (sorted keys, sorted events, canonical separators).
 
-No synthetic scenarios are produced here: every event comes verbatim from the
-source database.
+Recent missing sleep history is synthesized by the deterministic baseline.
 """
 import hashlib
 import json
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -204,11 +204,35 @@ def _stamp(value):
     return value.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
 
 
+def _synthesize_history(profile, rows, history, t0):
+    """Replay missing history from the last observed sleep, respecting the roster."""
+    if not history:
+        return history
+    last_end = max(_parse_instant(event['end_utc']) for event in history)
+    gap = (t0 - last_end).total_seconds() / 3600
+    if gap <= 24:
+        return history
+    from app.evaluation import simulate_instinctive_schedule
+
+    snapshot = {'snapshot_id': 'synthetic-pre-t0', 'revision': 1,
+                'now_utc': _stamp(last_end), 'horizon_end_utc': _stamp(t0),
+                'profile': profile, 'initial_state': {},
+                'events': history + _duties(rows, last_end, t0)}
+    result = simulate_instinctive_schedule(snapshot, reference_time_utc=_stamp(last_end),
+                                           horizon_hours=gap)
+    generated = [{'id': f'synthetic-pre-t0-{index}', 'kind': 'sleep_actual',
+                  'start_utc': block['start_utc'], 'end_utc': block['end_utc'],
+                  'timezone': block['timezone'], 'role': 'main',
+                  'source': 'synthetic_pre_t0'}
+                 for index, block in enumerate(result.sleep_blocks)]
+    return sorted(history + generated, key=lambda event: (event['start_utc'], event['id']))
+
+
 def _fixture_for_anchor(anchor, profile, rows, db_sha256):
     t0 = _parse_instant(anchor['reference_time_utc'])
     horizon_end = t0 + timedelta(hours=_HORIZON_HOURS)
     tail_end = horizon_end + timedelta(hours=_TAIL_HOURS)
-    history = _sleep_history(rows, t0)
+    history = _synthesize_history(profile, rows, _sleep_history(rows, t0), t0)
     last_end = max((_parse_instant(event['end_utc']) for event in history), default=None)
     gap_hours = ((t0 - last_end).total_seconds() / 3600.0) if last_end is not None else None
     return {
@@ -270,6 +294,6 @@ def extract_fixtures(db_path, *, output_dir, expected_sha256=DEFAULT_SOURCE_SHA2
         fixture = _fixture_for_anchor(anchor, profile, rows, actual_sha256)
         fixture['fixture_sha256'] = fixture_fingerprint(fixture)
         path = out_dir / f"{fixture['scenario_id']}.json"
-        path.write_bytes(canonical_bytes(fixture) + b'\n')
+        path.write_bytes(canonical_bytes(fixture) + os.linesep.encode('ascii'))
         paths.append(path)
     return paths
