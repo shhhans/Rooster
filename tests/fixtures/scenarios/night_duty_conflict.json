@@ -1,0 +1,21 @@
+{
+  "schema_version": "rooster-test-scenario-v1",
+  "scenario_id": "night_duty_conflict",
+  "purpose": "Overlap / gate-failure / reactive-review cases: a night duty spanning 22:00-06:00 that overlaps the habitual sleep window (Validity Gate duty_overlap material whenever a habitual plan is attempted), followed 10 minutes later by a 1.17 h short duty fragment that pins the duty-adjacent short-sleep-fragment boundary (gap < 15 min). Single timezone (UTC), deterministic. Canonical asset for rule/mechanism/API tests (TESTING.md Section 2).",
+  "now_utc": "2026-06-01T07:00:00Z",
+  "horizon_hours": 48.0,
+  "profile": {
+    "home_timezone": "UTC",
+    "preferred_sleep_start_hour": 23,
+    "sleep_need_hours": 8,
+    "habit_bed_local": "23:00",
+    "habit_wake_local": "07:00"
+  },
+  "initial_state": {},
+  "events": [
+    {"id": "conflict-hist-sleep-1", "kind": "sleep_actual", "start_utc": "2026-05-30T23:00:00Z", "end_utc": "2026-05-31T07:00:00Z", "timezone": "UTC"},
+    {"id": "conflict-hist-sleep-2", "kind": "sleep_actual", "start_utc": "2026-05-31T23:00:00Z", "end_utc": "2026-06-01T07:00:00Z", "timezone": "UTC"},
+    {"id": "conflict-night-duty", "kind": "duty", "start_utc": "2026-06-01T22:00:00Z", "end_utc": "2026-06-02T06:00:00Z", "timezone": "UTC"},
+    {"id": "conflict-short-fragment-duty", "kind": "duty", "start_utc": "2026-06-02T06:10:00Z", "end_utc": "2026-06-02T07:20:00Z", "timezone": "UTC"}
+  ]
+}

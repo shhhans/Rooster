@@ -32,8 +32,10 @@ def test_cli_extract_writes_fixtures(tmp_path):
     assert (out / 'synthetic-window.json').exists()
 
 
-@pytest.mark.slow
-def test_cli_run_mock_single_scenario(tmp_path):
+def test_cli_run_mock_single_scenario(tmp_path, fast_ablation):
+    """Issue #36 A1: the single-scenario CLI smoke runs on fake physics; the
+    full-fidelity six-scenario e2e (``test_end_to_end_mock_full_suite``) keeps
+    the real evaluator and its ``slow`` marker."""
     out = tmp_path / 'smoke'
     code = main(['run', '--mode', 'mock', '--samples', '1', '--scenarios',
                  'eva-a-lhr-outbound-20261112T1300Z', '--output-dir', str(out)])

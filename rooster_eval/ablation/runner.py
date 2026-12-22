@@ -64,7 +64,8 @@ from app.evaluation import evaluate_sleep_plan, simulate_instinctive_schedule
 
 from .version import HARNESS_VERSION
 from .arms import (FAILURE_GATE, FAILURE_PROVIDER_ERROR, GLOBAL_REGISTRY, ArmRegistry,
-                   ArmRequest, InstinctiveArm, default_registry, round_attempts)
+                   ArmRequest, ArmRunResult, InstinctiveArm, RoundRecord, default_registry,
+                   round_attempts)
 from .extractor import canonical_bytes
 from .fixtures import Scenario, load_scenarios
 from .provider import MockLLMProvider, MiniMaxChatProvider, ProviderError
@@ -763,13 +764,20 @@ def run_ablation(config: RunConfig) -> dict:
         # scenario, single-threaded, and its ArmRunResult is reused by every
         # sample of every InstinctiveArm-class arm (never re-sampled under
         # --resume: the replicated records are identical, so dedupe is stable).
+        # Issue #36 B1: the shared result is constructed directly from the
+        # ``fallback`` computed above instead of re-running
+        # ``InstinctiveArm.plan`` -- ``plan`` simulates with exactly the same
+        # parameters as the fallback call (default SOL trigger 30 min,
+        # seed None, planner view, full horizon), so the old second call was
+        # pure duplicated work. The constructed record is trace-identical to
+        # what ``InstinctiveArm.plan`` returns for the same inputs; custom
+        # InstinctiveArm subclasses that override ``plan`` are bypassed for
+        # this shared baseline by design.
         shared_results: dict[str, object] = {}
         for arm_name in config.arms:
             arm = registry.create(arm_name)
             if isinstance(arm, InstinctiveArm):
-                request = ArmRequest(scenario=scenario, sample_index=0,
-                                     max_rounds=config.max_rounds, provider=provider)
-                shared_results[arm_name] = arm.plan(request, tools)
+                shared_results[arm_name] = _instinctive_arm_result(arm, scenario, fallback)
         contexts[scenario.scenario_id] = {
             'scenario': scenario, 'tools': tools, 'cache_planned': cache_planned,
             'cache_full': cache_full, 'fallback_blocks': fallback_blocks,
@@ -890,6 +898,35 @@ def run_ablation(config: RunConfig) -> dict:
     bundle['output'] = {'trace_path': out_dir / 'traces.jsonl',
                         'report_path': report_path, 'markdown_path': markdown_path}
     return bundle
+
+
+def _instinctive_arm_result(arm, scenario, fallback) -> ArmRunResult:
+    """The shared InstinctiveArm baseline record, built from the scenario's
+    ``fallback`` simulation (Issue #36 B1).
+
+    ``InstinctiveArm.plan`` produces exactly this result for the same inputs
+    (default SOL trigger, no seed, planner view, full horizon): the
+    ``fallback`` object computed once per scenario in ``run_ablation`` is
+    byte-identical, so reusing it removes the duplicated simulation without
+    any semantic change. Arm-level failure vocabulary is reused verbatim.
+    """
+    failure_kind = fallback.failure_kind.value if fallback.failure_kind else None
+    return ArmRunResult(
+        arm=arm.name,
+        rounds=[RoundRecord(
+            round_index=0, kind='generator', messages=None, raw_output=None,
+            parsed_blocks=list(fallback.sleep_blocks) or None, parse_error=None,
+            tool_calls=[{'name': 'simulate_instinctive_schedule',
+                         'arguments': {'sol_trigger_minutes': fallback.sol_trigger_minutes,
+                                       'seed': fallback.seed,
+                                       'horizon_hours': scenario.horizon_hours},
+                         'result': {'blocks': list(fallback.sleep_blocks),
+                                    'is_feasible': fallback.is_feasible,
+                                    'failure_kind': failure_kind,
+                                    'failure_reasons': list(fallback.failure_reasons)}}],
+            usage=None, latency_ms=None, model=None)],
+        final_blocks=list(fallback.sleep_blocks), final_round_index=0,
+        failure_kind=failure_kind, failure_reasons=list(fallback.failure_reasons))
 
 
 def _finalize(scenario: Scenario, arm_name: str, sample_index: int, result,

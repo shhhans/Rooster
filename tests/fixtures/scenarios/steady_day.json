@@ -1,0 +1,21 @@
+{
+  "schema_version": "rooster-test-scenario-v1",
+  "scenario_id": "steady_day",
+  "purpose": "Routine API / non-transmeridian logic: minimal deterministic 48 h schedule in a single timezone (UTC), habitual nights, ordinary daytime duty. No cross-timezone overhead, no overlap conflicts. Canonical asset for rule/mechanism/API tests (TESTING.md Section 2).",
+  "now_utc": "2026-06-01T07:00:00Z",
+  "horizon_hours": 48.0,
+  "profile": {
+    "home_timezone": "UTC",
+    "preferred_sleep_start_hour": 23,
+    "sleep_need_hours": 8,
+    "habit_bed_local": "23:00",
+    "habit_wake_local": "07:00"
+  },
+  "initial_state": {},
+  "events": [
+    {"id": "steady-hist-sleep-1", "kind": "sleep_actual", "start_utc": "2026-05-30T23:00:00Z", "end_utc": "2026-05-31T07:00:00Z", "timezone": "UTC"},
+    {"id": "steady-hist-sleep-2", "kind": "sleep_actual", "start_utc": "2026-05-31T23:00:00Z", "end_utc": "2026-06-01T07:00:00Z", "timezone": "UTC"},
+    {"id": "steady-duty-day-1", "kind": "duty", "start_utc": "2026-06-01T09:00:00Z", "end_utc": "2026-06-01T17:00:00Z", "timezone": "UTC"},
+    {"id": "steady-duty-day-2", "kind": "duty", "start_utc": "2026-06-02T09:00:00Z", "end_utc": "2026-06-02T17:00:00Z", "timezone": "UTC"}
+  ]
+}

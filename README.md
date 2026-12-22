@@ -1,6 +1,6 @@
 # Rooster
 
-本仓库包含班表与睡眠事件的本地持久化时间线、班表解析、睡眠生理模型及反应式排程 HTTP 接口。前端位于独立仓库 `D:\Coding\Projects\Coflight-rooster-integration`。
+本仓库包含班表与睡眠事件的本地持久化时间线、班表解析、睡眠生理模型及反应式排程 HTTP 接口。前端位于独立仓库 `D:\Coding\Projects\Coflight-rooster-integration`。测试分层、夹具与运行标准见根目录 [TESTING.md](TESTING.md)。
 
 使用 Conda 环境 `205agent`。安装运行依赖后启动：
 
