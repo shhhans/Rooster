@@ -103,7 +103,7 @@ export function Track5Circadian({ panel, scenario, frame, tailOn, view, baseline
 
   const legend = (
     <>
-      <CurveChip color={COLORS.comparison} label={t('curveDphi')} on={curves.dphi}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveDphi')} on={curves.dphi}
         onToggle={() => onCurve('dphi')} testId="curve-toggle-dphi" />
       <CurveChip color={COLORS.cpd} label={t('curveCpd')} on={curves.cpd}
         onToggle={() => onCurve('cpd')} testId="curve-toggle-cpd" />
@@ -121,7 +121,7 @@ export function Track5Circadian({ panel, scenario, frame, tailOn, view, baseline
       scenario={scenario}
       frame={frame}
       tailOn={tailOn}
-      viewGrid={viewGrid}
+      viewGrid={viewGrid ?? baselineGrid}
       plotHeight={PLOT_HEIGHT}
       legend={legend}
       t={t}

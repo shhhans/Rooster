@@ -1,6 +1,6 @@
 # Eva 真实冻结班表 120h 场景 Fixtures（Issue #23, Slice 2A）
 
-本目录存放从 Eva 静态沙盒初态库**只读提取**并固化入仓的 6 个真实冻结时刻 120h（5 天）前瞻规划场景。Slice 2A 不含任何合成场景：所有事件逐条来自源数据库。
+本目录存放从 Eva 静态沙盒初态库**只读提取**并固化入仓的 6 个真实冻结时刻 120h（5 天）前瞻规划场景。Eva A–C 的历史和班表均来自源库；Eva D–F 在保留真实记录的同时，使用确定性的 Instinctive Sleeper 补齐近期睡眠历史。
 
 ## 源数据与只读提取
 
@@ -35,15 +35,15 @@ python -m rooster_eval.ablation extract `
 
 - `reference_time_utc`（t0）、`horizon_hours: 120.0`、`tail_extension_hours: 24.0`
 - `profile`：Eva 的用户档案（home_timezone=Asia/Shanghai、preferred_sleep_start_hour=23、habit_wake_local=07:00、sleep_need_hours=8）
-- `history`：`end <= reference_time_utc` 可见性契约下的实际睡眠历史（尚未结束的实际睡眠整条隐藏）
+- `history`：`end <= reference_time_utc` 可见性契约下的真实睡眠历史，以及 D–F 中 `source: synthetic_pre_t0` 标记的模型推演睡眠；尚未结束的真实睡眠整条隐藏
 - `duties`：与 `[t0, t0+120h)` 相交的不可移动班表（flight/duty，完整跨度保留；规划视图不含任何 start ≥ t0+120h 的班表，防未来泄漏）
 - `tail_window`：`[t0+120h, t0+144h)` 的真实不可移动班表，仅用于 24h Tail Extension 评估，不进入规划视图
-- `source`：源库名与 SHA256；`provenance`：历史事件数、最后一条历史结束时刻、t0 前历史观测空窗小时数
+- `source`：源库名与 SHA256；`provenance`：历史事件数、最后一条历史结束时刻、t0 前历史空窗小时数；合成场景另记录 `synthetic_pre_t0_count` 与 `synthesized_from_utc`
 - `fixture_sha256`：内容指纹（canonical JSON，剔除本字段后哈希），加载时校验防篡改
 
-## 已知数据边界（如实记录，不做合成修补）
+## 数据边界与合成历史
 
-- 源库实际睡眠观测止于 2026-11-18 07:00（上海本地）。场景 D/E/F 的 t0 前观测空窗分别为 36h/61h/294h；Layer 1 归一化语义（推断清醒自最后一条实际睡眠结束直至知识截止）使这些场景的 t0 生理状态一致偏向剥夺，对所有臂一视同仁。字段 `provenance.history_gap_hours_before_t0` 逐场景记录该空窗。
+- 源库实际睡眠观测止于 2026-11-18 07:00（上海本地），D/E/F 原始观测空窗分别为 36h/61h/294h。提取器从最后一条真实睡眠结束时刻向前推演，避开中间真实 Duty；每段边界向内规整至分钟，并用规整结果继续推演。D/E/F 分别含 1/2/12 段合成历史，补齐后的 t0 前空窗约为 12.72h/14.65h/11.82h。模型推演不代表真实观测。
 - 已只读核查归档库：不存在任何 `commitment` / `commute` 行（全部 10 条 schedule 行仅 flight/duty，A–F 窗口与尾部窗口亦无），故 fixtures 无不可移动 `Commitment` 可提取；提取器仍支持带 `end_utc` 的 commitment/commute 行（kind 原样保留，锁定 commitment 由 Layer 2 硬约束消费），并有合成库测试覆盖。
 - 源库无 location 轨道事件：waking-quality 的本地白天窗口（w_local）按档案 home_timezone（Asia/Shanghai）计算，跨时区航段不做位置推断（不合成任何事件）。该约束对所有臂一致，不影响臂间对比的有效性。
 - 库内 76 条 baseline 睡眠建议（proposed/planned）不进入 fixture：臂自产睡眠方案，建议不是不可移动承诺。

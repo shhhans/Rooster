@@ -26,7 +26,6 @@ Recent missing sleep history is synthesized by the deterministic baseline.
 """
 import hashlib
 import json
-import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -81,6 +80,8 @@ DEFAULT_ANCHORS = (
 
 _HORIZON_HOURS = 120.0
 _TAIL_HOURS = 24.0
+# A full day without recorded sleep warrants a reconstructed recent history.
+SYNTHETIC_PRE_T0_GAP_THRESHOLD_HOURS = 24.0
 
 _SCHEDULE_END_FIELD = {'flight': 'arrival', 'duty': 'duty_end'}
 
@@ -210,21 +211,43 @@ def _synthesize_history(profile, rows, history, t0):
         return history
     last_end = max(_parse_instant(event['end_utc']) for event in history)
     gap = (t0 - last_end).total_seconds() / 3600
-    if gap <= 24:
+    if gap <= SYNTHETIC_PRE_T0_GAP_THRESHOLD_HOURS:
         return history
     from app.evaluation import simulate_instinctive_schedule
 
-    snapshot = {'snapshot_id': 'synthetic-pre-t0', 'revision': 1,
-                'now_utc': _stamp(last_end), 'horizon_end_utc': _stamp(t0),
-                'profile': profile, 'initial_state': {},
-                'events': history + _duties(rows, last_end, t0)}
-    result = simulate_instinctive_schedule(snapshot, reference_time_utc=_stamp(last_end),
-                                           horizon_hours=gap)
-    generated = [{'id': f'synthetic-pre-t0-{index}', 'kind': 'sleep_actual',
-                  'start_utc': block['start_utc'], 'end_utc': block['end_utc'],
-                  'timezone': block['timezone'], 'role': 'main',
-                  'source': 'synthetic_pre_t0'}
-                 for index, block in enumerate(result.sleep_blocks)]
+    duties = _duties(rows, last_end, t0)
+    generated = []
+    cursor = last_end
+    while cursor < t0:
+        snapshot = {'snapshot_id': 'synthetic-pre-t0', 'revision': 1,
+                    'now_utc': _stamp(cursor), 'horizon_end_utc': _stamp(t0),
+                    'profile': profile, 'initial_state': {},
+                    'events': history + generated + duties}
+        result = simulate_instinctive_schedule(
+            snapshot, reference_time_utc=_stamp(cursor),
+            horizon_hours=(t0 - cursor).total_seconds() / 3600)
+        if result.failure_kind and result.failure_kind.value != 'no_valid_sleep_placement':
+            raise ValueError(f'synthetic pre-t0 simulation failed: {result.failure_reasons}')
+        if not result.sleep_blocks:
+            if not generated:
+                raise ValueError('unable to synthesize pre-t0 sleep: '
+                                 f'{result.failure_kind}, {result.failure_reasons}')
+            break  # No further eligible sleep opportunity before the reference time.
+        block = result.sleep_blocks[0]
+        raw_start = _parse_instant(block['start_utc'])
+        raw_end = min(_parse_instant(block['end_utc']), t0)
+        # Round inward so snapping cannot introduce overlap with an adjacent duty.
+        start = raw_start.replace(second=0, microsecond=0)
+        if start < raw_start:
+            start += timedelta(minutes=1)
+        end = raw_end.replace(second=0, microsecond=0)
+        if end <= start:
+            raise ValueError('synthetic sleep vanished after minute-grid rounding')
+        generated.append({'id': f'synthetic-pre-t0-{len(generated)}',
+                          'kind': 'sleep_actual', 'start_utc': _stamp(start),
+                          'end_utc': _stamp(end), 'timezone': block['timezone'],
+                          'role': 'main', 'source': 'synthetic_pre_t0'})
+        cursor = end
     return sorted(history + generated, key=lambda event: (event['start_utc'], event['id']))
 
 
@@ -232,10 +255,11 @@ def _fixture_for_anchor(anchor, profile, rows, db_sha256):
     t0 = _parse_instant(anchor['reference_time_utc'])
     horizon_end = t0 + timedelta(hours=_HORIZON_HOURS)
     tail_end = horizon_end + timedelta(hours=_TAIL_HOURS)
-    history = _synthesize_history(profile, rows, _sleep_history(rows, t0), t0)
+    real_history = _sleep_history(rows, t0)
+    history = _synthesize_history(profile, rows, real_history, t0)
     last_end = max((_parse_instant(event['end_utc']) for event in history), default=None)
     gap_hours = ((t0 - last_end).total_seconds() / 3600.0) if last_end is not None else None
-    return {
+    fixture = {
         'schema_version': SCENARIO_SCHEMA_VERSION,
         'scenario_id': anchor['scenario_id'],
         'user_id': 'Eva',
@@ -258,6 +282,12 @@ def _fixture_for_anchor(anchor, profile, rows, db_sha256):
                                             else None),
         },
     }
+    count = len(history) - len(real_history)
+    if count:
+        fixture['provenance'].update(
+            synthetic_pre_t0_count=count,
+            synthesized_from_utc=max(event['end_utc'] for event in real_history))
+    return fixture
 
 
 def extract_fixtures(db_path, *, output_dir, expected_sha256=DEFAULT_SOURCE_SHA256,
@@ -294,6 +324,6 @@ def extract_fixtures(db_path, *, output_dir, expected_sha256=DEFAULT_SOURCE_SHA2
         fixture = _fixture_for_anchor(anchor, profile, rows, actual_sha256)
         fixture['fixture_sha256'] = fixture_fingerprint(fixture)
         path = out_dir / f"{fixture['scenario_id']}.json"
-        path.write_bytes(canonical_bytes(fixture) + os.linesep.encode('ascii'))
+        path.write_bytes(canonical_bytes(fixture) + b'\n')
         paths.append(path)
     return paths

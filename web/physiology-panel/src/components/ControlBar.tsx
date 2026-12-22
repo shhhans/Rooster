@@ -37,7 +37,7 @@ export function ControlBar({ arms, comparisonArms, arm, onArm, mode, onMode, fra
 }) {
   return (
     <div className="controlbar card" data-testid="control-bar" aria-label={t('controlBarLabel')}>
-      <label className="control control-select">
+      {comparisonArms.length > 0 && <label className="control control-select">
         <span className="control-label">{t('armLabel')}</span>
         <select
           value={arm}
@@ -49,7 +49,7 @@ export function ControlBar({ arms, comparisonArms, arm, onArm, mode, onMode, fra
             <option key={name} value={name}>{arms[name]?.label ?? name}</option>
           ))}
         </select>
-      </label>
+      </label>}
 
       <div className="control" role="group" aria-label={t('viewModeLabel')}>
         <span className="control-label">{t('viewModeLabel')}</span>
@@ -105,7 +105,7 @@ export function ControlBar({ arms, comparisonArms, arm, onArm, mode, onMode, fra
         {t('tailLabel')}: {tailOn ? t('tailOn') : t('tailOff')}
       </button>
 
-      <div className="control" role="group" aria-label={t('armFocusLabel')}>
+      {comparisonArms.length > 0 && <div className="control" role="group" aria-label={t('armFocusLabel')}>
         <span className="control-label">{t('armFocusLabel')}</span>
         <div className="segmented">
           <button
@@ -127,7 +127,7 @@ export function ControlBar({ arms, comparisonArms, arm, onArm, mode, onMode, fra
             {t('armFocusFocus')}
           </button>
         </div>
-      </div>
+      </div>}
 
       <button
         type="button"

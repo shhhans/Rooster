@@ -701,6 +701,7 @@ def _scenario_context(scenario: Scenario, include_tail: bool) -> dict:
         if clipped_end <= clipped_start:
             continue
         history.append({'id': str(event.get('id')), 'role': event.get('role'),
+                        'source': event.get('source'),
                         'start_utc': stamp(clipped_start), 'end_utc': stamp(clipped_end),
                         'start_offset_hours': _offset_hours(t0, clipped_start),
                         'end_offset_hours': _offset_hours(t0, clipped_end)})

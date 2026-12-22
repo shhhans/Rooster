@@ -106,11 +106,11 @@ export function Track4Recovery({ panel, scenario, frame, tailOn, view, baselineV
 
   const legend = (
     <>
-      <CurveChip color={COLORS.comparison} label={t('curveReserve')} on={curves.reserve}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveReserve')} on={curves.reserve}
         onToggle={() => onCurve('reserve')} testId="curve-toggle-reserve" />
-      <CurveChip color={COLORS.comparison} label={t('curveDbar')} on={curves.dbar}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveDbar')} on={curves.dbar}
         onToggle={() => onCurve('dbar')} testId="curve-toggle-dbar" dashed />
-      <CurveChip color={COLORS.comparison} label={t('curveD')} on={curves.d}
+      <CurveChip color={view ? COLORS.comparison : COLORS.baseline} label={t('curveD')} on={curves.d}
         onToggle={() => onCurve('d')} testId="curve-toggle-d" />
       {realizedGrid && <StaticLegendChip dashed label={t('legendRealized')} />}
       <StaticLegendChip color={COLORS.baseline} label={t('legendBaselineCurve')} />
@@ -126,7 +126,7 @@ export function Track4Recovery({ panel, scenario, frame, tailOn, view, baselineV
       scenario={scenario}
       frame={frame}
       tailOn={tailOn}
-      viewGrid={viewGrid}
+      viewGrid={viewGrid ?? baselineGrid}
       plotHeight={PLOT_HEIGHT}
       legend={legend}
       t={t}

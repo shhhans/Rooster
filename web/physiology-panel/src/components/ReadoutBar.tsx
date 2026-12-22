@@ -56,7 +56,7 @@ function metricValue(grid: PanelGrid | null, key: string, index: number): string
 }
 
 export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
-                              baselineArmLabel, comparisonArmLabel, t }: {
+                              baselineArmLabel, comparisonArmLabel, hasComparisonArm = true, t }: {
   panel: PanelData
   scenario: PanelScenario
   baselineView: PanelView | null
@@ -65,6 +65,7 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
   tailOn: boolean
   baselineArmLabel: string
   comparisonArmLabel: string
+  hasComparisonArm?: boolean
   t: TFunc
 }) {
   const crosshair = useCrosshair()
@@ -77,8 +78,9 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
   // (e.g. after turning the tail off) can never read past the grid. The
   // timestamp, state chip and EVERY metric cell derive from this single
   // clamped index (R1 Standards S1: no mixed pre/post-clamp values).
-  const visible = viewGrid
-    ? visibleIndexRange(viewGrid, gridMeta, tailOn)
+  const referenceGrid = viewGrid ?? baselineGrid
+  const visible = referenceGrid
+    ? visibleIndexRange(referenceGrid, gridMeta, tailOn)
     : { startIdx: 0, endIdx: -1 }
   const clamped = index === null ? null
     : Math.min(Math.max(index, visible.startIdx), visible.endIdx)
@@ -86,11 +88,11 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
   const stamp = clamped !== null
     ? formatReadoutStamp(
         scenario, frame, offsetAt(gridMeta, clamped), Date.parse(scenario.reference_time_utc),
-        viewGrid?.local_offset_minutes ?? null, gridMeta.start_offset_hours,
+        referenceGrid?.local_offset_minutes ?? null, gridMeta.start_offset_hours,
         gridStepHours(gridMeta))
     : null
-  const state = clamped !== null && viewGrid && clamped < viewGrid.point_count
-    ? viewGrid.state[clamped]
+  const state = clamped !== null && referenceGrid && clamped < referenceGrid.point_count
+    ? referenceGrid.state[clamped]
     : null
   const stateLabel = state === 'duty'
     ? t('stateDuty')
@@ -128,7 +130,7 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
           </span>
         ))}
       </div>
-      <div className="readout-arm readout-arm-comparison" data-testid="readout-comparison">
+      {hasComparisonArm && <div className="readout-arm readout-arm-comparison" data-testid="readout-comparison">
         <span className="readout-arm-name readout-arm-comparison-name">
           {view ? comparisonArmLabel : '—'}
         </span>
@@ -139,7 +141,7 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
             {metric.unit && <span className="readout-u">{metric.unit}</span>}
           </span>
         ))}
-      </div>
+      </div>}
       {clamped === null && (
         <span className="readout-hint" data-testid="readout-hint">{t('readoutHint')}</span>
       )}
