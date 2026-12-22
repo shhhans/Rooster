@@ -22,3 +22,7 @@ Canonical five-role triage vocabulary (`needs-triage`, `needs-info`, `ready-for-
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at repo root). See `docs/agents/domain.md`.
 
+### Testing standard
+
+Before adding, modifying, or reviewing any test, fixture, marker, or CI workflow, read `TESTING.md` and report the exact verification command and result in the PR.
+

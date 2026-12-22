@@ -106,7 +106,7 @@ def http_env(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
 
     rc = SleepClient()
-    tc = TestClient(create_app(), raise_server_exceptions=False)
+    tc = TestClient(create_app(str(tmp_path / "timeline.db")), raise_server_exceptions=False)
     tc.__enter__()  # trigger app lifespan/startup so app.state.timeline_service is bound
     try:
         yield rc, tc

@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+# Least-privilege: jobs only need to read the repository.
+permissions:
+  contents: read
+
 # PR-level concurrency: a new push to the same PR cancels the stale run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,8 +26,15 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install ruff
-        run: python -m pip install ruff==0.17.8
+      - name: Install ruff (spec extracted from requirements-dev.txt)
+        run: |
+          RUFF_SPEC=$(grep -E '^ruff[=<>!~ ]' requirements-dev.txt | head -n 1)
+          if [ -z "$RUFF_SPEC" ]; then
+            echo "::error::No ruff requirement line found in requirements-dev.txt"
+            exit 1
+          fi
+          echo "Installing ruff from requirements-dev.txt: $RUFF_SPEC"
+          python -m pip install "$RUFF_SPEC"
 
       - name: ruff check
         run: ruff check .
@@ -54,7 +65,7 @@ jobs:
         env:
           ROOSTER_IMPORT_PATH: app.invocation
           ROOSTER_RESET_FN: app.invocation.reset_isolated_db
-        run: python -m pytest tests -n auto --dist worksteal -m "not slow and not provenance_platform_bound" --tb=short -q
+        run: python -m pytest tests -n auto --dist worksteal -m "not slow and not provenance_platform_bound" --tb=short -q --durations=10
 
   # Parallel slow lane: the 44 heavyweight (slow) tests on their own job.
   # None of them is provenance-platform-bound, so this lane runs them all.
@@ -81,7 +92,7 @@ jobs:
         env:
           ROOSTER_IMPORT_PATH: app.invocation
           ROOSTER_RESET_FN: app.invocation.reset_isolated_db
-        run: python -m pytest tests -n auto --dist worksteal -m "slow and not provenance_platform_bound" --tb=short -q
+        run: python -m pytest tests -n auto --dist worksteal -m "slow and not provenance_platform_bound" --tb=short -q --durations=10
 
   # Branch-protection aggregate check name is fixed: "test" (pytest).
   # Lightweight aggregator over the two parallel lanes; fails if either
