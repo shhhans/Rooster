@@ -733,4 +733,7 @@ def test_no_report_subcommand_exists():
     parser = ablation_cli.build_parser()
     subparsers = [action for action in parser._actions
                   if isinstance(action, argparse._SubParsersAction)]
-    assert set(subparsers[0].choices) == {'extract', 'run'}
+    # Issue #31 adds the read-only rooster-panel-v1 export; a standalone
+    # ``report`` subcommand remains deliberately absent.
+    assert set(subparsers[0].choices) == {'extract', 'run', 'export-panel-data'}
+    assert 'report' not in subparsers[0].choices

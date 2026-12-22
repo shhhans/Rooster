@@ -1,4 +1,4 @@
-"""Command-line entry: ``python -m rooster_eval.ablation {extract,run}``.
+"""Command-line entry: ``python -m rooster_eval.ablation {extract,run,export-panel-data}``.
 
 ``extract`` freezes the Eva 120 h scenario fixtures from the static backup
 (read-only, SHA256-pinned); ``run`` executes the 3-arm ablation in
@@ -13,6 +13,12 @@ ones), ``--overwrite``, bounded ``--concurrency`` (default 3) and the
 experiment fingerprint checks documented in the runner module. The final
 ``report.json`` / ``report.md`` are written only when ALL units finish;
 there is deliberately no standalone ``report`` subcommand.
+
+Issue #31: ``export-panel-data`` turns a finished ``traces.jsonl`` (any arms,
+registry agnostic) plus the frozen fixtures into one sanitized, deterministic
+``rooster-panel-v1`` JSON snapshot (ADR-0004) for the static physiology
+panel -- read-only, never touching Layer 1 equations or Layer 2 gate rules,
+and never embedding prompts, raw model outputs, API keys or local paths.
 """
 import argparse
 import json
@@ -22,6 +28,7 @@ from pathlib import Path
 from .version import HARNESS_VERSION
 from .arms import DEFAULT_MAX_ROUNDS
 from .extractor import DEFAULT_SOURCE_SHA256, extract_fixtures
+from .panel_export import export_panel_data, write_panel_data
 from .provider import DEFAULT_ABLATION_MODEL
 from .runner import DEFAULT_ARMS, DEFAULT_SAMPLES, RunConfig, run_ablation
 
@@ -79,6 +86,24 @@ def build_parser() -> argparse.ArgumentParser:
                      help='with --resume: allow resuming traces written under a different '
                           'git commit (warns on stderr and records the mismatch in '
                           'report.json)')
+
+    export = sub.add_parser(
+        'export-panel-data',
+        help='export a sanitized rooster-panel-v1 JSON snapshot (read-only, Issue #31)')
+    export.add_argument('--traces', required=True,
+                        help='path to an ablation traces.jsonl (read-only)')
+    export.add_argument('--fixture-dir', default=str(DEFAULT_SCENARIO_DIR))
+    export.add_argument('--output', required=True,
+                        help='output JSON path (the snapshot itself never contains paths)')
+    export.add_argument('--arms', default=None,
+                        help='comma-separated arm filter (default: all arms in the traces)')
+    export.add_argument('--samples', type=int, default=None,
+                        help='number of leading samples to export (default: all)')
+    export.add_argument('--scenarios', default='all',
+                        help='"all" or comma-separated scenario ids')
+    export.add_argument('--no-tail', action='store_true',
+                        help='skip the +120 h .. +144 h Recovery Tail extension')
+    export.add_argument('--indent', action='store_true', help='pretty-print the JSON')
     return parser
 
 
@@ -93,6 +118,28 @@ def main(argv=None) -> int:
                                  anchors=anchors)
         for path in paths:
             print(f'wrote {path}')
+        return 0
+
+    if args.command == 'export-panel-data':
+        scenario_ids = None if args.scenarios == 'all' else \
+            tuple(part.strip() for part in args.scenarios.split(',') if part.strip())
+        arm_filter = None if not args.arms else \
+            tuple(part.strip() for part in args.arms.split(',') if part.strip())
+        payload = export_panel_data(args.traces, fixture_dir=args.fixture_dir,
+                                    scenario_ids=scenario_ids, arms=arm_filter,
+                                    samples=(None if args.samples is None
+                                             else list(range(args.samples))),
+                                    include_tail=not args.no_tail)
+        path = write_panel_data(payload, args.output, indent=args.indent)
+        runs = sum(len(sample_list) for scenario in payload['scenarios']
+                   for sample_list in scenario['runs'].values())
+        grid = payload['grid']
+        print(f"schema={payload['schema_version']} scenarios={len(payload['scenarios'])} "
+              f"runs={runs} grids={len(payload['grids'])}")
+        print(f"grid: {grid['point_count_core']} core points + "
+              f"{grid['point_count_full'] - grid['point_count_core']} tail points "
+              f"at {grid['step_minutes']} min steps")
+        print(f'wrote {path} ({path.stat().st_size / 1024.0:.0f} KiB)')
         return 0
 
     scenario_ids = None if args.scenarios == 'all' else \

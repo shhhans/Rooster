@@ -1,0 +1,179 @@
+/**
+ * <PhysiologyPanelApp /> — root of the Rooster Physiology & Schedule Panel
+ * (Slice 1, Issue #31).
+ *
+ * Pure static consumer of the rooster-panel-v1 snapshot (ADR-0004): pass the
+ * parsed document via the `data` prop, or let the root fetch it from
+ * `dataUrl` (default `/data/panel-data.json`). The panel computes no
+ * physiology; it renders, slices and formats the exported contract.
+ */
+import { useEffect, useMemo, useState } from 'react'
+import type { Lang, PanelData, PanelRun, PanelView, TimezoneFrame } from './types'
+import { makeT } from './i18n'
+import { TopBar } from './components/TopBar'
+import { ScenarioPills } from './components/ScenarioPills'
+import { ControlBar } from './components/ControlBar'
+import { SampleTabs } from './components/SampleTabs'
+import { KpiCards } from './components/KpiCards'
+import { Track1Swimlanes } from './components/Track1Swimlanes'
+import './styles.css'
+
+export interface PhysiologyPanelAppProps {
+  /** Pre-parsed rooster-panel-v1 document (takes precedence over dataUrl). */
+  data?: PanelData
+  /** Static JSON URL fetched when no `data` prop is given. */
+  dataUrl?: string
+}
+
+export type ViewMode = 'raw' | 'effective'
+
+export function resolveView(run: PanelRun | undefined, mode: ViewMode): PanelView | null {
+  if (!run) {
+    return null
+  }
+  if (mode === 'raw') {
+    return run.raw ?? run.effective
+  }
+  return run.effective ?? run.raw
+}
+
+export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
+  const [loaded, setLoaded] = useState<PanelData | null>(data ?? null)
+  const [error, setError] = useState<string | null>(null)
+  const [lang, setLang] = useState<Lang>('en')
+  const [scenarioIndex, setScenarioIndex] = useState(0)
+  const [arm, setArm] = useState<string>('')
+  const [sampleIndex, setSampleIndex] = useState(0)
+  const [mode, setMode] = useState<ViewMode>('effective')
+  const [frame, setFrame] = useState<TimezoneFrame>('home')
+  const [tailOn, setTailOn] = useState(false)
+
+  useEffect(() => {
+    if (data) {
+      setLoaded(data)
+      return
+    }
+    let cancelled = false
+    fetch(dataUrl ?? '/data/panel-data.json')
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`)
+        }
+        return response.json() as Promise<PanelData>
+      })
+      .then((document_) => {
+        if (!cancelled) {
+          setLoaded(document_)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError('load-error')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [data, dataUrl])
+
+  const t = makeT(lang)
+  const panel = loaded
+
+  // Default arm: the first non-baseline comparison arm (baseline stays as the
+  // fixed left KPI card).
+  const comparisonArms = useMemo(() => {
+    if (!panel) {
+      return [] as string[]
+    }
+    return Object.keys(panel.arms).filter((name) => panel.arms[name].role !== 'baseline')
+  }, [panel])
+
+  const activeArm = arm && comparisonArms.includes(arm) ? arm : comparisonArms[0] ?? ''
+
+  const scenario = panel?.scenarios[Math.min(scenarioIndex, (panel?.scenarios.length ?? 1) - 1)]
+  const run = scenario?.runs[activeArm]?.[Math.min(sampleIndex, (scenario?.runs[activeArm]?.length ?? 1) - 1)]
+  const view = resolveView(run, mode)
+  const baselineRun = scenario?.runs['instinctive']?.[Math.min(sampleIndex, (scenario?.runs['instinctive']?.length ?? 1) - 1)]
+  const baselineView = resolveView(baselineRun, 'effective')
+
+  if (error) {
+    return (
+      <div className="panel-root" data-testid="panel-root">
+        <div className="panel-error" role="alert">{t('loadError')}</div>
+      </div>
+    )
+  }
+  if (!panel || !scenario) {
+    return (
+      <div className="panel-root" data-testid="panel-root">
+        <div className="panel-loading">{t('loading')}</div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="panel-root" data-testid="panel-root" data-lang={lang}>
+      <TopBar
+        panel={panel}
+        lang={lang}
+        onToggleLang={() => setLang(lang === 'en' ? 'zh' : 'en')}
+        t={t}
+      />
+      <ScenarioPills
+        scenarios={panel.scenarios}
+        activeIndex={Math.min(scenarioIndex, panel.scenarios.length - 1)}
+        onSelect={setScenarioIndex}
+        t={t}
+      />
+      <ControlBar
+        arms={panel.arms}
+        comparisonArms={comparisonArms}
+        arm={activeArm}
+        onArm={setArm}
+        mode={mode}
+        onMode={setMode}
+        frame={frame}
+        onFrame={setFrame}
+        tailOn={tailOn}
+        onTail={setTailOn}
+        rawAvailable={Boolean(run?.raw) && run?.raw !== run?.effective}
+        scenario={scenario}
+        t={t}
+      />
+      <div className="panel-body">
+        <main className="panel-main">
+          {mode === 'raw' && run && !run.raw && (
+            <div className="panel-note" role="status">{t('noRawPlan')}</div>
+          )}
+          <KpiCards
+            baselineView={baselineView}
+            view={view}
+            comparison={view?.comparison ?? null}
+            baselineArmLabel={panel.arms['instinctive']?.label ?? 'Instinctive Sleeper'}
+            comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
+            run={run}
+            t={t}
+          />
+          <Track1Swimlanes
+            panel={panel}
+            scenario={scenario}
+            baselineView={baselineView}
+            view={view}
+            mode={mode}
+            frame={frame}
+            tailOn={tailOn}
+            t={t}
+          />
+        </main>
+        <SampleTabs
+          runs={scenario.runs[activeArm] ?? []}
+          activeIndex={Math.min(sampleIndex, (scenario.runs[activeArm]?.length ?? 1) - 1)}
+          onSelect={setSampleIndex}
+          t={t}
+        />
+      </div>
+    </div>
+  )
+}
+
+export default PhysiologyPanelApp
