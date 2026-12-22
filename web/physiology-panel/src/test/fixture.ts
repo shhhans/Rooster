@@ -95,8 +95,8 @@ function kpis(gatePassed: boolean, wEff: number) {
 function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
                   wEff: number, comparison: PanelView['comparison']): PanelView {
   const blocks = [
-    { id: `${kind}-b0`, start_utc: '2026-11-12T21:00:00Z', end_utc: '2026-11-13T07:00:00Z',
-      start_offset_hours: 8, end_offset_hours: 18, planned_hours: 10.0 },
+    { id: `${kind}-b0`, start_utc: '2026-11-12T21:00:00Z', end_utc: '2026-11-13T09:00:00Z',
+      start_offset_hours: 8, end_offset_hours: 20, planned_hours: 12.0 },
     { id: `${kind}-b1`, start_utc: '2026-11-13T21:00:00Z', end_utc: '2026-11-14T05:00:00Z',
       start_offset_hours: 32, end_offset_hours: 40, planned_hours: 8.0 },
   ]

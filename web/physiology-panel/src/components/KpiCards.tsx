@@ -1,12 +1,16 @@
 /** Side-by-side KPI cards (baseline vs comparison) + compare_sleep_plans delta card. */
 import type { PanelComparison, PanelKpis, PanelRun, PanelView } from '../types'
 import type { TFunc } from '../i18n'
-import { formatDelta, formatHours, formatMs } from '../format'
+import { formatDelta, formatHours } from '../format'
 
 function kpiRows(t: TFunc, kpis: PanelKpis | null): Array<{ label: string, value: string }> {
   if (!kpis) {
     return []
   }
+  // Compact single-unit format per the visual reference: "278.5 / 366.2 /
+  // 387.2 ms" — the unit rides at the tail, never orphaned onto its own line.
+  const ms = (value: number | null | undefined) =>
+    value === null || value === undefined || !Number.isFinite(value) ? '—' : value.toFixed(1)
   return [
     {
       label: t('kpiSleepBlocks'),
@@ -20,7 +24,7 @@ function kpiRows(t: TFunc, kpis: PanelKpis | null): Array<{ label: string, value
     },
     {
       label: t('kpiPvt'),
-      value: `${formatMs(kpis.pvt_mean_ms)} / ${formatMs(kpis.pvt_p95_ms)} / ${formatMs(kpis.pvt_max_ms)}`,
+      value: `${ms(kpis.pvt_mean_ms)} / ${ms(kpis.pvt_p95_ms)} / ${ms(kpis.pvt_max_ms)} ms`,
     },
     { label: t('kpiExceed'), value: formatHours(kpis.exceedance_340ms_h, 2) },
     { label: t('kpiOffDutyAwake'), value: formatHours(kpis.off_duty_awake_h) },

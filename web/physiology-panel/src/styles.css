@@ -391,6 +391,8 @@ body {
 .kpi-label {
   color: var(--muted);
   font-size: 12px;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .kpi-value {
@@ -399,6 +401,8 @@ body {
   font-size: 13.5px;
   font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
   text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .delta-good {
@@ -417,6 +421,7 @@ body {
 
 .track1 {
   padding: 14px 16px 10px;
+  position: relative;
 }
 
 .track-title {
@@ -459,4 +464,34 @@ body {
   width: 100%;
   height: auto;
   display: block;
+}
+
+/* Instant hover detail card (compactness round): blocks keep a minimal
+   inline readout; the full diagnostics — times, planned hours, SOL, SE,
+   PASS/FAIL + failure codes — surface on hover without crowding the lane. */
+.track1-tooltip {
+  position: absolute;
+  z-index: 30;
+  max-width: 320px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+  padding: 8px 12px;
+  pointer-events: none;
+  font-size: 11.5px;
+}
+
+.track1-tooltip-title {
+  font-weight: 700;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.track1-tooltip-row {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  white-space: nowrap;
+  line-height: 1.5;
 }

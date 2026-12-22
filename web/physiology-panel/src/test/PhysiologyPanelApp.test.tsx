@@ -114,6 +114,41 @@ describe('PhysiologyPanelApp', () => {
       .toBeGreaterThan(0)
   })
 
+  it('reveals the full block diagnostics on hover (compact inline readout)', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    expect(screen.queryByTestId('track1-tooltip')).not.toBeInTheDocument()
+    await user.hover(screen.getByTestId('baseline-sleep-block-0'))
+    const card = screen.getByTestId('track1-tooltip')
+    expect(card).toHaveTextContent('Instinctive Sleeper (baseline)')
+    expect(card).toHaveTextContent('2026-11-12T21:00:00Z → 2026-11-13T09:00:00Z')
+    expect(card).toHaveTextContent('12.0 h planned')
+    expect(card).toHaveTextContent('SOL 11.7 min')
+    expect(card).toHaveTextContent('SE 97%')
+    expect(card).toHaveTextContent('PASS')
+    await user.unhover(screen.getByTestId('baseline-sleep-block-0'))
+    expect(screen.queryByTestId('track1-tooltip')).not.toBeInTheDocument()
+  })
+
+  it('keeps the 144 h tail zone inside the semi-transparent shading layer', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    expect(screen.queryByTestId('zone-tail')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('tail-toggle'))
+    // the tail zone must live in layer-zone-shading (between the lane bases
+    // and the bars), never behind the opaque lane frames
+    const shading = screen.getByTestId('layer-zone-shading')
+    const tail = within(shading).getByTestId('zone-tail')
+    expect(tail).toBeInTheDocument()
+    expect(tail.getAttribute('fill-opacity')).toBe('0.6')
+    const svg = screen.getByTestId('track1-svg')
+    const layerIds = ['layer-lane-bases', 'layer-zone-shading', 'layer-reference',
+      'layer-bars', 'layer-axis']
+    const indices = layerIds.map((id) => Array.from(svg.children)
+      .findIndex((el) => el.getAttribute('data-testid') === id))
+    expect(indices).toEqual([0, 1, 2, 3, 4])
+  })
+
   it('switches timezone frames', async () => {
     const user = userEvent.setup()
     renderApp()
@@ -168,11 +203,15 @@ describe('PhysiologyPanelApp', () => {
     expect(legend).toHaveTextContent('Commitment')
     expect(legend).toHaveTextContent('Dual-gate eligible (SOL ≤ 30 min & Eq 3 > 6 h)')
     expect(legend).toHaveTextContent('Local daytime window')
-    // sleep blocks expose duration + SE + PASS in compact inline lines
-    const firstBaseline = screen.getAllByTestId(/^baseline-sleep-block-/)[0]
-    expect(within(firstBaseline).getByText(/^10\.0 h$/)).toBeInTheDocument()
-    expect(within(firstBaseline).getByText('SE 97%')).toBeInTheDocument()
+    // sleep blocks expose the spacious two-line layout: combined duration +
+    // SE on line 1 and a clear PASS badge on line 2 (wide block)
+    const firstBaseline = screen.getByTestId('baseline-sleep-block-0')
+    expect(within(firstBaseline).getByText(/^12\.0h · SE 97%$/)).toBeInTheDocument()
     expect(within(firstBaseline).getByText('PASS')).toBeInTheDocument()
+    // the medium block degrades gracefully: duration + badge, no clipping
+    const secondBaseline = screen.getByTestId('baseline-sleep-block-1')
+    expect(within(secondBaseline).getByText(/^8\.0h$/)).toBeInTheDocument()
+    expect(within(secondBaseline).getByText('PASS')).toBeInTheDocument()
   })
 
   it('defaults to English GLOSSARY terms and switches to Chinese', async () => {
@@ -180,15 +219,23 @@ describe('PhysiologyPanelApp', () => {
     renderApp()
     const root = screen.getByTestId('panel-root')
     expect(root).toHaveAttribute('data-lang', 'en')
-    expect(screen.getByText('Instinctive Sleeper')).toBeInTheDocument()
+    expect(within(screen.getByTestId('kpi-baseline')).getByText('Instinctive Sleeper'))
+      .toBeInTheDocument()
     expect(within(screen.getByTestId('kpi-baseline')).getByText(/W_eff/)).toBeInTheDocument()
+    // the lane label wraps onto two lines instead of clipping
+    const baselineLane = screen.getByTestId('lane-baseline')
+    expect(baselineLane).toHaveTextContent('Instinctive Sleeper')
+    expect(baselineLane).toHaveTextContent('(baseline)')
     expect(screen.getByText('Track 1 — Schedule & Sleep Swimlanes')).toBeInTheDocument()
     await user.click(screen.getByTestId('lang-toggle'))
     expect(root).toHaveAttribute('data-lang', 'zh')
     expect(screen.getByText('轨 1 — 排程与睡眠泳道')).toBeInTheDocument()
     expect(screen.getByText(/样本 1/)).toBeInTheDocument()
-    // canonical model terms stay aligned in Chinese mode
-    expect(screen.getByText('Instinctive Sleeper（基线臂）')).toBeInTheDocument()
+    // canonical model terms stay untranslated in Chinese mode (KPI chip),
+    // and the lane label wraps its qualifier onto the second line
+    expect(within(screen.getByTestId('kpi-baseline')).getByText('Instinctive Sleeper'))
+      .toBeInTheDocument()
+    expect(screen.getByTestId('lane-baseline')).toHaveTextContent('（基线臂）')
     await user.click(screen.getByTestId('lang-toggle'))
     expect(root).toHaveAttribute('data-lang', 'en')
     expect(screen.getByText('Track 1 — Schedule & Sleep Swimlanes')).toBeInTheDocument()
