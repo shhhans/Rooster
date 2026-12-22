@@ -1,113 +1,138 @@
 # Rooster
 
-本仓库包含班表与睡眠事件的本地持久化时间线、班表解析、睡眠生理模型及反应式排程 HTTP 接口。前端位于独立仓库 `D:\Coding\Projects\Coflight-rooster-integration`。测试分层、夹具与运行标准见根目录 [TESTING.md](TESTING.md)。
+[![CI](https://github.com/shhhans/Rooster/actions/workflows/ci.yml/badge.svg)](https://github.com/shhhans/Rooster/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-使用 Conda 环境 `205agent`。安装运行依赖后启动：
+**Rooster is a biomathematical sleep physiology engine, an off-duty wellbeing evaluation framework, and a schedule research platform for aviation crew and irregular shift schedules.**
 
-```powershell
-conda activate 205agent
-pip install -r requirements.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+> ### Scope & Non-Clinical Disclaimer
+>
+> Rooster serves crew members' **off-duty wellbeing and recovery** — it never optimizes flight-duty alertness for an airline ([ADR-0001](docs/adr/0001-optimize-off-duty-wellbeing.md)). Every output is a biomathematical model calculation intended for research and personal schedule reflection. Rooster is **not** a clinical tool: it provides no medical advice, no clinical fatigue assessment, and no fitness-for-duty determination.
+
+## Sleep Physiology Model
+
+Rooster's core is a three-layer, strictly one-way pipeline ([ADR-0002](docs/adr/0002-decouple-physiology-metrics-and-policy.md)): objective physiology simulation, decoupled evaluation, and (in progress) planning policy.
+
+```mermaid
+flowchart TD
+    R["Roster (Duty and timezone transitions)"]
+    HB["Habitual Schedule"]
+    LX["Light exposure"]
+    MEL["Optional oral melatonin (H3)"]
+
+    subgraph L1["Layer 1: Physiology Dynamics"]
+        FG["Forger99 circadian pacemaker"]
+        BR["Breslow13 exogenous melatonin phase shift (PMC3733227, pure phase shift)"]
+        UM["UMP Kernel (Ramakrishnan 2016b + Vital-Lopez 2021, Plan B' anti-drift asymptote)"]
+        OUT["P(t) PVT mean RT, homeostatic S(t), wake threshold T(t), SOL(t), spontaneous sleep duration, instantaneous debt d(t), internal phase shift delta_phi(t)"]
+        FG --> UM
+        BR --> UM
+        UM --> OUT
+    end
+
+    subgraph L2["Layer 2: Decoupled Evaluation and Feasibility"]
+        VG["Validity gate (Strategic Nap track, Cliff Margin)"]
+        RC["Slow-Debt Recovery Curve and ReserveScore (causal 24 h)"]
+        CP["Composite Phase Deviation (CPD)"]
+        WQ["Off-Duty Waking Quality (340 ms / 0.06% BAC exceedance, W_eff)"]
+        RS["Realized Sensitivity"]
+    end
+
+    subgraph L3["Layer 3: Reactive and Proactive Scheduling (In Progress)"]
+        PL["Reactive advisories and proactive planner"]
+    end
+
+    R --> L1
+    HB --> L1
+    LX --> L1
+    MEL --> BR
+    OUT --> VG
+    OUT --> RC
+    OUT --> CP
+    OUT --> WQ
+    OUT --> RS
+    L2 --> L3
 ```
 
-班表预览需要配置 `MINIMAX_API_KEY`，用户确认后才会保存至时间线。
+### Model Components & Literature Anchors
+
+| Component | Role | Primary literature | Docs |
+| --- | --- | --- | --- |
+| Forger99 circadian pacemaker | Endogenous circadian oscillator; anchors the entrained baseline for `delta_phi(t)` | Forger, Jewett & Kronauer (1999) | [ADR-0003](docs/adr/0003-layer1-ump-and-exogenous-melatonin.md) |
+| Breslow13 exogenous melatonin (`H3`) | Chronobiotic phase shift from optional oral melatonin; pure phase shift with no acute sleep-inducing term | Breslow et al. (2013), PMC3733227 | [ADR-0003](docs/adr/0003-layer1-ump-and-exogenous-melatonin.md) |
+| UMP Kernel | Continuous `P(t)` (PVT mean RT), homeostatic `S(t)`, sleep debt `d(t)` with the plan-B' anti-drift asymptote | Ramakrishnan et al. (2016b), *Sleep* 39(1):249–262 | [Kernel doc](docs/ump-vl2021-kernel.md), [ADR-0003](docs/adr/0003-layer1-ump-and-exogenous-melatonin.md) |
+| SOL Eq (2) & spontaneous duration Eq (3) | Predicted sleep-onset latency, spontaneous sleep duration, and the 6.0 h bifurcation cliff | Vital-Lopez et al. (2021), *Sleep* 44(5):zsaa263 | [Kernel doc](docs/ump-vl2021-kernel.md), [ADR-0002](docs/adr/0002-decouple-physiology-metrics-and-policy.md) |
+| Validity gate thresholds | 340 ms PVT impairment threshold (0.06% BAC), SOL 15/30 min bands, **Strategic Nap** ≤ 40 min with a 15 min post-wake inertia buffer | Vital-Lopez et al. (2021b), *Sleep* 44(11):zsab144; Rosekind et al. (1994/1995) | [ADR-0002](docs/adr/0002-decouple-physiology-metrics-and-policy.md) |
+| PVT response speed | Duration-weighted mean of `1000 / RT(t)` | Basner & Dinges (2011), *Sleep* 34(5) | [ADR-0002](docs/adr/0002-decouple-physiology-metrics-and-policy.md) |
+| Composite Phase Deviation | Internal-phase circadian misalignment computed on `delta_phi(t)` | Fischer, Vetter & Roenneberg (2016), *Sci Rep* 6:38601 | [ADR-0002](docs/adr/0002-decouple-physiology-metrics-and-policy.md) |
+| Panel view model | Read-only `rooster-panel-v1` JSON snapshot for the visualization panel | — | [ADR-0004](docs/adr/0004-physiology-panel-view-model.md) |
+
+Exact equations, the two documented deviations from the printed supplementary material, circadian phase anchoring, and the soft-feasibility contract are recorded in the [Layer 1 kernel documentation](docs/ump-vl2021-kernel.md).
 
 ## Physiology & Schedule Visualization Panel
 
-The repository ships a standalone read-only dashboard (`web/physiology-panel/`) that renders the exported `rooster-panel-v1` snapshot (ADR-0004): five synchronized tracks on one 15-minute lattice (schedule swimlanes, UMP alertness & homeostasis, feasibility sweep, Slow-Debt recovery, circadian phase shift), a cross-track crosshair with a monospace readout bar, per-block diagnostic cards, and bilingual `EN / 中文` labels. Serve it statically with zero backend:
-
-```bash
-cd web/physiology-panel
-pnpm install && pnpm build
-pnpm capture:screenshots   # regenerates the screenshots below (needs Edge or Chrome)
-```
+The repository ships a standalone read-only dashboard (`web/physiology-panel/`) that renders the exported `rooster-panel-v1` snapshot ([ADR-0004](docs/adr/0004-physiology-panel-view-model.md)): five synchronized tracks on one 15-minute lattice, a cross-track crosshair with a monospace readout bar, and per-block physiological diagnostic cards. It runs fully static, with zero backend.
 
 ![Rooster Physiology & Schedule Panel — five synchronized tracks for Eva D (SYD arrival): Vanilla LLM vs Instinctive Sleeper with the Realized Sensitivity overlay, 144 h Recovery Tail and the cross-track crosshair locked at an off-duty waking point where the Vanilla LLM plan crosses the 340 ms line](docs/assets/physiology-panel-5-tracks.png)
 
-_Figure 1 — Full five-track overview (Eva D · Vanilla LLM vs Instinctive Sleeper · Effective view · Realized Sensitivity dashed overlay · 144 h Recovery Tail · crosshair locked at +40 h, readout bar showing both arms' physiology)._
+_Figure 1 — Five-track overview (Eva D · Vanilla LLM vs Instinctive Sleeper · Effective view · crosshair locked at +40 h). The UMP alertness track shows `P(t)` against the 340 ms impairment threshold, with **Duty** windows and off-duty intervals visually separated per [ADR-0001](docs/adr/0001-optimize-off-duty-wellbeing.md) / [ADR-0004](docs/adr/0004-physiology-panel-view-model.md); the Slow-Debt track draws the zero-jump causal **Slow-Debt Recovery Curve** with its **ReserveScore**; the phase track shows the internal phase shift `delta_phi(t)`; the dashed **Realized Sensitivity** overlay previews how the plan would score if sleep occurred later or shorter than planned, and the 144 h Recovery Tail extends the causal horizon past the planning window._
 
 ![Block diagnostics of the failing Eva A Vanilla LLM sample in Raw plan view: 2-column per-block cards with SOL, planned vs spontaneous duration, sleep efficiency, Cliff Margin, inertia buffer, PASS/FAIL badges and structured failure codes, plus the green-bordered scenario insight box](docs/assets/physiology-panel-diagnostics.png)
 
-_Figure 2 — Block diagnostics + scenario insight (Eva A failing sample · Raw plan view · structured gate-failure codes with verbatim details)._
+_Figure 2 — Per-block physiological diagnostics (Eva A failing sample · Raw plan view). Each **Sleep Block** card reports predicted SOL against the 15/30 min thresholds, planned vs spontaneous duration across the Eq 3 6.0 h bifurcation cliff with its signed **Cliff Margin**, sleep efficiency, and the post-wake inertia buffer, with structured gate-failure codes and verbatim details in the scenario insight box._
 
-## 本地数据库
+Local static preview:
 
-- 实际使用的数据库：`D:\Coding\Projects\Rooster-main\.timeline_kens\kernel.db`。未设置环境变量时，默认路径为**启动后端时的当前目录**下的 `.timeline_kens/kernel.db`。
-- 测评沙盒初始数据库：`D:\Coding\Projects\Rooster-main\.timeline_kens\evaluation-initial-2026-11.db`，包含 Eva 的测评初始日程。模拟实际睡眠不代表真实记录。
-
-`ROOSTER_TIMELINE_DB` 可指定后端使用的数据库。为保留可重复使用的沙盒初始状态，先复制一份，再启动后端：
-
-```powershell
-conda activate 205agent
-Copy-Item 'D:\Coding\Projects\Rooster-main\.timeline_kens\evaluation-initial-2026-11.db' 'D:\Coding\Projects\Rooster-main\.timeline_kens\evaluation-run.db'
-$env:ROOSTER_TIMELINE_DB = 'D:\Coding\Projects\Rooster-main\.timeline_kens\evaluation-run.db'
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```bash
+cd web/physiology-panel
+pnpm install
+pnpm build && pnpm preview
 ```
 
-同一个 PowerShell 会话中切回实际数据库时，先停止后端，再执行 `Remove-Item Env:ROOSTER_TIMELINE_DB`，并从 `D:\Coding\Projects\Rooster-main` 启动后端。数据库文件为本地数据，不随 Git 提交。
+## Quick Start
 
-## 离线消融测评（rooster_eval）
+Requires Python 3.11+.
 
-`rooster_eval` 是三臂（`instinctive` / `vanilla_llm` / `rooster_full`）离线消融测评工具，场景 fixture 由静态沙盒初态库只读提取固化（见 `rooster_eval/scenarios/README.md`）。CLI 入口：
-
-```powershell
-conda activate 205agent
-python -m rooster_eval.ablation extract --source-db <path-to>/evaluation-initial-2026-11.db --output-dir rooster_eval/scenarios
-python -m rooster_eval.ablation run --mode mock --output-dir <output-dir>
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-`run` 的产物全部写入 `--output-dir`：`traces.jsonl`（逐样本流式落盘）、`progress.json`（实时进度）与最终 `report.json` / `report.md`。没有独立的 `report` 子命令：报告只在全部样本完成后生成。
+Environment variables:
 
-### 持续落盘与输出目录保护（Issue #27）
+- `ROOSTER_TIMELINE_DB` — optional path to the SQLite timeline database. When unset, the backend uses `.timeline_kens/kernel.db` under the directory it is started from. To keep a reusable initial state intact, copy the database file first and point this variable at the copy.
+- `MINIMAX_API_KEY` — required for roster preview (LLM-assisted parsing). A key is persisted to the timeline only after explicit user confirmation. Never commit API keys or database files.
 
-- 每完成一个 `(scenario, arm, sample)` 单元，立即在线程锁保护下向 `traces.jsonl` 原子追加一行完整 TraceRecord JSON，并执行 `flush()` + `os.fsync()`；中途中断（崩溃、断电）时所有已完成样本均已持久化。
-- 未传 `--resume` 且输出目录已存在非空 `traces.jsonl` 时，直接报错拒绝覆盖，提示改用 `--resume` 或 `--overwrite`。
-- `--overwrite` 清空 `traces.jsonl`、`progress.json`、`report.json`、`report.md` 后重新开始；`--resume` 与 `--overwrite` 互斥，同时传入直接报错。
+For running the test suite, see [TESTING.md](TESTING.md).
 
-### 断点续跑（--resume）
+## Architecture & Documentation Index
 
-- 默认跳过所有已有样本中最新一条记录非 `provider_error` 的单元（`gate_passed`、`gate_failure`、`schema_error` 均为真实模型输出，绝不重抽，防选择偏差）；最新一条为 `provider_error` 的样本默认重跑，新结果追加至 `traces.jsonl` 末尾（保留完整审计历史，不原地改写旧行）。
-- `--skip-provider-errors` 开启时严格跳过所有已有样本（含 `provider_error`）。
-- 读取 `traces.jsonl` 时忽略纯空行；损坏/非法 JSON 行显式报错并带行号，绝不静默丢数据。
-- 实验指纹强校验：`mode`、`provider`、`model`、`max_rounds`、`tail_trigger_minutes`、`fixture_sha256` 任一与已有 traces 不一致立即报错拒绝混拼；`git_commit` 默认也要求一致，`--allow-commit-mismatch` 显式放行时向 stderr 打印告警并在 `report.json` 记录 `commit_mismatch_allowed: true` 与 `observed_git_commits`。
-- 最终报告按 `(scenario_id, arm, sample_index)` 取最后一条记录去重并稳定排序；`report.json` 记录 `resumed`（bool）与 `total_trace_lines`（int，含历史重跑行的原始记录行数）。
+| Document | Contents |
+| --- | --- |
+| [GLOSSARY.md](GLOSSARY.md) | Canonical domain vocabulary for the whole project |
+| [docs/ump-vl2021-kernel.md](docs/ump-vl2021-kernel.md) | Layer 1 kernel: equations, documented deviations, phase anchoring, verification |
+| [docs/adr/0001-optimize-off-duty-wellbeing.md](docs/adr/0001-optimize-off-duty-wellbeing.md) | Off-duty wellbeing boundary (never optimizing flight-duty alertness) |
+| [docs/adr/0002-decouple-physiology-metrics-and-policy.md](docs/adr/0002-decouple-physiology-metrics-and-policy.md) | Decoupled physiology / metrics / policy layers and gate thresholds |
+| [docs/adr/0003-layer1-ump-and-exogenous-melatonin.md](docs/adr/0003-layer1-ump-and-exogenous-melatonin.md) | Layer 1 composition: Forger99 + Breslow13 feeding the UMP Kernel |
+| [docs/adr/0004-physiology-panel-view-model.md](docs/adr/0004-physiology-panel-view-model.md) | Read-only `rooster-panel-v1` view-model contract |
+| [TESTING.md](TESTING.md) | Test tiers, fixtures, and how to run tests |
+| [rooster_eval/README.md](rooster_eval/README.md) | Offline ablation harness: CLI, streaming persistence, resume, concurrency |
+| [LICENSE](LICENSE) | MIT License |
 
-### 有界并发与实时进度
+## Status & Roadmap
 
-- `--concurrency <N>` 默认 `3`，范围 `>= 1`（`0` 报错；`1` 退回严格串行）。先单线程计算各场景确定性 `instinctive` 基准并复用，再以独立 `(scenario, arm, sample)` 为单元并发执行 LLM 任务；单个 `rooster_full` 样本内部 Round `0 → 1 → 2` 保持串行。报告按稳定排序产出，并发与串行在同数据下结果一致。
-- stderr 每完成一个样本立即打印并 flush 一行进度，例如 `[12/54] eva-b-... | rooster_full | s=1 | pass (rounds=2, 87.4s) | elapsed=14m12s`。
-- `progress.json` 每完成一个样本（以及 `--resume` 跳过初始化后）通过临时文件 + `flush()` + `os.fsync()` + `os.replace()` 原子更新，记录 `completed`、`total`、`by_arm`、`by_scenario`、`status_counts`（`passed` / `gate_failure` / `schema_error` / `provider_error` 等）、`elapsed_seconds`、`resumed`、`updated_at`；重跑替换的 `provider_error` 不重复计数。
+**Complete:**
 
-### 超时与传输重试（live 模式）
+- Layer 1 physiology kernel — UMP + Vital-Lopez (2021) with Forger99 + Breslow13 phase dynamics and the plan-B' anti-drift asymptote.
+- Layer 2 decoupled evaluation facade — strict **Validity** gate, causal **Slow-Debt Recovery Curve** / **ReserveScore**, **Composite Phase Deviation**, **Off-Duty Waking Quality**, **Realized Sensitivity**, and the **Instinctive Sleeper** baseline.
+- Standalone five-track visualization panel (`rooster-panel-v1`).
 
-- `MINIMAX_TIMEOUT_SECONDS` 默认 `240` 秒（环境变量与构造参数仍可覆盖）。
-- 传输层有限次指数退避重试：默认最多重试 2 次（单轮最多 3 次尝试），退避 `2s → 6s` 加微小抖动；`MINIMAX_MAX_RETRIES`、`MINIMAX_RETRY_BACKOFF_SECONDS`、`MINIMAX_RETRY_JITTER_SECONDS` 可覆盖（测试中可设 0 加速）。
-- 仅瞬态错误重试（读/连超时、SSL EOF、连接重置、HTTP 429/500/502/503/504）；`400`/`401`/`403` 等非瞬态客户端错误首次尝试立即失败。
-- trace 单轮记录诚实记录 `attempts`（旧记录缺省按 1 兼容）；重试耗时计入该轮 `latency_ms`，失败重试不隐藏、不虚报失败轮 token。
+**In progress:**
 
-运行消融测评测试：
+- Layer 3 reactive & proactive planner (`rooster_full`).
+- Full offline ablation benchmarks.
 
-```powershell
-conda activate 205agent
-$env:ROOSTER_IMPORT_PATH = 'app.invocation'
-$env:ROOSTER_RESET_FN = 'app.invocation.reset_isolated_db'
-python -m pytest tests/test_eval_ablation_cli.py tests/test_eval_ablation_runner.py tests/test_eval_ablation_reports.py tests/test_eval_ablation_resilience.py tests/test_eval_ablation_provider_retry.py -q
-```
-
-测评试跑一律输出到临时目录，不污染仓库；严禁提交 `.db` 文件或任何密钥。
-
-## Layer 1 生理模型
-
-默认主力内核为 UMP（Ramakrishnan 2016b）+ Vital-Lopez (2021)（SLEEP 44(5):zsaa263），含方案 B' 抗漂移睡眠债渐近线：`pipeline` 默认在轨迹逐行真实产出 UMP 字段（`ump_S_ms`、`ump_debt`、`ump_alertness_ms`、`ump_sol_min`、`ump_phase_offset_hours`），同时保留旧 `S`/`C`/`inertia` 兼容字段；`kernel='dbb84'/'ba99'/'pr07'` 为显式研究对照切换入口。相位注入以用户习惯作息的 Forger99 驯化平衡轨为基线（`entrained_baseline`）：无跨时区/无相移时 `delta_phi(t) ≡ 0`，产品路径严格 100% 退化为原版 Vital-Lopez (2021)；真实跨时区旅行按经典 jet-lag 符号（东飞 < 0、西飞 > 0）输出非零偏移。软可行性层以共享行构建器产出连续指标，并生成结构化软告警（`soft_issues`）与综合状态（`soft_status`），复盘结果以顶层 `soft_advisories` 真实消费；硬阈值报告语义不变。公式、相位锚定与数值锚点见 `docs/ump-vl2021-kernel.md`，对照基准见 `benchmarks/ump_vl2021_comparison.py`。Issue #13 校准（Layer 2 主源审计）：时钟原点取 `CIRCADIAN_ORIGIN_HOURS = 5.0`（C 峰 06:30、谷 22:30 本地时），并把 16w/8s 稳态的 07:00 醒来状态精确钉在 `d0 = L0/U`（方案 B' 闭式 `d_sleep ≈ -1.0563`），使充分休息的 23:00 入睡自发时长回到论文校准的 8.00 h（旧渐近线 + 旧原点仅 6.11 h；仅修原点为 ≈ 6.87 h）。
-
-运行测试：
-
-```powershell
-conda activate 205agent
-pip install -r requirements-dev.txt
-$env:ROOSTER_IMPORT_PATH = 'app.invocation'
-$env:ROOSTER_RESET_FN = 'app.invocation.reset_isolated_db'
-python -m pytest tests -q
-```
-
-睡眠模型输出是模型计算结果，不是临床疲劳或适任判断。
+All model outputs are calculations, not clinical fatigue or fitness-for-duty judgments.
