@@ -3,9 +3,11 @@
 # >= 20s: heavyweight end-to-end sandbox simulations such as the rooster_eval
 # mock ablation suite, minutes-scale numerical convergence sweeps such as
 # half-step 7-day rollouts, and heavyweight physiology literature
-# regressions). Default runs and fast lanes deselect them via
-# ``-m "not slow"``; the full suite (``pytest tests``) always includes every
-# case. Markers never change assertions or numeric tolerances.
+# regressions). ``addopts`` here only enables ``--strict-markers``: no tier is
+# deselected by default, so slow tests are excluded solely via an explicit
+# marker filter such as ``-m "not slow"`` in fast lanes / CI, while the default
+# ``pytest tests`` run always includes every case. Markers never change
+# assertions or numeric tolerances.
 markers = [
     "slow: heavyweight test (heavyweight end-to-end sandbox simulation, minutes-scale numerical convergence, heavyweight physiology literature regression); excluded from fast lanes via -m \"not slow\"",
     "provenance_platform_bound: bit-exact provenance / 1-ULP platform-bound test (frozen trace hashes and exact analytic fixtures reproduce only on the frozen Windows conda toolchain); assertions and tolerances unchanged, still executed locally, excluded from Linux CI lanes; tracked in shhhans/Rooster#35",
@@ -20,8 +22,8 @@ target-version = "py311"
 
 [tool.ruff.lint]
 # Legacy-ratchet gate: keep the CI ``checks`` job on real-error classes only
-# (syntax errors, undefined names, shadowed redefinitions). The existing
-# codebase carries ~190 pre-existing style items (F401 114, E702 44, E402 36,
-# E701 22, E741 12, F841 7); tightening to the full pyflakes/style set stays
-# out of this governance PR to avoid a large unrelated diff.
+# (syntax errors, undefined names, shadowed redefinitions). The codebase still
+# carries pre-existing style items, so tightening to the full pyflakes/style
+# set stays out of scope to avoid a large unrelated diff. Per TESTING.md, do
+# not hand-copy dynamic lint counts here.
 select = ["E9", "F63", "F7", "F82", "F811"]
