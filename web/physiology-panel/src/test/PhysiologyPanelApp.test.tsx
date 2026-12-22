@@ -130,6 +130,37 @@ describe('PhysiologyPanelApp', () => {
     expect(screen.queryByTestId('track1-tooltip')).not.toBeInTheDocument()
   })
 
+  it('renders honest em-dashes for null planned hours / SE in the hover card', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await user.hover(screen.getByTestId('baseline-sleep-block-2'))
+    const card = screen.getByTestId('track1-tooltip')
+    // null planned_hours / sol_minutes / sleep_efficiency render '—' exactly
+    // like the inline bars — never fabricated '0.0 h planned' or 'SE 0%'
+    expect(card).toHaveTextContent('— · — · —')
+    expect(card.textContent).not.toContain('0.0 h')
+    expect(card.textContent).not.toContain('SE 0%')
+    expect(card.textContent).not.toContain('SOL 0')
+    expect(card.getAttribute('role')).toBe('tooltip')
+    await user.unhover(screen.getByTestId('baseline-sleep-block-2'))
+    expect(screen.queryByTestId('track1-tooltip')).not.toBeInTheDocument()
+  })
+
+  it('clears the hover card when switching sample or scenario', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await user.hover(screen.getByTestId('baseline-sleep-block-0'))
+    expect(screen.getByTestId('track1-tooltip')).toBeInTheDocument()
+    // switching sample resets the hover state
+    await user.click(screen.getByTestId('sample-tab-1'))
+    expect(screen.queryByTestId('track1-tooltip')).not.toBeInTheDocument()
+    // reopen on the new sample, then switch scenario: cleared again
+    await user.hover(screen.getByTestId('baseline-sleep-block-0'))
+    expect(screen.getByTestId('track1-tooltip')).toBeInTheDocument()
+    await user.click(screen.getByTestId('scenario-pill-1'))
+    expect(screen.queryByTestId('track1-tooltip')).not.toBeInTheDocument()
+  })
+
   it('keeps the 144 h tail zone inside the semi-transparent shading layer', async () => {
     const user = userEvent.setup()
     renderApp()
@@ -177,6 +208,12 @@ describe('PhysiologyPanelApp', () => {
     expect(screen.getByTestId('kpi-baseline')).toHaveTextContent('Instinctive Sleeper')
     expect(screen.getByTestId('kpi-baseline')).toHaveTextContent('W_eff')
     expect(screen.getByTestId('kpi-comparison')).toHaveTextContent('Vanilla LLM')
+    // R4: the PVT row renders the compact single-tail-unit format
+    // "278.5 / 366.2 / 387.2 ms" — never per-value units like "278.5 ms / ..."
+    const baselineCard = screen.getByTestId('kpi-baseline')
+    expect(within(baselineCard).getByText('278.5 / 366.2 / 387.2 ms')).toBeInTheDocument()
+    expect(baselineCard.textContent).not.toContain('278.5 ms')
+    expect(baselineCard.textContent).not.toContain('366.2 ms')
     const delta = screen.getByTestId('kpi-delta')
     expect(delta).toHaveTextContent('ΔW_eff')
     expect(delta).toHaveTextContent('Δd_bar')

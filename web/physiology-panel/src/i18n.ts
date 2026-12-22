@@ -69,6 +69,11 @@ const EN: Record<string, string | ((...args: any[]) => string)> = {
   loadError: 'Failed to load panel data.',
   daylightLabel: 'Day',
   efficiency: 'SE',
+  commitmentFixed: 'Fixed Commitment',
+  commitmentFlexible: 'Flexible Commitment',
+  tooltipPlanned: (value: string) => `${value} h planned`,
+  tooltipSolMinutes: (value: string) => `SOL ${value} min`,
+  tooltipSePercent: (value: string) => `SE ${value}%`,
 } as const
 
 export type StringKey = keyof typeof EN
@@ -135,6 +140,11 @@ const ZH: Record<string, string | ((...args: any[]) => string)> = {
   loadError: '面板数据加载失败。',
   daylightLabel: '天',
   efficiency: 'SE',
+  commitmentFixed: '固定 Commitment',
+  commitmentFlexible: '灵活 Commitment',
+  tooltipPlanned: (value: string) => `规划 ${value} h`,
+  tooltipSolMinutes: (value: string) => `SOL ${value} 分钟`,
+  tooltipSePercent: (value: string) => `SE ${value}%`,
 }
 
 export function makeT(lang: Lang) {

@@ -492,6 +492,7 @@ body {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }

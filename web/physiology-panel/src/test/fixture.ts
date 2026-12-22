@@ -96,9 +96,13 @@ function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
                   wEff: number, comparison: PanelView['comparison']): PanelView {
   const blocks = [
     { id: `${kind}-b0`, start_utc: '2026-11-12T21:00:00Z', end_utc: '2026-11-13T09:00:00Z',
-      start_offset_hours: 8, end_offset_hours: 20, planned_hours: 12.0 },
+      start_offset_hours: 8, end_offset_hours: 20, planned_hours: 12.0 as number | null },
     { id: `${kind}-b1`, start_utc: '2026-11-13T21:00:00Z', end_utc: '2026-11-14T05:00:00Z',
-      start_offset_hours: 32, end_offset_hours: 40, planned_hours: 8.0 },
+      start_offset_hours: 32, end_offset_hours: 40, planned_hours: 8.0 as number | null },
+    // Null planned hours / null diagnostics: exercises the honest '—' hover
+    // rendering (R4 blocking fix) — never '0.0 h planned' or 'SE 0%'.
+    { id: `${kind}-b2`, start_utc: '2026-11-14T09:00:00Z', end_utc: '2026-11-14T15:00:00Z',
+      start_offset_hours: 44, end_offset_hours: 50, planned_hours: null as number | null },
   ]
   return {
     kind,
@@ -111,7 +115,7 @@ function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
         { code: 'sleep_efficiency_below_85', block_id: blocks[1].id, detail: 'SE 78.0% < 85%' },
       ],
     },
-    sleep_blocks: blocks.map((block) => ({
+    sleep_blocks: blocks.map((block, blockIndex) => ({
       block_id: block.id,
       start_utc: block.start_utc,
       end_utc: block.end_utc,
@@ -119,11 +123,11 @@ function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
       end_offset_hours: block.end_offset_hours,
       track: 'main_sleep' as const,
       planned_hours: block.planned_hours,
-      sol_minutes: 11.7,
+      sol_minutes: blockIndex === 2 ? null : 11.7,
       sol_optimal: true,
       spontaneous_duration_h: 7.99,
-      realized_sleep_h: block.planned_hours - 0.2,
-      sleep_efficiency: passed ? 0.97 : 0.78,
+      realized_sleep_h: block.planned_hours === null ? null : block.planned_hours - 0.2,
+      sleep_efficiency: blockIndex === 2 ? null : (passed ? 0.97 : 0.78),
       unfilled_plan_h: 0,
       truncation_deficit_h: 0,
       cliff_margin_h: 1.2,

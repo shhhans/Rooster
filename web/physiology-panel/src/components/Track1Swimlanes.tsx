@@ -28,9 +28,10 @@
  * history / 144 h tail zones are semi-transparent so the lane separators
  * stay visible beneath them.
  */
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import type { PanelData, PanelScenario, PanelView, SleepBlockDiagnostics, TimezoneFrame } from '../types'
+import type { BlockSpan, PanelData, PanelScenario, PanelView, SleepBlockDiagnostics,
+  TimezoneFrame } from '../types'
 import type { TFunc } from '../i18n'
 import type { ViewMode } from '../PhysiologyPanelApp'
 import { dayLabel, formatTick, frameOffsetMinutes } from '../format'
@@ -84,6 +85,34 @@ function splitLaneLabel(label: string): [string, string | null] {
   return [label, null]
 }
 
+/**
+ * Shared hover-card rows for one Sleep Block, used by both the baseline and
+ * the comparison arm (R4 fix: single source, honest rendering). Any null
+ * `planned_hours` / `sol_minutes` / `sleep_efficiency` renders as '—' —
+ * exactly like the inline bars — and is never fabricated into
+ * '0.0 h planned' or 'SE 0%'.
+ */
+function buildSleepHoverRows(block: BlockSpan,
+                             diag: SleepBlockDiagnostics | null | undefined,
+                             t: TFunc): string[] {
+  const planned = block.planned_hours == null
+    ? '—'
+    : t('tooltipPlanned', block.planned_hours.toFixed(1))
+  const sol = diag?.sol_minutes == null
+    ? '—'
+    : t('tooltipSolMinutes', diag.sol_minutes.toFixed(1))
+  const se = diag?.sleep_efficiency == null
+    ? '—'
+    : t('tooltipSePercent', String(Math.round(diag.sleep_efficiency * 100)))
+  return [
+    `${block.start_utc} → ${block.end_utc}`,
+    `${planned} · ${sol} · ${se}`,
+    diag && !diag.passed
+      ? `${t('fail')}: ${diag.failure_reasons.map((reason) => reason.code).join(', ')}`
+      : t('pass'),
+  ]
+}
+
 export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, frame,
                                   tailOn, t }: {
   panel: PanelData
@@ -133,6 +162,19 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
       title, rows })
   }
   const hideHover = () => setHover(null)
+
+  // Any scenario / sample / view / mode / tail switch clears a lingering
+  // hover card so it can never keep showing the previous selection's data
+  // (R4 fix: the view object identity changes on every sample switch, even
+  // when a fallback sample shares the previous sample's deduplicated grid).
+  const scenarioId = scenario.scenario_id
+  const viewId = view?.grid_id ?? -1
+  const baselineViewId = baselineView?.grid_id ?? -1
+  const viewRef = view ?? null
+  const baselineRef = baselineView ?? null
+  useEffect(() => {
+    setHover(null)
+  }, [scenarioId, viewRef, baselineRef, viewId, baselineViewId, mode, tailOn])
 
   const viewBlocks = view?.blocks ?? []
   const diagnosticsById = new Map<string, SleepBlockDiagnostics>()
@@ -288,9 +330,9 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
             const width = (commitment.end_offset_hours - commitment.start_offset_hours) * pxPerHour
             return (
               <g key={commitment.id} data-testid={`commitment-block-${index}`}
-                onMouseEnter={(event) => showHover(event, commitment.label,
-                  [commitment.locked ? 'Fixed Commitment' : 'Flexible Commitment',
-                    `${commitment.start_utc} → ${commitment.end_utc}`])}
+                onMouseEnter={(event) => showHover(event, commitment.label, [
+                  commitment.locked ? t('commitmentFixed') : t('commitmentFlexible'),
+                  `${commitment.start_utc} → ${commitment.end_utc}`])}
                 onMouseLeave={hideHover}>
                 <rect x={x(commitment.start_offset_hours) + 1} y={top + 3}
                   width={Math.max(width - 2, 3)} height={lanes[laneIndex].height - 6}
@@ -336,15 +378,8 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
                 passed={diag?.passed ?? true}
                 testId={`baseline-sleep-block-${index}`}
                 tooltip={`${t('laneBaseline')} · ${block.start_utc} → ${block.end_utc}`}
-                onEnter={(event) => showHover(event, t('laneBaseline'), [
-                  `${block.start_utc} → ${block.end_utc}`,
-                  `${(block.planned_hours ?? 0).toFixed(1)} h planned`
-                    + ` · SOL ${diag?.sol_minutes != null ? diag.sol_minutes.toFixed(1) : '—'} min`
-                    + ` · SE ${diag ? Math.round((diag.sleep_efficiency ?? 0) * 100) : '—'}%`,
-                  diag && !diag.passed
-                    ? `${t('fail')}: ${diag.failure_reasons.map((reason) => reason.code).join(', ')}`
-                    : t('pass'),
-                ])}
+                onEnter={(event) => showHover(event, t('laneBaseline'),
+                  buildSleepHoverRows(block, diag, t))}
                 onLeave={hideHover}
                 t={t}
               />
@@ -373,15 +408,8 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
                 testId={`comparison-sleep-block-${index}`}
                 tooltip={`${t('laneComparison')} (${mode === 'raw' ? t('raw') : t('effective')}) · ${block.start_utc} → ${block.end_utc}`}
                 onEnter={(event) => showHover(event,
-                  `${t('laneComparison')} (${mode === 'raw' ? t('raw') : t('effective')})`, [
-                    `${block.start_utc} → ${block.end_utc}`,
-                    `${(block.planned_hours ?? 0).toFixed(1)} h planned`
-                      + ` · SOL ${diag?.sol_minutes != null ? diag.sol_minutes.toFixed(1) : '—'} min`
-                      + ` · SE ${diag ? Math.round((diag.sleep_efficiency ?? 0) * 100) : '—'}%`,
-                    diag && !diag.passed
-                      ? `${t('fail')}: ${diag.failure_reasons.map((reason) => reason.code).join(', ')}`
-                      : t('pass'),
-                  ])}
+                  `${t('laneComparison')} (${mode === 'raw' ? t('raw') : t('effective')})`,
+                  buildSleepHoverRows(block, diag, t))}
                 onLeave={hideHover}
                 t={t}
               />
@@ -414,7 +442,7 @@ export function Track1Swimlanes({ panel, scenario, baselineView, view, mode, fra
         </g>
       </svg>
       {hover && (
-        <div className="track1-tooltip" data-testid="track1-tooltip"
+        <div className="track1-tooltip" data-testid="track1-tooltip" role="tooltip"
           style={{ left: hover.left, top: hover.top }}>
           <div className="track1-tooltip-title">{hover.title}</div>
           {hover.rows.map((row) => (
@@ -457,7 +485,10 @@ function SleepRect({ x, y, width, height, fill, stroke, dash, textColor, planned
   const canHours = width >= 22
   const hours = planned === null ? '—' : planned.toFixed(1)
   const se = efficiency === null ? null : Math.round(efficiency * 100)
-  const line1 = canCombined ? `${hours}h · SE ${se}%` : `${hours}h`
+  // Honest null rendering inline (R4): a null planned duration renders '—'
+  // exactly like the hover card, never a fabricated '0.0h'.
+  const line1 = canCombined ? `${hours}h · SE ${se}%`
+    : planned === null ? '—' : `${hours}h`
   const badgeText = passed ? t('pass') : t('fail')
   const badgeBg = passed ? (darkFill ? 'rgba(255,255,255,0.28)' : '#DCFCE7')
     : '#FEE2E2'
@@ -472,7 +503,7 @@ function SleepRect({ x, y, width, height, fill, stroke, dash, textColor, planned
         <text x={x + 7} y={y + 15} fontSize={9.5} fontWeight={700}
           fill={textColor}
           textLength={canCombined ? Math.max(width - 14, 10) : undefined}
-          lengthAdjust={canCombined ? 'spacingAndGlyphs' : undefined}>{line1}</text>
+          lengthAdjust={canCombined ? 'spacing' : undefined}>{line1}</text>
       )}
       {canBadge && (
         <g data-testid={`${testId}-badge`}>
