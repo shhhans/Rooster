@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 
 from app.planning.schedule_edit import edit_schedule
-from app.planning.observation import observe_event
+from app.observation import observe_event
 
 
 def test_batch_edit_returns_cross_track_neighbors_and_does_not_mutate():

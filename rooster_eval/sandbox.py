@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app.planning.observation import observe_event, observe_track
+from app.observation import observe_event, observe_track
 from rooster_eval.scoring import instant
 
 

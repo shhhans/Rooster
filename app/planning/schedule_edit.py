@@ -4,7 +4,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from app.contracts.time import dt, stamp
-from app.planning.observation import KINDS, _event, _instant
+from app.observation import KINDS, _event, _instant
 
 
 WRITABLE = {track: kinds for track, kinds in KINDS.items()

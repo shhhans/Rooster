@@ -1,6 +1,6 @@
 import pytest
 
-from app.planning.observation import observe_event, observe_track
+from app.observation import observe_event, observe_track
 
 
 def fixture():

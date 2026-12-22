@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
 from app.contracts.time import dt, local_instant, stamp
-from app.planning.observation import TRACKS, observe_event, observe_track
+from app.observation import TRACKS, observe_event, observe_track
 from app.planning.reactive_review import compare, review
 from app.planning.schedule_edit import edit_schedule
 from app.planning.state import digest
