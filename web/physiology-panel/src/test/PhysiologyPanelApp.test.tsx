@@ -8,7 +8,7 @@
  * toggle.
  */
 import { describe, expect, it } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PhysiologyPanelApp } from '../PhysiologyPanelApp'
 import { makeFixture } from './fixture'
@@ -90,7 +90,10 @@ describe('PhysiologyPanelApp', () => {
 
   it('paints lane bases before zone shading before data bars (no occlusion regression)', () => {
     renderApp()
-    const svg = screen.getByTestId('track1-svg')
+    // Slice 2: Tracks 2–5 repeat the shared shading/reference/axis layers;
+    // scope every layer assertion to the Track 1 card.
+    const track1 = screen.getByTestId('track1')
+    const svg = within(track1).getByTestId('track1-svg')
     // Standards fix B1: the SVG is composed of strictly ordered layers —
     // opaque white lane frames FIRST, then the semi-transparent zone
     // shading, then the reference line, then the data bars, then the axis.
@@ -101,12 +104,12 @@ describe('PhysiologyPanelApp', () => {
     expect(indices).toEqual([0, 1, 2, 3, 4])
     // the lane-base layer carries opaque white frames for every lane
     const whiteFrames = Array.from(
-      screen.getByTestId('layer-lane-bases').querySelectorAll('rect'))
+      within(track1).getByTestId('layer-lane-bases').querySelectorAll('rect'))
       .filter((rect) => rect.getAttribute('fill') === '#FFFFFF')
     expect(whiteFrames.length).toBeGreaterThanOrEqual(4)
     // the four advertised shadings live in the shading layer, on top of the
     // frames and strictly below the bars layer
-    const shading = screen.getByTestId('layer-zone-shading')
+    const shading = within(track1).getByTestId('layer-zone-shading')
     expect(shading.querySelectorAll('[data-testid="zone-history"]').length).toBe(1)
     expect(shading.querySelectorAll('[data-testid="shading-daytime"]').length)
       .toBeGreaterThan(0)
@@ -166,13 +169,15 @@ describe('PhysiologyPanelApp', () => {
     renderApp()
     expect(screen.queryByTestId('zone-tail')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('tail-toggle'))
-    // the tail zone must live in layer-zone-shading (between the lane bases
-    // and the bars), never behind the opaque lane frames
-    const shading = screen.getByTestId('layer-zone-shading')
+    // Slice 2: every visible track renders the shared tail zone; Track 1's
+    // instance must live in layer-zone-shading (between the lane bases and
+    // the bars), never behind the opaque lane frames.
+    const track1 = screen.getByTestId('track1')
+    const shading = within(track1).getByTestId('layer-zone-shading')
     const tail = within(shading).getByTestId('zone-tail')
     expect(tail).toBeInTheDocument()
     expect(tail.getAttribute('fill-opacity')).toBe('0.6')
-    const svg = screen.getByTestId('track1-svg')
+    const svg = within(track1).getByTestId('track1-svg')
     const layerIds = ['layer-lane-bases', 'layer-zone-shading', 'layer-reference',
       'layer-bars', 'layer-axis']
     const indices = layerIds.map((id) => Array.from(svg.children)
@@ -198,7 +203,8 @@ describe('PhysiologyPanelApp', () => {
     renderApp()
     expect(screen.queryByTestId('zone-tail')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('tail-toggle'))
-    expect(screen.getByTestId('zone-tail')).toBeInTheDocument()
+    // every visible track (1–5) renders the shared tail zone
+    expect(screen.getAllByTestId('zone-tail').length).toBe(5)
     await user.click(screen.getByTestId('tail-toggle'))
     expect(screen.queryByTestId('zone-tail')).not.toBeInTheDocument()
   })
@@ -225,16 +231,17 @@ describe('PhysiologyPanelApp', () => {
 
   it('renders Track 1 swimlanes with Duty, Commitment, dual-arm sleep blocks and legend', () => {
     renderApp()
-    expect(screen.getByTestId('track1')).toHaveTextContent('Track 1 — Schedule & Sleep Swimlanes')
+    const track1 = screen.getByTestId('track1')
+    expect(track1).toHaveTextContent('Track 1 — Schedule & Sleep Swimlanes')
     expect(screen.getAllByTestId(/^duty-block-/).length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByTestId(/^commitment-block-/).length).toBe(1)
     expect(screen.getAllByTestId(/^actual-sleep-/).length).toBe(2)
     expect(screen.getAllByTestId(/^baseline-sleep-block-/).length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByTestId(/^comparison-sleep-block-/).length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByTestId('reference-line')).toBeInTheDocument()
-    expect(screen.getByTestId('zone-history')).toBeInTheDocument()
-    expect(screen.getAllByTestId('shading-daytime').length).toBeGreaterThan(0)
-    expect(screen.getAllByTestId('shading-dual-gate').length).toBeGreaterThan(0)
+    expect(within(track1).getByTestId('reference-line')).toBeInTheDocument()
+    expect(within(track1).getByTestId('zone-history')).toBeInTheDocument()
+    expect(within(track1).getAllByTestId('shading-daytime').length).toBeGreaterThan(0)
+    expect(within(track1).getAllByTestId('shading-dual-gate').length).toBeGreaterThan(0)
     const legend = screen.getByTestId('track1-legend')
     expect(legend).toHaveTextContent('Duty (hard constraint)')
     expect(legend).toHaveTextContent('Commitment')
@@ -285,5 +292,283 @@ describe('PhysiologyPanelApp', () => {
     expect(select).toHaveValue('vanilla_llm')
     await user.selectOptions(select, 'vanilla_llm')
     expect(screen.getByTestId('kpi-comparison')).toHaveTextContent('Vanilla LLM')
+  })
+})
+
+describe('Slice 2 (Issue #32): five synchronized tracks', () => {
+  it('renders all five tracks on the identical lattice with shared geometry', () => {
+    renderApp()
+    for (const key of ['track1', 'track2', 'track3', 'track4', 'track5']) {
+      expect(screen.getByTestId(key)).toBeInTheDocument()
+      expect(screen.getByTestId(`${key}-svg`)).toBeInTheDocument()
+    }
+    expect(screen.getByText('Track 2 — Layer 1 UMP Alertness & Homeostasis'))
+      .toBeInTheDocument()
+    expect(screen.getByText('Track 3 — Layer 1 Feasibility Sweep')).toBeInTheDocument()
+    expect(screen.getByText('Track 4 — Layer 2 Slow-Debt Recovery & Instantaneous Debt'))
+      .toBeInTheDocument()
+    expect(screen.getByText('Track 5 — Circadian Phase Shift & Alignment')).toBeInTheDocument()
+    // every track renders the same view grid and the same timezone frame
+    const gridIds = ['track1', 'track2', 'track3', 'track4', 'track5']
+      .map((key) => screen.getByTestId(`${key}-svg`).getAttribute('data-grid-id'))
+    expect(new Set(gridIds).size).toBe(1)
+    expect(gridIds[0]).toBe('0')
+    const frames = ['track1', 'track2', 'track3', 'track4', 'track5']
+      .map((key) => screen.getByTestId(`${key}-svg`).getAttribute('data-frame'))
+    expect(new Set(frames).size).toBe(1)
+    expect(frames[0]).toBe('home')
+    // the shared 15-min lattice renders as Reference Time line + history zone
+    // in every track (zero-jump t0 line drawn 5 times, once per track)
+    expect(screen.getAllByTestId('reference-line').length).toBe(5)
+    expect(screen.getAllByTestId('zone-history').length).toBe(5)
+  })
+
+  it('enforces the ADR-0001 boundary on Track 2: Duty P(t) dashed reference-only, off-duty solid, with 340 ms line and off-duty-only exceedance shading', () => {
+    renderApp()
+    // Duty spans render as dashed, muted paths (reference-only)
+    const dutyPaths = screen.getAllByTestId('track2-p-duty-comparison')
+    expect(dutyPaths.length).toBeGreaterThanOrEqual(1)
+    for (const path of dutyPaths) {
+      expect(path.getAttribute('stroke-dasharray')).toBe('5 4')
+      expect(path.getAttribute('opacity')).toBe('0.55')
+    }
+    // Non-duty waking renders as solid, unmuted paths
+    const solidPaths = screen.getAllByTestId('track2-p-solid-comparison')
+    expect(solidPaths.length).toBeGreaterThanOrEqual(1)
+    for (const path of solidPaths) {
+      expect(path.getAttribute('stroke-dasharray')).toBeNull()
+      expect(path.getAttribute('opacity')).toBeNull()
+    }
+    // coral 340 ms threshold line + rose exceedance shading on off-duty runs
+    expect(screen.getByTestId('track2')).toHaveTextContent('340 ms (0.06% BAC)')
+    expect(screen.getAllByTestId('track2-exceedance').length).toBeGreaterThanOrEqual(1)
+    // S(t) and T(t) render on the shared band with their own paths
+    expect(screen.getByTestId('track2-s')).toBeInTheDocument()
+    expect(screen.getByTestId('track2-t')).toBeInTheDocument()
+  })
+
+  it('renders Track 3 dual reference lines (15 min / 30 min / 6.0 h bifurcation)', () => {
+    renderApp()
+    expect(screen.getByTestId('track3')).toHaveTextContent('15 min optimal')
+    expect(screen.getByTestId('track3')).toHaveTextContent('30 min hard gate')
+    expect(screen.getByTestId('track3')).toHaveTextContent('6.0 h bifurcation')
+    expect(screen.getByTestId('track3-sol')).toBeInTheDocument()
+    expect(screen.getByTestId('track3-spont')).toBeInTheDocument()
+  })
+
+  it('renders Track 4 ReserveScore + d̄/d curves and Track 5 Δφ + daily CPD dots', () => {
+    renderApp()
+    expect(screen.getByTestId('track4-reserve')).toBeInTheDocument()
+    expect(screen.getByTestId('track4-dbar')).toBeInTheDocument()
+    expect(screen.getByTestId('track4-d')).toBeInTheDocument()
+    expect(screen.getByTestId('track4-dbar').getAttribute('stroke-dasharray')).toBe('5 4')
+    expect(screen.getByTestId('track5-dphi')).toBeInTheDocument()
+    expect(screen.getAllByTestId('track5-cpd-dot').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('synchronizes the crosshair across every track and drives the bottom readout bar', () => {
+    renderApp()
+    // no crosshair before any pointer / keyboard interaction
+    expect(screen.queryByTestId('crosshair')).not.toBeInTheDocument()
+    expect(screen.getByTestId('readout-hint')).toBeInTheDocument()
+    const track2 = screen.getByTestId('track2-svg')
+    // keyboard: ArrowRight steps exactly one 15-min lattice point
+    fireEvent.keyDown(track2, { key: 'ArrowRight' })
+    // one crosshair line per visible track (5), all on the shared index
+    expect(screen.getAllByTestId('crosshair').length).toBe(5)
+    const readout = screen.getByTestId('readout-bar')
+    expect(within(readout).queryByTestId('readout-hint')).not.toBeInTheDocument()
+    // fixture grids deliberately use a coarse 4 h step; index 1 → offset −44 h
+    // → Home (Asia/Shanghai) 11-11 01:00 UTC+08:00
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('11-11 01:00 UTC+08:00')
+    expect(screen.getByTestId('readout-state')).toHaveTextContent('Awake (off-duty)')
+    // comparison-arm P(t) at lattice index 1 of the fixture grid: 250 + 12
+    expect(screen.getByTestId('readout-p-comparison')).toHaveTextContent('262.0')
+    expect(within(readout).getAllByTestId(/-baseline$/).length).toBeGreaterThanOrEqual(9)
+    // crosshair highlight dots render on the visible curves
+    expect(screen.getAllByTestId(/track\d+-dot-/).length).toBeGreaterThanOrEqual(4)
+    // Shift+ArrowRight steps 1 h (4 lattice points)
+    fireEvent.keyDown(track2, { key: 'ArrowRight', shiftKey: true })
+    expect(screen.getByTestId('readout-p-comparison')).toHaveTextContent('310.0')
+    // Escape releases the keyboard focus but the position stays visible
+    fireEvent.keyDown(track2, { key: 'ArrowLeft' })
+    expect(screen.getAllByTestId('crosshair').length).toBe(5)
+  })
+
+  it('locks the crosshair by click / Enter and unlocks by clicking again / Escape', () => {
+    renderApp()
+    const track2 = screen.getByTestId('track2-svg')
+    // click at viewBox x = 150 + (4 h + 48 h)·(1100/168) → exact 15-min/4-h
+    // lattice snap at offset +4 h (jsdom: 1:1 scale, gutter must be subtracted)
+    fireEvent.click(track2, { clientX: 150 + 52 * (1100 / 168) })
+    expect(screen.getAllByTestId('crosshair').length).toBe(5)
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('11-13 01:00 UTC+08:00')
+    // offset +4 h is a Duty span on the fixture grid
+    expect(screen.getByTestId('readout-state')).toHaveTextContent('Duty')
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('LOCKED')
+    // Escape unlocks; the position stays as a plain hover crosshair
+    fireEvent.keyDown(track2, { key: 'Escape' })
+    expect(screen.getByTestId('readout-time').textContent).not.toContain('LOCKED')
+    expect(screen.getAllByTestId('crosshair').length).toBe(5)
+    // Enter re-locks at the current position
+    fireEvent.keyDown(track2, { key: 'Enter' })
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('LOCKED')
+  })
+
+  it('switches tracks and curves independently via the visibility switches', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    // per-track total switches hide the whole card
+    await user.click(screen.getByTestId('track-toggle-3'))
+    expect(screen.queryByTestId('track3')).not.toBeInTheDocument()
+    expect(screen.getByTestId('track2')).toBeInTheDocument()
+    expect(screen.getByTestId('track4')).toBeInTheDocument()
+    await user.click(screen.getByTestId('track-toggle-3'))
+    expect(screen.getByTestId('track3')).toBeInTheDocument()
+    // per-curve switches hide exactly one curve
+    await user.click(screen.getByTestId('curve-toggle-s'))
+    expect(screen.queryByTestId('track2-s')).not.toBeInTheDocument()
+    expect(screen.getByTestId('track2-t')).toBeInTheDocument()
+    expect(screen.getByTestId('track2-p-solid-comparison')).toBeInTheDocument()
+    await user.click(screen.getByTestId('curve-toggle-s'))
+    expect(screen.getByTestId('track2-s')).toBeInTheDocument()
+    await user.click(screen.getByTestId('curve-toggle-dphi'))
+    expect(screen.queryByTestId('track5-dphi')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('track5-cpd-dot').length).toBeGreaterThanOrEqual(1)
+    await user.click(screen.getByTestId('curve-toggle-cpd'))
+    expect(screen.queryByTestId('track5-cpd-dot')).not.toBeInTheDocument()
+  })
+
+  it('syncs every track grid with the Raw / Effective switch (failing sample)', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    await user.click(screen.getByTestId('sample-tab-1'))
+    // Effective (fallback = Instinctive Sleeper plan) renders grid 0
+    const gridIdOf = (key: string) => screen.getByTestId(`${key}-svg`).getAttribute('data-grid-id')
+    expect(gridIdOf('track2')).toBe('0')
+    await user.click(screen.getByTestId('mode-raw'))
+    // Raw renders the native (failing) plan's own grid 2 on every track
+    for (const key of ['track1', 'track2', 'track3', 'track4', 'track5']) {
+      expect(gridIdOf(key)).toBe('2')
+    }
+    await user.click(screen.getByTestId('mode-effective'))
+    expect(gridIdOf('track2')).toBe('0')
+  })
+
+  it('overlays the Realized Sensitivity grid as dashed curves and realized KPIs', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const toggle = screen.getByTestId('realized-toggle')
+    expect(toggle).not.toBeDisabled()
+    expect(screen.queryByTestId('track4-reserve-realized')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('kpi-realized')).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    const realized = screen.getByTestId('track4-reserve-realized')
+    expect(realized.getAttribute('stroke-dasharray')).toBe('5 4')
+    expect(screen.getByTestId('track2-p-realized')).toBeInTheDocument()
+    expect(screen.getByTestId('track3-sol-realized')).toBeInTheDocument()
+    expect(screen.getByTestId('track5-dphi-realized')).toBeInTheDocument()
+    expect(screen.getByTestId('kpi-realized')).toBeInTheDocument()
+    await user.click(toggle)
+    expect(screen.queryByTestId('track4-reserve-realized')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('kpi-realized')).not.toBeInTheDocument()
+  })
+
+  it('focuses a single arm: baseline lane and baseline curves disappear', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    expect(screen.getByTestId('lane-baseline')).toBeInTheDocument()
+    expect(screen.getByTestId('track2-s-baseline')).toBeInTheDocument()
+    await user.click(screen.getByTestId('arm-focus-focus'))
+    expect(screen.queryByTestId('lane-baseline')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('track2-s-baseline')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('track4-reserve-baseline')).not.toBeInTheDocument()
+    // the comparison arm stays fully rendered
+    expect(screen.getByTestId('track2-s')).toBeInTheDocument()
+    expect(screen.getByTestId('track4-reserve')).toBeInTheDocument()
+    await user.click(screen.getByTestId('arm-focus-both'))
+    expect(screen.getByTestId('lane-baseline')).toBeInTheDocument()
+    expect(screen.getByTestId('track2-s-baseline')).toBeInTheDocument()
+  })
+
+  it('updates the readout timestamp with the Home / Local / UTC frame', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    fireEvent.keyDown(screen.getByTestId('track2-svg'), { key: 'ArrowRight' })
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('11-11 01:00 UTC+08:00')
+    await user.click(screen.getByTestId('tz-utc'))
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('11-10 17:00 UTC')
+    // every track svg carries the active frame
+    for (const key of ['track1', 'track2', 'track3', 'track4', 'track5']) {
+      expect(screen.getByTestId(`${key}-svg`)).toHaveAttribute('data-frame', 'utc')
+    }
+    await user.click(screen.getByTestId('tz-local'))
+    // fixture local offsets are a constant +08:00 (identical to Home)
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('11-11 01:00 UTC+08:00')
+  })
+
+  it('renders the 2-column per-block diagnostic card grid with PASS and structured failure codes', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const diag = screen.getByTestId('diagnostic-cards')
+    expect(diag).toHaveTextContent('Block diagnostics')
+    // passing plan (default sample 0): three blocks, all PASS cards
+    const cards = screen.getAllByTestId(/^diag-card-/)
+    expect(cards.length).toBe(3)
+    for (const card of cards) {
+      expect(card).toHaveClass('diag-card-pass')
+      expect(within(card).getByText('PASS')).toBeInTheDocument()
+    }
+    expect(within(cards[0]).getByTestId('diag-sol-0')).toHaveTextContent('11.7 min')
+    expect(within(cards[0]).getByTestId('diag-se-0')).toHaveTextContent('97%')
+    expect(within(cards[0]).getByTestId('diag-cliff-0')).toHaveTextContent('1.20 h')
+    expect(within(cards[0]).getByTestId('diag-inertia-0')).toHaveTextContent('OK')
+    // failing sample in Raw mode: FAIL cards with structured failure codes
+    await user.click(screen.getByTestId('sample-tab-1'))
+    await user.click(screen.getByTestId('mode-raw'))
+    const failCards = screen.getAllByTestId(/^diag-card-/)
+    expect(failCards.length).toBe(3)
+    expect(failCards[0]).toHaveClass('diag-card-fail')
+    expect(within(failCards[0]).getByText('FAIL')).toBeInTheDocument()
+    expect(within(failCards[0]).getByTestId('diag-failures-0')).toHaveTextContent('duty_overlap')
+    expect(within(failCards[1]).getByTestId('diag-failures-1'))
+      .toHaveTextContent('duty_overlap')
+    // every failing card carries the structured failure-code list
+    for (const card of failCards) {
+      expect(within(card).getByText('FAIL')).toBeInTheDocument()
+    }
+    // honest null rendering: block 2 has null SOL / SE
+    expect(within(failCards[2]).getByTestId('diag-sol-2')).toHaveTextContent('—')
+    expect(within(failCards[2]).getByTestId('diag-se-2')).toHaveTextContent('—')
+  })
+
+  it('renders the green-bordered scenario insight box with delta summary, bilingual', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const box = screen.getByTestId('insight-box')
+    expect(box).toHaveTextContent('Scenario insight')
+    expect(box).toHaveTextContent('Synthetic scenario A for panel tests.')
+    expect(screen.getByTestId('insight-deltas')).toHaveTextContent('ΔW_eff')
+    expect(screen.getByTestId('insight-deltas')).toHaveTextContent('+1.28')
+    await user.click(screen.getByTestId('lang-toggle'))
+    const zhBox = screen.getByTestId('insight-box')
+    expect(zhBox).toHaveTextContent('场景洞察')
+    expect(zhBox).toHaveTextContent('面板测试用合成场景 A。')
+    expect(screen.getByTestId('diagnostic-cards')).toHaveTextContent('逐块诊断卡片')
+  })
+
+  it('localizes the Slice 2 track titles and readout labels into 中文', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    expect(screen.queryByText('轨 2 — Layer 1 UMP 警觉度与稳态')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('lang-toggle'))
+    expect(screen.getByText('轨 2 — Layer 1 UMP 警觉度与稳态')).toBeInTheDocument()
+    expect(screen.getByText('轨 3 — Layer 1 可行性扫描')).toBeInTheDocument()
+    expect(screen.getByText('轨 4 — Layer 2 慢债恢复与瞬时睡眠债')).toBeInTheDocument()
+    expect(screen.getByText('轨 5 — 昼夜节律相移与对齐')).toBeInTheDocument()
+    expect(screen.getByTestId('readout-bar')).toHaveTextContent('时刻')
+    // ADR-0001 duty-muting legend stays translated
+    expect(screen.getByTestId('track2')).toHaveTextContent('Duty 期 P(t) 虚线 — 仅参考（ADR-0001）')
   })
 })

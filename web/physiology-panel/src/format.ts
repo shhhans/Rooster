@@ -82,6 +82,36 @@ export function dayLabel(offsetHours: number): string {
   return ''
 }
 
+/**
+ * Full crosshair readout timestamp in the active frame, e.g.
+ * "11-13 07:15 UTC+08:00" (Home / Local) or "11-13 23:15 UTC".
+ */
+export function formatReadoutStamp(
+  scenario: PanelScenario,
+  frame: TimezoneFrame,
+  offsetHours: number,
+  referenceMs: number,
+  localOffsetMinutes: (number | null)[] | null,
+  gridStartOffsetHours: number,
+  stepHours: number,
+): string {
+  const offsetMin = frameOffsetMinutes(
+    scenario, frame, offsetHours, referenceMs,
+    localOffsetMinutes, gridStartOffsetHours, stepHours)
+  const shifted = new Date(referenceMs + offsetHours * 3_600_000 + offsetMin * 60_000)
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(shifted.getUTCDate()).padStart(2, '0')
+  const hh = String(shifted.getUTCHours()).padStart(2, '0')
+  const mi = String(shifted.getUTCMinutes()).padStart(2, '0')
+  if (frame === 'utc') {
+    return `${mm}-${dd} ${hh}:${mi} UTC`
+  }
+  const sign = offsetMin < 0 ? '-' : '+'
+  const abs = Math.abs(offsetMin)
+  return `${mm}-${dd} ${hh}:${mi} UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}`
+    + `:${String(abs % 60).padStart(2, '0')}`
+}
+
 export function formatHours(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—'

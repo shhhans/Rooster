@@ -1,5 +1,5 @@
 /** Side-by-side KPI cards (baseline vs comparison) + compare_sleep_plans delta card. */
-import type { PanelComparison, PanelKpis, PanelRun, PanelView } from '../types'
+import type { PanelComparison, PanelKpis, PanelRun, PanelView, RealizedKpis } from '../types'
 import type { TFunc } from '../i18n'
 import { formatDelta, formatHours } from '../format'
 
@@ -33,13 +33,15 @@ function kpiRows(t: TFunc, kpis: PanelKpis | null): Array<{ label: string, value
 }
 
 export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
-                           comparisonArmLabel, run, t }: {
+                           comparisonArmLabel, run, realizedKpis, t }: {
   baselineView: PanelView | null
   view: PanelView | null
   comparison: PanelComparison | null
   baselineArmLabel: string
   comparisonArmLabel: string
   run: PanelRun | undefined
+  /** Realized Sensitivity KPIs, shown only while the overlay is on. */
+  realizedKpis: RealizedKpis | null
   t: TFunc
 }) {
   const baselineKpis = baselineView?.kpis ?? null
@@ -90,6 +92,28 @@ export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
             <span className="kpi-value">{row.value}</span>
           </div>
         ))}
+        {realizedKpis && (
+          <div className="kpi-realized" data-testid="kpi-realized">
+            <div className="kpi-realized-head">{t('realizedLabel')}</div>
+            <div className="kpi-line">
+              <span className="kpi-label">{t('kpiWeff')}</span>
+              <span className="kpi-value">{realizedKpis.w_eff === null ? '—' : realizedKpis.w_eff.toFixed(2)}</span>
+            </div>
+            <div className="kpi-line">
+              <span className="kpi-label">{t('kpiReserve')}</span>
+              <span className="kpi-value">{realizedKpis.reserve_score_end === null
+                ? '—' : realizedKpis.reserve_score_end.toFixed(1)}</span>
+            </div>
+            <div className="kpi-line">
+              <span className="kpi-label">{t('kpiExceed')}</span>
+              <span className="kpi-value">{formatHours(realizedKpis.exceedance_340ms_h, 2)}</span>
+            </div>
+            <div className="kpi-line">
+              <span className="kpi-label">{t('kpiPvt')}</span>
+              <span className="kpi-value">{realizedKpis.pvt_mean_ms === null ? '—' : `${realizedKpis.pvt_mean_ms.toFixed(1)} ms`}</span>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card kpi-card kpi-delta" data-testid="kpi-delta">

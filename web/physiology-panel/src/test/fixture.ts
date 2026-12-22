@@ -36,7 +36,8 @@ function makeState(): PanelState[] {
   })
 }
 
-function makeGrid(gridId: number, withDualGate = true): PanelGrid {
+function makeGrid(gridId: number, withDualGate = true,
+                  variant: 'base' | 'realized' = 'base'): PanelGrid {
   const state = makeState()
   const dualGate = withDualGate
     ? [{
@@ -46,22 +47,28 @@ function makeGrid(gridId: number, withDualGate = true): PanelGrid {
         end_offset_hours: 8,
       }]
     : []
+  // Realized Sensitivity variant: deliberately distinct trajectories so the
+  // dashed overlay (Track 2–5) is distinguishable from the planned curves.
+  const realized = variant === 'realized'
   return {
     grid_id: gridId,
     point_count: POINT_COUNT,
     covers_tail: true,
     state,
-    p_ms: Array.from({ length: POINT_COUNT }, (_, i) => 260 + (i % 9) * 9),
-    s_ms: Array.from({ length: POINT_COUNT }, (_, i) => 170 + (i % 7) * 5),
-    t_ms: Array.from({ length: POINT_COUNT }, () => 300),
-    d: Array.from({ length: POINT_COUNT }, () => 0.31),
-    delta_phi_h: Array.from({ length: POINT_COUNT }, () => -0.2),
-    sol_min: Array.from({ length: POINT_COUNT }, (_, i) => 12 + (i % 5)),
+    p_ms: Array.from({ length: POINT_COUNT }, (_, i) =>
+      realized ? 240 + (i % 6) * 10 : 250 + (i % 12) * 12),
+    s_ms: Array.from({ length: POINT_COUNT }, (_, i) =>
+      realized ? 180 + (i % 5) * 8 : 170 + (i % 7) * 5),
+    t_ms: Array.from({ length: POINT_COUNT }, () => (realized ? 295 : 300)),
+    d: Array.from({ length: POINT_COUNT }, () => (realized ? 0.29 : 0.31)),
+    delta_phi_h: Array.from({ length: POINT_COUNT }, () => (realized ? -0.1 : -0.2)),
+    sol_min: Array.from({ length: POINT_COUNT }, (_, i) =>
+      realized ? 8 + (i % 3) : 12 + (i % 5)),
     spontaneous_duration_h: Array.from({ length: POINT_COUNT }, (_, i) =>
-      6.5 + (i % 4) * 0.2),
+      realized ? 7.4 + (i % 3) * 0.1 : 6.5 + (i % 4) * 0.2),
     d_bar: Array.from({ length: POINT_COUNT }, (_, i) =>
-      Math.round((0.02 * Math.sin(i / 5)) * 1e4) / 1e4),
-    reserve_score: Array.from({ length: POINT_COUNT }, () => 94.2),
+      realized ? 0.01 : Math.round((0.02 * Math.sin(i / 5)) * 1e4) / 1e4),
+    reserve_score: Array.from({ length: POINT_COUNT }, () => (realized ? 97.4 : 94.2)),
     local_offset_minutes: Array.from({ length: POINT_COUNT }, () => 480),
     dual_gate_windows: dualGate,
   }
@@ -93,7 +100,8 @@ function kpis(gatePassed: boolean, wEff: number) {
 }
 
 function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
-                  wEff: number, comparison: PanelView['comparison']): PanelView {
+                  wEff: number, comparison: PanelView['comparison'],
+                  realizedGridId: number = gridId): PanelView {
   const blocks = [
     { id: `${kind}-b0`, start_utc: '2026-11-12T21:00:00Z', end_utc: '2026-11-13T09:00:00Z',
       start_offset_hours: 8, end_offset_hours: 20, planned_hours: 12.0 as number | null },
@@ -159,7 +167,7 @@ function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
         off_duty_awake_h: 56.1,
         cpd_mean_h: 0.8,
       },
-      grid_id: gridId,
+      grid_id: realizedGridId,
     },
     kpi_144h: { ...kpis(passed, wEff), d_bar_end: -0.0101, reserve_score_end: 100.0 },
     comparison,
@@ -180,24 +188,28 @@ function makeRun(sampleIndex: number, gridIds: { inst: number, pass: number, fai
     effective_source: sampleIndex === FAILING_SAMPLE ? 'baseline_fallback' : 'raw',
     is_baseline: false,
     raw: sampleIndex === FAILING_SAMPLE
-      ? makeView('raw', gridIds.fail, false, 32.2, null)
-      : makeView('raw', gridIds.pass, true, 36.8, null),
+      ? makeView('raw', gridIds.fail, false, 32.2, null, gridIds.instRealized)
+      : makeView('raw', gridIds.pass, true, 36.8, null, gridIds.passRealized),
     effective: sampleIndex === FAILING_SAMPLE
       ? baselineBlocks
       : makeView('effective', gridIds.pass, true, 36.8,
           { delta_w_eff: 1.28, delta_d_bar_end: 0.01, delta_reserve_score_end: -2.1,
-            delta_exceedance_340ms_h: 0.4, delta_pvt_p95_ms: 3.9 }),
+            delta_exceedance_340ms_h: 0.4, delta_pvt_p95_ms: 3.9 }, gridIds.passRealized),
   }
 }
 
-function makeScenario(letter: string, grids: PanelGrid[], nextGrid: () => number): PanelScenario {
-  const instGrid = nextGrid()
-  const passGrid = nextGrid()
-  const failGrid = nextGrid()
-  const instRealized = nextGrid()
-  const passRealized = nextGrid()
+function makeScenario(letter: string, ids: number[]): PanelScenario {
+  // Planned views share ids[0] (structurally complete synthetic grid); the
+  // failing raw plan renders its own distinct grid ids[2] so Raw/Effective
+  // grid switching is observable; realized views point at the distinct
+  // realized-variant grids ids[3]/ids[4].
+  const instGrid = ids[0]
+  const passGrid = ids[0]
+  const failGrid = ids[2]
+  const instRealized = ids[3]
+  const passRealized = ids[4]
   const baselineEffective: PanelView = {
-    ...makeView('effective', instGrid, true, 35.5, null),
+    ...makeView('effective', instGrid, true, 35.5, null, instRealized),
     kind: 'effective',
   }
   const runs: Record<string, PanelRun[]> = {
@@ -217,7 +229,6 @@ function makeScenario(letter: string, grids: PanelGrid[], nextGrid: () => number
       instRealized, passRealized,
     }, baselineEffective)),
   }
-  void grids
   return {
     scenario_id: `eva-${letter.toLowerCase()}-fixture`,
     name: `Eva ${letter}`,
@@ -280,10 +291,12 @@ export function makeFixture(): PanelData {
   const grids: PanelGrid[] = []
   const scenarios = letters.map((letter) => {
     const ids = [nextGrid(), nextGrid(), nextGrid(), nextGrid(), nextGrid()]
-    for (const id of ids) {
-      grids.push(makeGrid(id, id % 2 === 0))
-    }
-    return makeScenario(letter, grids, () => ids[0])
+    grids.push(makeGrid(ids[0], ids[0] % 2 === 0))
+    grids.push(makeGrid(ids[1], ids[1] % 2 === 0))
+    grids.push(makeGrid(ids[2], ids[2] % 2 === 0))
+    grids.push(makeGrid(ids[3], false, 'realized'))
+    grids.push(makeGrid(ids[4], false, 'realized'))
+    return makeScenario(letter, ids)
   })
   const arms: Record<string, ArmMeta> = {
     instinctive: { label: 'Instinctive Sleeper', role: 'baseline' },

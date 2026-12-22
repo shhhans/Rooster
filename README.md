@@ -12,6 +12,24 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 班表预览需要配置 `MINIMAX_API_KEY`，用户确认后才会保存至时间线。
 
+## Physiology & Schedule Visualization Panel
+
+The repository ships a standalone read-only dashboard (`web/physiology-panel/`) that renders the exported `rooster-panel-v1` snapshot (ADR-0004): five synchronized tracks on one 15-minute lattice (schedule swimlanes, UMP alertness & homeostasis, feasibility sweep, Slow-Debt recovery, circadian phase shift), a cross-track crosshair with a monospace readout bar, per-block diagnostic cards, and bilingual `EN / 中文` labels. Serve it statically with zero backend:
+
+```bash
+cd web/physiology-panel
+pnpm install && pnpm build
+pnpm capture:screenshots   # regenerates the screenshots below (needs Edge or Chrome)
+```
+
+![Rooster Physiology & Schedule Panel — five synchronized tracks for Eva D (SYD arrival): Vanilla LLM vs Instinctive Sleeper with the Realized Sensitivity overlay, 144 h Recovery Tail and the cross-track crosshair locked at an off-duty waking point where the Vanilla LLM plan crosses the 340 ms line](docs/assets/physiology-panel-5-tracks.png)
+
+_Figure 1 — Full five-track overview (Eva D · Vanilla LLM vs Instinctive Sleeper · Effective view · Realized Sensitivity dashed overlay · 144 h Recovery Tail · crosshair locked at +40 h, readout bar showing both arms' physiology)._
+
+![Block diagnostics of the failing Eva A Vanilla LLM sample in Raw plan view: 2-column per-block cards with SOL, planned vs spontaneous duration, sleep efficiency, Cliff Margin, inertia buffer, PASS/FAIL badges and structured failure codes, plus the green-bordered scenario insight box](docs/assets/physiology-panel-diagnostics.png)
+
+_Figure 2 — Block diagnostics + scenario insight (Eva A failing sample · Raw plan view · structured gate-failure codes with verbatim details)._
+
 ## 本地数据库
 
 - 实际使用的数据库：`D:\Coding\Projects\Rooster-main\.timeline_kens\kernel.db`。未设置环境变量时，默认路径为**启动后端时的当前目录**下的 `.timeline_kens/kernel.db`。
