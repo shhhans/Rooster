@@ -7,8 +7,6 @@ thresholds cannot drift from their source.
 """
 from __future__ import annotations
 
-import math
-
 from app.evaluation import INERTIA_BUFFER_HOURS, NAP_MAX_HOURS
 from app.sleep_model.literature import BIFURCATION_LONG_HOURS
 
@@ -54,16 +52,6 @@ NAP_DURATION_GRID_MINUTES = 5.0
 #: post-wake inertia buffer before the next Duty / fixed Commitment.
 NAP_MIN_WINDOW_HOURS = (NAP_MIN_DURATION_MINUTES / 60.0
                         + INERTIA_BUFFER_HOURS)
-
-#: Geometric floor for a main-sleep opportunity: the smallest 15 min grid
-#: planned duration strictly above ``NAP_MAX_HOURS`` (45 min) plus the one-grid
-#: Stage 1 headroom kept by :meth:`PlannerContext.main_sleep_bounds` (15 min).
-_MAIN_SLEEP_GRID_HOURS = MAIN_SLEEP_GRID_MINUTES / 60.0
-MAIN_SLEEP_MIN_WINDOW_HOURS = (
-    (math.floor(NAP_MAX_HOURS / _MAIN_SLEEP_GRID_HOURS) + 1)
-    * _MAIN_SLEEP_GRID_HOURS
-    + _MAIN_SLEEP_GRID_HOURS
-)
 
 #: Pre-Duty prophylactic nap trigger: elevated continuous wakefulness before
 #: an early/overnight Duty (home-local start hour in [21:00, 24:00) or

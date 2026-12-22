@@ -564,3 +564,140 @@ def test_tight_inter_duty_gap_nap_respects_buffer_and_anti_fragmentation(
     for block in tight_gap_naps:
         end = parse_interval(block)[1]
         assert end + timedelta(minutes=15) <= gap_span[1]
+
+
+def _short_sleep_snapshot(*, t0, history_end, sleep_hours, duties):
+    """Finite-history snapshot with chronically short sleep for phase probes."""
+    horizon = 24.0
+    events = []
+    for index in range(5):
+        end = history_end - timedelta(days=index)
+        start = end - timedelta(hours=sleep_hours)
+        events.append({
+            'id': f'short-sleep-{index}', 'kind': 'sleep_actual',
+            'source': 'synthetic_observation',
+            'start_utc': iso(start), 'end_utc': iso(end), 'timezone': 'UTC',
+        })
+    if history_end < t0:
+        events.append({
+            'id': 'short-wake', 'kind': 'wake_actual',
+            'source': 'synthetic_observation',
+            'start_utc': iso(history_end), 'end_utc': iso(t0),
+            'timezone': 'UTC',
+        })
+    events.append({
+        'id': 'short-env-home', 'kind': 'environment', 'location': 'home',
+        'timezone': 'UTC', 'availability': 'available', 'confirmed': True,
+        'start_utc': iso(t0 - timedelta(days=6)),
+        'end_utc': iso(t0 + timedelta(hours=horizon)),
+    })
+    events.extend(duties)
+    return {
+        'snapshot_id': 'planner-short-sleep-fixture', 'revision': 1,
+        'now_utc': iso(t0),
+        'horizon_end_utc': iso(t0 + timedelta(hours=horizon)),
+        'profile': {
+            'home_timezone': 'UTC', 'habit_bed_local': '23:00',
+            'habit_wake_local': '07:00', 'sleep_need_hours': 8,
+        },
+        'initial_state': {}, 'events': events,
+    }
+
+
+@pytest.fixture(scope='module')
+def observed_wake_before_ref_solved():
+    # Observed wake at 07:00 the previous day (17 h before t0), early 06:00
+    # Duty with only a 6 h pre-Duty window: onsets before 06:00 are < 6 h
+    # from t0 but > 22 h from the observed wake boundary.
+    snapshot = _short_sleep_snapshot(
+        t0=NAP_T0, history_end=NAP_T0 - timedelta(hours=17),
+        sleep_hours=4.0,
+        duties=(_nap_duty('short-duty-early', 6 * 60, 10 * 60),))
+    return snapshot, plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(NAP_T0), horizon_hours=24.0,
+        **NAP_SOLVE_KWARGS)
+
+
+def test_observed_wake_before_reference_unlocks_pre_duty_nap(
+        observed_wake_before_ref_solved):
+    snapshot, result = observed_wake_before_ref_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(snapshot, result) > 0
+    duty_start = NAP_T0 + timedelta(hours=6)
+    pre_duty_naps = [
+        block for candidate in result.candidates for block in candidate.blocks
+        if block['role'] == 'strategic_nap'
+        and NAP_T0 <= parse_interval(block)[0] < parse_interval(block)[1]
+        <= duty_start
+    ]
+    assert pre_duty_naps
+
+
+@pytest.fixture(scope='module')
+def short_wake_tight_gap_solved():
+    # Sleep ends exactly at t0, so only 4 h of continuous wakefulness at the
+    # 04:00-04:50 tight gap (which also ends before 09:00, i.e. pre-Duty).
+    t0 = NAP_T0
+    snapshot = _short_sleep_snapshot(
+        t0=t0, history_end=t0, sleep_hours=4.0,
+        duties=(
+            {'id': 'short-duty-night', 'kind': 'duty',
+             'start_utc': iso(t0), 'end_utc': iso(t0 + timedelta(hours=4)),
+             'timezone': 'UTC'},
+            {'id': 'short-duty-follow', 'kind': 'duty',
+             'start_utc': iso(t0 + timedelta(hours=4, minutes=50)),
+             'end_utc': iso(t0 + timedelta(hours=8, minutes=50)),
+             'timezone': 'UTC'},
+        ))
+    return snapshot, plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(t0), horizon_hours=24.0,
+        **NAP_SOLVE_KWARGS)
+
+
+def test_tight_gap_nap_has_no_six_hour_wake_precondition(
+        short_wake_tight_gap_solved):
+    snapshot, result = short_wake_tight_gap_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(snapshot, result) > 0
+    gap_start = NAP_T0 + timedelta(hours=4)
+    gap_end = NAP_T0 + timedelta(hours=4, minutes=50)
+    gap_naps = [
+        block for candidate in result.candidates for block in candidate.blocks
+        if block['role'] == 'strategic_nap'
+        and gap_start <= parse_interval(block)[0] < parse_interval(block)[1]
+        <= gap_end
+    ]
+    assert gap_naps
+
+
+@pytest.fixture(scope='module')
+def long_tight_gap_solved():
+    # 90 min inter-Duty gap (12:00-13:30) that cannot host a main-sleep
+    # placement at this state, but can host a 30-40 min nap plus 15 min buffer.
+    t0 = NAP_T0 + timedelta(hours=7)
+    snapshot = _short_sleep_snapshot(
+        t0=t0, history_end=t0, sleep_hours=4.0,
+        duties=(
+            _nap_duty('long-gap-duty-1', 9 * 60, 12 * 60),
+            _nap_duty('long-gap-duty-2', 13 * 60 + 30, 16 * 60 + 30),
+        ))
+    return snapshot, plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(t0), horizon_hours=24.0,
+        **NAP_SOLVE_KWARGS)
+
+
+def test_tight_gap_beyond_sixty_minutes_triggers_nap_when_main_sleep_infeasible(
+        long_tight_gap_solved):
+    snapshot, result = long_tight_gap_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(snapshot, result) > 0
+    gap_start = NAP_T0 + timedelta(hours=12)
+    gap_end = NAP_T0 + timedelta(hours=13, minutes=30)
+    assert (gap_end - gap_start).total_seconds() / 60.0 == 90.0
+    gap_naps = [
+        block for candidate in result.candidates for block in candidate.blocks
+        if block['role'] == 'strategic_nap'
+        and gap_start <= parse_interval(block)[0] < parse_interval(block)[1]
+        <= gap_end
+    ]
+    assert gap_naps

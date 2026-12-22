@@ -7,8 +7,7 @@ from .actions import MainSleepActionExpander, StrategicNapActionExpander, Window
 from .constants import (DEFAULT_BEAM_WIDTH, DEFAULT_HORIZON_HOURS,
                         DEFAULT_MAX_EVALUATED_CANDIDATES,
                         DEFAULT_REFINE_ROUNDS, DEFAULT_REFINE_TOP_K,
-                        DEFAULT_SCAN_STEP_MINUTES, MAIN_SLEEP_ROLE,
-                        STRATEGIC_NAP_ROLE)
+                        DEFAULT_SCAN_STEP_MINUTES, MAIN_SLEEP_ROLE)
 from .context import PlacedSleep, PlannerContext, stamp_instant
 from .models import PlannerCandidate, PlannerResult, PlannerStats
 from .pareto import (EvaluatedPlan, extract_frontier, metrics_from_report,

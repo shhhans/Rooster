@@ -244,7 +244,7 @@ class PlannerContext:
         observed wake boundary, so continuous wakefulness is never overstated
         without evidence.
         """
-        latest = self.reference_time
+        latest: Optional[datetime] = None
         for event in self.snapshot.get('events', []) or []:
             kind = event.get('kind')
             if kind == 'sleep_actual':
@@ -252,16 +252,16 @@ class PlannerContext:
                     _, end = parse_interval(event)
                 except (KeyError, TypeError, ValueError):
                     continue
-                if end <= self.reference_time and end > latest:
+                if end <= self.reference_time and (latest is None or end > latest):
                     latest = end
             elif kind in ('wake_actual', 'wake_inferred'):
                 try:
                     start = parse_instant(event['start_utc'])
                 except (KeyError, TypeError, ValueError):
                     continue
-                if start <= self.reference_time and start > latest:
+                if start <= self.reference_time and (latest is None or start > latest):
                     latest = start
-        return latest
+        return self.reference_time if latest is None else latest
 
     def hard_constraint_spans(self) -> Tuple[Tuple[datetime, datetime], ...]:
         """All Duty and fixed-Commitment intervals in the snapshot."""
@@ -440,13 +440,17 @@ class PlannerContext:
 
     def is_strategic_nap_feasible(self, state: Tuple[float, float], start: datetime,
                                   end: datetime, phase_track: PhaseTrack) -> bool:
-        """Cheap Layer 1 mirror of the Layer 2 Strategic Nap rules.
+        """Planner-side Strategic Nap admission screen.
 
-        Enforces the ``<= 40 min`` controlled-rest bound, the SOL hard gate,
-        Eq 18 (a nap is shorter than 1 h, so its SOL must stay below the
-        15 min Eq 18 trigger), the NSF 85% efficiency bound with SOL
-        deducted once (noise-free Layer 1 expectation), and the mandatory
-        15 min post-wake inertia buffer before any Duty / fixed Commitment.
+        Must satisfy the Layer 2 strategic-nap track rules: the ``<= 40 min``
+        controlled-rest bound, the SOL hard gate, Eq 18 (a nap is shorter
+        than 1 h, so its operative SOL bound is ``< 15 min``) and the
+        mandatory 15 min post-wake inertia buffer before any Duty / fixed
+        Commitment. On top of the Layer 2 track, Issue #59 requires every
+        generated Strategic Nap to reach the NSF 85% efficiency bound (SOL
+        deducted once), which Layer 2 deliberately does not gate on its
+        strategic-nap track; this stricter admission constraint belongs to
+        the planner only.
         """
         planned_hours = (end - start).total_seconds() / 3600.0
         if planned_hours <= 0.0:

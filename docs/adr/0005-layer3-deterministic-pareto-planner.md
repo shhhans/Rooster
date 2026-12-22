@@ -80,22 +80,32 @@ side by side in every free window, so the **Strategic Nap** branch is never
 inserted post hoc: the nap advances the real `(S(t), d(t))` state and
 subsequent chronological windows plan main sleep from that true post-nap
 state. Controlled high-value nap triggers are (a) a pre-**Duty** prophylactic
-nap when continuous wakefulness is elevated (`>= 6 h`) and the window leads
-into an early/overnight **Duty** (home-local start in 21:00–09:00), and
-(b) tight inter-**Duty** gaps too short for main sleep but able to hold a
-30–40 min nap plus the 15 min post-wake inertia buffer. Every candidate nap
-mirrors the Layer 2 strategic-nap rules (`<= 40 min`, SOL hard gate, Eq 18,
-NSF 85% efficiency and the 15 min inertia buffer before **Duty** / fixed
-**Commitment**s), and the anti-fragmentation rule allows at most one
-**Strategic Nap** between consecutive main-sleep blocks (and before the first
-/ after the last main sleep).
+nap when continuous wakefulness is elevated (`>= 6 h`, measured from the
+latest observed sleep end / wake start at or before the reference time,
+falling back to the reference time only when no such history exists) and the
+window leads into an early/overnight **Duty** (home-local start in
+21:00–09:00), and (b) tight inter-**Duty** gaps with no feasible main-sleep
+placement that are still long enough to hold a 30–40 min nap plus the 15 min
+post-wake inertia buffer (this gap trigger carries no wakefulness
+precondition). Every candidate nap satisfies the Layer 2 strategic-nap track
+rules (`<= 40 min`, SOL hard gate, Eq 18 — so its operative SOL bound is
+`< 15 min` for a sub-hour nap — and the 15 min inertia buffer before
+**Duty** / fixed **Commitment**s). In addition, per Issue #59's acceptance
+criterion, the planner applies a **stricter planner-side admission
+constraint** requiring the modeled NSF 85% sleep efficiency (SOL deducted
+once) for every generated **Strategic Nap**; this is deliberately stricter
+than the Layer 2 strategic-nap track, which does not gate on Eq 17 / sleep
+efficiency and could accept additional naps. The anti-fragmentation rule
+allows at most one **Strategic Nap** between consecutive main-sleep blocks
+(and before the first / after the last main sleep).
 
 **Stage 2 — deterministic local boundary refinement.** For the top K Stage 1
 terminal candidates, try one- and two-round coordinate shifts of block start
 and end boundaries by `±15 min` and `±30 min`. **Strategic Nap** blocks use
 the same `±15`/`±30 min` shifts as whole-block translations within the
 30–40 min controlled-rest band, with the role-aware Layer 1 validity screen
-(SOL, Eq 18, efficiency, inertia buffer). A move is retained only if the
+(SOL, Eq 18, inertia buffer, plus the planner-side Issue #59 efficiency
+admission constraint). A move is retained only if the
 block stays inside its own free window, blocks remain non-overlapping, the
 plan stays inside the horizon, the cheap Layer 1 validity screen still holds
 using the moved block's phase-correct prior-prefix trajectory, and the plan
