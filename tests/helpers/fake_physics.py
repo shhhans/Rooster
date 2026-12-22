@@ -44,7 +44,7 @@ import json
 
 from app.contracts.time import dt, interval, stamp
 from app.evaluation import FailureKind, InstinctiveScheduleResult
-from app.evaluation.constants import INERTIA_BUFFER_HOURS, NAP_MAX_HOURS
+from app.evaluation.constants import DUTY_EVENT_KINDS, INERTIA_BUFFER_HOURS
 from app.evaluation.gate import track_for
 from app.evaluation.report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation,
                                    GateFailure, RealizedBlock, RealizedSensitivity,
@@ -57,8 +57,6 @@ EVALUATOR_KERNEL = 'fake-physics-evaluator-v1 (#36 mechanism tests)'
 #: gate's hard-constraint codes). Physiological codes are declared out of
 #: scope and pinned by the parity test instead of emulated here.
 FAKE_GATE_CODES = ('duty_overlap', 'fixed_commitment_overlap', 'nap_inertia_buffer_violation')
-
-DUTY_EVENT_KINDS = ('duty', 'flight')
 
 #: Constant metric stand-ins (mechanism tests never assert physical values;
 #: see Issue #36 A1). ``awake_rt_samples`` stays empty so pairwise

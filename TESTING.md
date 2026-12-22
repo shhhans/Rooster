@@ -58,20 +58,21 @@ PY="D:/Environments/Miniforge/envs/205agent/python.exe"
 | Goal | Command |
 | --- | --- |
 | Targeted TDD loop (preferred during edits) | `$PY -m pytest tests/<file>.py -k "<expr>" -q` |
-| Fast suite (parallel, Windows default `-n 2`) | `$PY -m pytest tests -n 2 --dist worksteal -m "not slow" --tb=short -q` |
+| Fast suite (parallel, Windows default `-n 4`) | `$PY -m pytest tests -n 4 --dist worksteal -m "not slow" --tb=short -q` |
 | Full suite (parallel, Windows) | `$PY -m pytest tests -n 4 --dist worksteal --tb=short -q` |
 | Full suite (Linux local, includes platform-bound) | `pytest tests -n auto --dist worksteal --tb=short -q` |
 | Portable suite (matches Linux CI scope) | `pytest tests -n auto --dist worksteal -m "not provenance_platform_bound" --tb=short -q` |
 | Inspect slow tail | `$PY -m pytest tests --durations=20 -q` |
 | Static checks | `$PY -m ruff check .` |
 
-> Windows note: `-n auto` on high-core Windows hosts can hit the pagefile ceiling (`WinError 1455`), and worker pressure on the dev host caused spurious failures / process crashes; the fast lane therefore defaults to `-n 2` — lower further or run targeted files if memory is tight. Linux CI uses `-n auto`.
+> Windows note: `-n auto` on high-core Windows hosts can hit the pagefile ceiling (`WinError 1455`); start at `-n 4` and lower to `-n 2` (or run targeted files) if memory is tight or other tasks run in parallel. Linux CI uses `-n auto`.
 
 ## 5. CI & Review Enforcement
 
 - **CI gates** (`.github/workflows/ci.yml`, `ubuntu-latest`, fixed branch-protection names `checks` and `test`):
   - `checks`: runs `ruff check .` (ruff spec extracted from `requirements-dev.txt`, hardened against trailing comments and unmatched lines).
   - `test`: the single pytest lane — `pytest tests -n auto --dist worksteal -m "not provenance_platform_bound" --tb=short -q --durations=10` with the public-invocation env vars (`ROOSTER_IMPORT_PATH` / `ROOSTER_RESET_FN`). No `fast-test` / `slow-test` split: mechanism tests run on the `fast_ablation` seam, so the handful of `slow` scientific/E2E regressions fit inside the same parallel run.
+  - Honest current baseline: the Linux CI single `test` job measures ~5 min total; the critical path is the full-fidelity-physics `test_end_to_end_mock_full_suite` alone (~225 s on the runner). Moving that E2E to nightly is the pending C2 decision, so the single `test` gate is collapsed first while keeping full-fidelity coverage.
 - **Standards Review blocking criteria** (cold-start PR review):
   - Mechanism/API/rule test running real Layer 1/2 ODE solves in its test body without justification;
   - Bare `create_app()` or unisolated disk DB / shared mutable state under `pytest-xdist`;
