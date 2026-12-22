@@ -12,9 +12,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from app.sleep_model.api import sleep_expectation
+from app.sleep_model.api import (advance_ump, alertness_impairment, circadian_phase_offset_hours,
+                                 cliff_analysis, entrained_baseline, initial_ump_state,
+                                 kernel_label, sleep_expectation, sleep_latency_minutes,
+                                 spontaneous_sleep_duration_hours)
 from app.sleep_model.contracts import physiological_configuration
-from app.sleep_model.entrainment import entrained_baseline
 from app.sleep_model.literature import (
     BIFURCATION_LONG_HOURS,
     CIRCADIAN_ORIGIN_HOURS,
@@ -32,19 +34,11 @@ from app.sleep_model.literature import (
     UMP_PARAMETERS,
     VL2021_DURATION_PARAMETERS,
     VL2021_SOL_PARAMETERS,
-    advance_ump,
-    alertness_impairment,
     baseline_orbit_hours,
-    circadian_phase_offset_hours,
     circadian_process,
-    cliff_analysis,
-    initial_ump_state,
-    kernel_label,
     latency_band,
-    sleep_latency_minutes,
     sleep_termination_threshold_ms,
     soft_feasibility_score,
-    spontaneous_sleep_duration_hours,
     state_from_sleep_history,
 )
 
@@ -652,8 +646,8 @@ def test_state_from_sleep_history_replays_observed_sleep():
 # ---------------------------------------------------------------------------
 
 def test_model_b_pr07_and_ba99_remain_callable():
-    from app.sleep_model.literature import (PR07_VARIANTS, dbb84_advance, dbb84_feasibility,
-                                            pr07_feasibility, pr07_rhs)
+    from app.sleep_model.api import dbb84_feasibility, pr07_feasibility
+    from app.sleep_model.literature import (PR07_VARIANTS, dbb84_advance, pr07_rhs)
     assert PR07_VARIANTS == {'pr07_paper_0_1': 1, 'pr07_biomd917_0_2': 2}
     assert dbb84_advance(0.5, 4.2, asleep=True) == pytest.approx(0.5 / math.e)
     assert dbb84_advance(0.5, 18.2, asleep=False) == pytest.approx(1 - 0.5 / math.e)

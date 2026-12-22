@@ -46,8 +46,8 @@ from app.sleep_model.melatonin import (BLOOD_VOLUME_LITERS, EXOGENOUS_COUPLING_S
                                        MELATONIN_MOLAR_MASS_G_PER_MOL, ORAL_BIOAVAILABILITY,
                                        ORAL_DOSE_MAX_MG, PICO_MOLAR_PER_MG,
                                        melatonin_configuration)
+from app.sleep_model.api import sleep_expectation
 from app.sleep_model.normalize import dt
-from app.sleep_model.sleep_forecast import sleep_expectation
 from tests.test_model_public_api import habit_snapshot, opportunity
 
 UTC = timezone.utc
@@ -511,6 +511,8 @@ def test_none_and_empty_doses_are_equivalent():
     none_run = grid_run(START, END)
     empty_run = grid_run(START, END, doses=[])
     assert none_run['trace'] == empty_run['trace']
+    assert all(point['H3'] == 0.0 for point in none_run['trace'])
+    assert all(point['H3'] == 0.0 for point in empty_run['trace'])
     assert none_run['initial_checkpoint'] == empty_run['initial_checkpoint']
     assert none_run['final_checkpoint'] == empty_run['final_checkpoint']
     assert none_run['provenance']['exogenous']['doses'] == {
@@ -518,6 +520,21 @@ def test_none_and_empty_doses_are_equivalent():
         'ignored_outside_window': {'count': 0, 'total_dose_mg': 0.0}}
     assert 'no acute hypnotic' in none_run['provenance']['exogenous']['boundary']
     assert any('identically zero' in item for item in none_run['assumptions'])
+
+
+def test_integrated_component_zero_dose_keeps_h3_zero():
+    snapshot = habit_snapshot(now=NOW)
+    kwargs = {'end_utc': iso(NOW + timedelta(days=1)), 'components': ['melatonin']}
+    none_doses = api.compute(snapshot, [], **kwargs)
+    empty_doses = api.compute(snapshot, [], melatonin_doses=[], **kwargs)
+    for result in (none_doses, empty_doses):
+        block = result['melatonin']
+        assert block['trace']
+        assert all(point['H3'] == 0.0 for point in block['trace'])
+        assert block['provenance']['exogenous']['doses']['applied_count'] == 0
+        assert 'exogenous_melatonin' not in result
+        assert not any('melatonin_phase_shift_hours' in row for row in result['trace'])
+    assert none_doses['melatonin']['trace'] == empty_doses['melatonin']['trace']
 
 
 def test_doses_outside_window_are_filtered_and_recorded():
@@ -1010,7 +1027,7 @@ def test_integrated_melatonin_block_reports_dosed_trace():
 
 
 def test_sleep_expectation_consumes_the_melatonin_phase_shift():
-    from app.sleep_model.ump import advance_ump, initial_ump_state
+    from app.sleep_model.api import advance_ump, initial_ump_state
     block_start = datetime(2027, 1, 12, 15, 0, tzinfo=UTC)  # 15:00 UTC onset
     block_end = block_start + timedelta(hours=8)
     state = advance_ump(initial_ump_state(), 16.0, asleep=False)  # awake persona

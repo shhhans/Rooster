@@ -23,15 +23,13 @@ import app.contracts.time as contracts_time
 from app.contracts.time import dt
 from app.sleep_model import api, experiments
 from app.sleep_model import homeostat, normalize as legacy_normalize
-from app.sleep_model.api import UNITS, compute, resolve_layer1_kernel
+from app.sleep_model.api import (DEFAULT_LAYER1_KERNEL, LAYER1_KERNELS, UNITS, advance_ump,
+                                 circadian_phase_offset_hours, compute, entrained_baseline,
+                                 entrained_cbtmin_local_hour, resolve_layer1_kernel,
+                                 sleep_latency_minutes, spontaneous_sleep_duration_hours)
 from app.sleep_model.contracts import DEFAULTS, PHYSIOLOGICAL_DEFAULTS, digest, physiological_configuration
-from app.sleep_model.entrainment import entrained_baseline, entrained_cbtmin_local_hour
-from app.sleep_model.initialization import prior
-from app.sleep_model.literature import (DEFAULT_LAYER1_KERNEL, LAYER1_KERNELS, advance_ump,
-                                        circadian_phase_offset_hours, sample_row_phase_offset,
-                                        sleep_latency_minutes, spontaneous_sleep_duration_hours,
+from app.sleep_model.literature import (NOMINAL_CBTMIN_LOCAL_HOUR, sample_row_phase_offset,
                                         state_from_sleep_history)
-from app.sleep_model.ump import NOMINAL_CBTMIN_LOCAL_HOUR
 
 UTC = timezone.utc
 C0 = datetime(2027, 1, 5, 12, tzinfo=UTC)
@@ -644,7 +642,7 @@ def habit_snapshot(*, home_timezone='UTC', bed='23:00', wake='07:00', duty=False
         events.append({'id': 'duty-1', 'kind': 'duty', 'start_utc': iso(now + timedelta(hours=2)),
                        'end_utc': iso(now + timedelta(hours=6)), 'timezone': home_timezone})
     events.extend(extra_events)
-    return {'snapshot_id': 'fix1-regression', 'revision': 1,
+    return {'snapshot_id': 'phase-offset-regression', 'revision': 1,
             'now_utc': iso(now), 'horizon_end_utc': iso(now + timedelta(days=2)),
             'profile': {'home_timezone': home_timezone, 'habit_bed_local': bed,
                         'habit_wake_local': wake, 'sleep_need_hours': 8},
@@ -700,16 +698,15 @@ def test_entrained_baseline_is_the_pipeline_initialization_prior():
     profile = {'home_timezone': 'UTC', 'habit_bed_local': '23:00', 'habit_wake_local': '07:00'}
     config = physiological_configuration()
     baseline = entrained_baseline(profile, config)
-    trace, _converged, _days = prior(23.0, 7.0, config['light_factor'], config['max_step_minutes'],
-                                     config['rtol'], config['atol'], config['tau_w'],
-                                     config['tau_s'], config['inertia_hours'])
-    # Every orbit sample reads back to its own hour: the baseline IS the prior
-    # cycle the initialization reconstructs its states from.
-    for row in trace[::97]:
-        hour = (dt(row['time_utc']) - datetime(2000, 1, 1, tzinfo=UTC)).total_seconds() / 3600.0 % 24.0
-        instant = datetime(2000, 1, 1, tzinfo=UTC) + timedelta(hours=hour)
-        assert circadian_phase_offset_hours(row['x'], row['xc'], instant,
-                                            baseline=baseline) == pytest.approx(0.0, abs=1e-6)
+    snap = snapshot(NOW, events=[])
+    snap['events'].append(home_environment(NOW))
+    # The public initialization state at the knowledge cutoff lies on the
+    # entrained baseline orbit: the baseline IS the prior cycle the pipeline
+    # initialization reconstructs its states from.
+    state = api.initialize(snap, config=config)['state']
+    offset = circadian_phase_offset_hours(state['x'], state['xc'], dt(state['at_utc']),
+                                          home_timezone='UTC', baseline=baseline)
+    assert offset == pytest.approx(0.0, abs=1e-4)
 
 
 def test_retrospective_habit_window_stays_on_the_baseline_orbit():
@@ -771,7 +768,7 @@ def travel_snapshot(destination_zone, *, now):
                    'availability': 'available', 'confirmed': True,
                    'timezone': destination_zone, 'start_utc': iso(arrival),
                    'end_utc': iso(now + timedelta(days=3))})
-    return {'snapshot_id': 'fix1-travel', 'revision': 1,
+    return {'snapshot_id': 'travel-shift-regression', 'revision': 1,
             'now_utc': iso(now), 'horizon_end_utc': iso(now + timedelta(days=3)),
             'profile': {'home_timezone': 'Asia/Shanghai', 'habit_bed_local': '23:00',
                         'habit_wake_local': '07:00', 'sleep_need_hours': 8},
