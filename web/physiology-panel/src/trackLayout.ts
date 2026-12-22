@@ -5,12 +5,19 @@
  * exact same viewBox width, left label gutter and plot width, so the shared
  * 15-min lattice maps to identical on-screen X positions in Track 1–5. The
  * only per-track freedom is vertical (band heights).
+ *
+ * The numeric geometry lives in `track-geometry.json` — the single source
+ * shared with the screenshot capture script (`scripts/capture-screenshots.mjs`),
+ * which reads the same file so the two can never drift apart.
  */
+import geometry from './track-geometry.json'
 import type { PanelGrid, PanelGridMeta, PanelState } from './types'
 
-export const LABEL_W = 150
-export const PLOT_W = 1100
-export const TRACK_WIDTH = LABEL_W + PLOT_W
+export const LABEL_W: number = geometry.labelWidth
+export const PLOT_W: number = geometry.plotWidth
+export const TRACK_WIDTH: number = LABEL_W + PLOT_W
+/** Reserved strip below the bands: tick row + day row + frame caption. */
+export const AXIS_STRIP_H: number = geometry.axisStripHeight
 
 /** Shared linear X scale over the visible offset-hour domain. */
 export interface XScale {
@@ -44,8 +51,14 @@ export function visibleIndexRange(
   return { startIdx: 0, endIdx: Math.min(last, grid.point_count - 1) }
 }
 
-/** Offset hours of lattice index `index` (uniform grid anchored at t0 − 48 h). */
+/** Offset hours of lattice index `index`, read straight from the exported
+ * `offset_hours` lattice (ADR-0004 §2: consumers never re-derive alignment);
+ * falls back to the uniform-grid computation only if the array is absent. */
 export function offsetAt(meta: PanelGridMeta, index: number): number {
+  const fromLattice = meta.offset_hours?.[index]
+  if (fromLattice !== undefined && fromLattice !== null) {
+    return fromLattice
+  }
   return meta.start_offset_hours + index * gridStepHours(meta)
 }
 
@@ -57,28 +70,22 @@ export function indexForOffset(offsetHours: number, meta: PanelGridMeta): number
 export type Series = (number | null)[]
 
 /**
- * SVG path over inclusive lattice indices [from..to]. By default the Y value
- * at each index is read from `values` (nulls and non-finite values split the
- * path — a new M subpath starts after each gap, so honest nulls never
- * fabricate a line); pass a custom `yFor` to pre-scale values.
+ * SVG path over inclusive lattice indices [from..to]. `yFor` MUST map each
+ * lattice index through the band's `makeYScale` — raw data units are never
+ * valid SVG coordinates (R1 Spec B1). Null / non-finite results split the
+ * path (a new M subpath starts after each gap) so honest nulls never
+ * fabricate a line.
  */
 export function pathForIndices(
-  values: Series,
   from: number,
   to: number,
   xFor: (index: number) => number,
-  yFor?: (index: number) => number | null,
+  yFor: (index: number) => number | null,
 ): string {
-  const resolveY = yFor ?? ((index: number): number | null => {
-    const value = values[index]
-    return value === null || value === undefined || !Number.isFinite(value)
-      ? null
-      : value
-  })
   let path = ''
   let open = false
   for (let i = from; i <= to; i++) {
-    const y = resolveY(i)
+    const y = yFor(i)
     if (y === null || !Number.isFinite(y)) {
       open = false
       continue

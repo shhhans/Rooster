@@ -572,3 +572,128 @@ describe('Slice 2 (Issue #32): five synchronized tracks', () => {
     expect(screen.getByTestId('track2')).toHaveTextContent('Duty 期 P(t) 虚线 — 仅参考（ADR-0001）')
   })
 })
+
+describe('R1 rework regressions (PR #41 review)', () => {
+  // Extract every Y coordinate from a path's `d` attribute
+  // ("M x y L x y ..." — the panel writes X and Y with two decimals).
+  function pathYs(el: Element): number[] {
+    const d = el.getAttribute('d') ?? ''
+    const ys: number[] = []
+    const re = /[ML](-?[\d.]+) (-?[\d.]+)/g
+    let match = re.exec(d)
+    while (match !== null) {
+      ys.push(Number(match[2]))
+      match = re.exec(d)
+    }
+    return ys
+  }
+  function pathXs(el: Element): number[] {
+    const d = el.getAttribute('d') ?? ''
+    const xs: number[] = []
+    const re = /[ML](-?[\d.]+) (-?[\d.]+)/g
+    let match = re.exec(d)
+    while (match !== null) {
+      xs.push(Number(match[1]))
+      match = re.exec(d)
+    }
+    return xs
+  }
+  const inRange = (values: number[], min: number, max: number) =>
+    values.length > 0 && Math.min(...values) >= min && Math.max(...values) <= max
+
+  it('scales every Track 2–5 curve into its own Y band (no raw data units)', () => {
+    renderApp()
+    // Track 2 P band [20, 170]: raw p_ms (250–382) would land outside it
+    const pSolid = screen.getByTestId('track2-p-solid-comparison')
+    expect(inRange(pathYs(pSolid), 20, 170)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track2-p-duty-comparison')), 20, 170)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track2-p-solid-baseline')), 20, 170)).toBe(true)
+    // Track 2 S/T band [188, 298]: raw s_ms (170–200) would start at y=170
+    expect(inRange(pathYs(screen.getByTestId('track2-s')), 188, 298)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track2-t')), 188, 298)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track2-s-baseline')), 188, 298)).toBe(true)
+    // Track 3 SOL band [20, 150]: raw sol_min (12–16) would sit at the very top
+    expect(inRange(pathYs(screen.getByTestId('track3-sol')), 20, 150)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track3-sol-baseline')), 20, 150)).toBe(true)
+    // Track 3 spont band [188, 298]: raw hours (6.5–7.3) would be near the top
+    expect(inRange(pathYs(screen.getByTestId('track3-spont')), 188, 298)).toBe(true)
+    // Track 4: raw reserve (94.2) happens to land in-band, so pin d̄/d which
+    // would be drawn at y≈0–0.4 (above the canvas) without scaling
+    expect(inRange(pathYs(screen.getByTestId('track4-dbar')), 100, 230)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track4-d')), 20, 230)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track4-dbar-baseline')), 100, 230)).toBe(true)
+    // Track 5: raw delta_phi (−0.2) would be drawn above the canvas top
+    expect(inRange(pathYs(screen.getByTestId('track5-dphi')), 20, 230)).toBe(true)
+    expect(inRange(pathYs(screen.getByTestId('track5-dphi-baseline')), 20, 230)).toBe(true)
+    // every curve X stays inside the shared plot area [150, 1250]
+    for (const testId of ['track2-p-solid-comparison', 'track2-s', 'track3-sol',
+      'track3-spont', 'track4-reserve', 'track5-dphi']) {
+      expect(inRange(pathXs(screen.getByTestId(testId)), 150, 1250)).toBe(true)
+    }
+  })
+
+  it('draws the >340 ms exceedance shading at real planning-horizon offsets (>= t0)', () => {
+    renderApp()
+    const rect = screen.getByTestId('track2-exceedance')
+    const x = Number(rect.getAttribute('x'))
+    // fixture exceedance starts at lattice offset +32 h → x = 150 + 80·(1100/168)
+    const expectedX = 150 + 80 * (1100 / 168)
+    expect(Math.abs(x - expectedX)).toBeLessThan(1)
+    // never in the history zone: strictly right of the t0 line (x(0) = 464.3)
+    expect(x).toBeGreaterThanOrEqual(150 + 48 * (1100 / 168) - 0.5)
+    // width spans the four exceedant samples: offsets 32 h → 44 h = 12 h
+    const width = Number(rect.getAttribute('width'))
+    expect(Math.abs(width - 12 * (1100 / 168))).toBeLessThan(1)
+  })
+
+  it('clamps the shared crosshair (timestamp + state + metrics together) when the tail shrinks the domain', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const track2 = screen.getByTestId('track2-svg')
+    // Tail ON first, then step to the last visible lattice point (+144 h)
+    await user.click(screen.getByTestId('tail-toggle'))
+    fireEvent.keyDown(track2, { key: 'PageDown' })
+    fireEvent.keyDown(track2, { key: 'PageDown' })
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('11-18 21:00 UTC+08:00')
+    // Tail OFF: domain shrinks to +120 h — every readout cell must derive
+    // from the same clamped index (timestamp AND state AND metrics)
+    await user.click(screen.getByTestId('tail-toggle'))
+    expect(screen.getByTestId('readout-time')).toHaveTextContent('11-17 21:00 UTC+08:00')
+    expect(screen.getByTestId('readout-time').textContent).not.toContain('11-18')
+    // the clamped crosshair still renders on every visible track
+    expect(screen.getAllByTestId('crosshair').length).toBe(5)
+  })
+
+  it('never leaves the Realized Sensitivity toggle claiming "on" while disabled', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    const toggle = screen.getByTestId('realized-toggle')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(toggle.textContent).toContain('on')
+    // failing sample in Raw mode: no realized view exists (ADR-0004) → the
+    // disabled switch must read "off", never a stale "on"
+    await user.click(screen.getByTestId('sample-tab-1'))
+    await user.click(screen.getByTestId('mode-raw'))
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(toggle.textContent).toContain('off')
+    expect(toggle.textContent).not.toMatch(/: on$/)
+    // back on an evaluable effective view the persisted switch re-arms
+    await user.click(screen.getByTestId('mode-effective'))
+    expect(toggle).not.toBeDisabled()
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('overlays the realized d̄(t) and d(t) curves on Track 4 when available', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    expect(screen.queryByTestId('track4-dbar-realized')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('track4-d-realized')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('realized-toggle'))
+    expect(screen.getByTestId('track4-dbar-realized')).toBeInTheDocument()
+    expect(screen.getByTestId('track4-d-realized')).toBeInTheDocument()
+    expect(screen.getByTestId('track4-dbar-realized').getAttribute('stroke-dasharray')).toBe('5 4')
+    expect(inRange(pathYs(screen.getByTestId('track4-dbar-realized')), 100, 230)).toBe(true)
+  })
+})

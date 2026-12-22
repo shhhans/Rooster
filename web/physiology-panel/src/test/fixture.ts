@@ -101,7 +101,7 @@ function kpis(gatePassed: boolean, wEff: number) {
 
 function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
                   wEff: number, comparison: PanelView['comparison'],
-                  realizedGridId: number = gridId): PanelView {
+                  realizedGridId: number | null = gridId): PanelView {
   const blocks = [
     { id: `${kind}-b0`, start_utc: '2026-11-12T21:00:00Z', end_utc: '2026-11-13T09:00:00Z',
       start_offset_hours: 8, end_offset_hours: 20, planned_hours: 12.0 as number | null },
@@ -151,7 +151,9 @@ function makeView(kind: 'raw' | 'effective', gridId: number, passed: boolean,
         x: -0.9, y: 0.2, cpd: 0.92 },
     ],
     grid_id: gridId,
-    realized: {
+    // A gate-failing raw plan has no Realized Sensitivity view (ADR-0004:
+    // realized is defined for effective plans only) — honest null.
+    realized: realizedGridId === null ? null : {
       blocks: [
         { block_id: blocks[0].id, planned_hours: 10.0, sol_minutes: 11.7,
           spontaneous_duration_h: 7.99, realized_sleep_h: 9.6, unachieved_h: 0.4,
@@ -188,7 +190,7 @@ function makeRun(sampleIndex: number, gridIds: { inst: number, pass: number, fai
     effective_source: sampleIndex === FAILING_SAMPLE ? 'baseline_fallback' : 'raw',
     is_baseline: false,
     raw: sampleIndex === FAILING_SAMPLE
-      ? makeView('raw', gridIds.fail, false, 32.2, null, gridIds.instRealized)
+      ? makeView('raw', gridIds.fail, false, 32.2, null, null)
       : makeView('raw', gridIds.pass, true, 36.8, null, gridIds.passRealized),
     effective: sampleIndex === FAILING_SAMPLE
       ? baselineBlocks

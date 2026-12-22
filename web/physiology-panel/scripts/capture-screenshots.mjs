@@ -44,6 +44,15 @@ const WIDTH = 1440
 const HEIGHT = 1000
 const DEVICE_SCALE_FACTOR = 2
 
+// Shared track geometry — the SAME single source the panel imports
+// (src/track-geometry.json), so the capture script can never drift from the
+// app's layout constants (R1: no duplicated hardcoded constants).
+const GEOMETRY = JSON.parse(readFileSync(join(PANEL_ROOT, 'src', 'track-geometry.json'), 'utf8'))
+const LABEL_W = GEOMETRY.labelWidth
+const PLOT_W = GEOMETRY.plotWidth
+const TRACK_WIDTH = LABEL_W + PLOT_W
+const AXIS_STRIP_H = GEOMETRY.axisStripHeight
+
 // ---------------------------------------------------------------- browser probe
 function findBrowser() {
   const candidates = [
@@ -287,6 +296,26 @@ async function main() {
     await sleep(500)
     console.log(`[capture] panel ready with ${state.tracks} track SVGs`)
 
+    // R1 Spec B3: in capture mode the sticky bottom readout bar must render
+    // in normal flow (directly below the five tracks, zero occlusion).
+    // Interactive browsing keeps the sticky convenience; only the screenshot
+    // session un-sticks it.
+    await evalJson(cdp, `(() => {
+      const style = document.createElement('style');
+      style.setAttribute('data-capture-unstick', '');
+      style.textContent = '.readout { position: static !important; bottom: auto !important; box-shadow: none !important; }';
+      document.head.appendChild(style);
+      return !!document.querySelector('style[data-capture-unstick]');
+    })()`)
+
+    // Shared-geometry sanity: the page's viewBox width must equal the
+    // constants this script derived from track-geometry.json.
+    const viewBoxWidth = await evalJson(cdp,
+      `document.querySelector('[data-testid="track2-svg"]').viewBox.baseVal.width`)
+    if (viewBoxWidth !== TRACK_WIDTH) {
+      throw new Error(`layout drift: track svg viewBox width ${viewBoxWidth} != ${TRACK_WIDTH}`)
+    }
+
     // ---- Shot 1: Eva D · Vanilla LLM vs Instinctive Sleeper · Effective ·
     // Realized overlay · 144 h Tail · synchronized crosshair locked on the
     // off-duty waking point at offset +40 h (Eva D: the Vanilla LLM plan
@@ -303,26 +332,52 @@ async function main() {
     })()`)
     await sleep(400)
     // Lock the crosshair with real pointer events at the exact lattice point
-    // +40 h on the shared 15-min grid (Eva D tail-ON domain): pointermove →
-    // 15-min snap, then click to pin. Functional updates compose even inside
-    // one task, so a single evaluate is enough.
-    await evalJson(cdp, `(() => {
+    // +40 h (index 352 on the tail-ON domain [-48, +144]). MouseEvent
+    // coordinates are integer-truncated by the browser, so aim at the CENTER
+    // of the target lattice pixel interval and verify the round-trip index
+    // inside the page BEFORE dispatching (R1 Standards S3).
+    const TARGET_OFFSET_H = 40
+    const lock = await evalJson(cdp, `(() => {
       const svg = document.querySelector('[data-testid="track2-svg"]');
       const rect = svg.getBoundingClientRect();
-      const ratio = rect.width > 0 ? 1250 / rect.width : 1;
-      const pxPerHour = 1100 / 192; // tail is ON: domain [-48 h, +144 h]
-      const svgX = 150 + (40 + 48) * pxPerHour; // offset +40 h
-      const clientX = rect.left + svgX / ratio;
+      const ratio = rect.width > 0 ? ${TRACK_WIDTH} / rect.width : 1;
+      const domainStart = -48, domainEnd = 144; // tail is ON
+      const pxPerHour = ${PLOT_W} / (domainEnd - domainStart);
+      const stepH = 0.25;
+      const targetIndex = Math.round(((${TARGET_OFFSET_H}) - domainStart) / stepH);
+      // pixel-interval center of the target lattice point, snapped to an
+      // integer clientX that provably maps back to targetIndex
+      const xOf = (h) => rect.left + ((${LABEL_W}) + (h - domainStart) * pxPerHour) / ratio;
+      let clientX = Math.round((xOf(${TARGET_OFFSET_H} - stepH / 2) + xOf(${TARGET_OFFSET_H} + stepH / 2)) / 2);
+      // mirror of the app's pointer→index math: offset = domainStart +
+      // (svgX − LABEL_W)/pxPerHour, index = (offset − domainStart)/stepH
+      const roundTripIndex = (cx) => Math.round((((cx - rect.left) * ratio) - ${LABEL_W}) / pxPerHour / stepH);
+      for (let nudge = 0; Math.abs(roundTripIndex(clientX) - targetIndex) !== 0 && nudge < 4; nudge++) {
+        clientX += roundTripIndex(clientX) < targetIndex ? 1 : -1;
+      }
+      if (roundTripIndex(clientX) !== targetIndex) {
+        return { ok: false, targetIndex, got: roundTripIndex(clientX) };
+      }
       const clientY = rect.top + rect.height / 2;
       const opts = { clientX, clientY, bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true };
       svg.dispatchEvent(new PointerEvent('pointermove', opts));
       svg.dispatchEvent(new MouseEvent('click', opts));
-      return true;
+      return { ok: true, targetIndex, clientX };
     })()`)
+    if (!lock || lock.ok !== true) {
+      throw new Error(`crosshair lock failed: aimed at index ${lock?.targetIndex}, round-trip resolved ${lock?.got}`)
+    }
     await sleep(300)
 
+    // R1 Standards S3 hard assertion: the locked instant must be exactly
+    // Eva D Reference Time + 40 h in the Home frame (matches the README
+    // Figure 1 caption word for word).
     const readout1 = await evalJson(cdp, `document.querySelector('[data-testid="readout-time"]').textContent`)
-    console.log(`[capture] crosshair locked, readout: ${readout1}`)
+    const expectedStamp = '11-21 11:00 UTC+08:00'
+    if (!readout1.includes(expectedStamp)) {
+      throw new Error(`crosshair lock drifted: readout "${readout1}" does not contain "${expectedStamp}" (+40 h)`)
+    }
+    console.log(`[capture] crosshair locked exactly at +40 h, readout: ${readout1}`)
 
     // programmatic text-bounds spot check (no clipping / overlap)
     const check = await evalJson(cdp, `(() => {
@@ -355,13 +410,67 @@ async function main() {
           problems.push('h-overflow: ' + (card.getAttribute('data-testid') ?? card.className));
         }
       });
-      return JSON.stringify({ problems, svgCount: svgs.length });
+      // R1 Spec B3: the readout bar must render in normal flow in capture
+      // mode — zero intersection with every track SVG and every other card.
+      const readout = document.querySelector('[data-testid="readout-bar"]');
+      if (readout) {
+        if (getComputedStyle(readout).position !== 'static') {
+          problems.push('readout-bar: position is ' + getComputedStyle(readout).position + ' in capture mode');
+        }
+        const rr = readout.getBoundingClientRect();
+        document.querySelectorAll('svg[data-testid$="-svg"]').forEach((svg) => {
+          const sr = svg.getBoundingClientRect();
+          const ox = Math.min(rr.right, sr.right) - Math.max(rr.left, sr.left);
+          const oy = Math.min(rr.bottom, sr.bottom) - Math.max(rr.top, sr.top);
+          if (ox > 0 && oy > 0) {
+            problems.push('readout-bar occludes ' + svg.getAttribute('data-testid'));
+          }
+        });
+        document.querySelectorAll('[data-testid="diagnostic-cards"], [data-testid^="track"] h2')
+          .forEach((el) => {
+            const er = el.getBoundingClientRect();
+            const ox = Math.min(rr.right, er.right) - Math.max(rr.left, er.left);
+            const oy = Math.min(rr.bottom, er.bottom) - Math.max(rr.top, er.top);
+            if (ox > 0 && oy > 0) {
+              problems.push('readout-bar occludes ' + (el.getAttribute('data-testid') ?? el.tagName));
+            }
+          });
+      }
+      // R1 Spec B1: every rendered curve <path> must live strictly inside
+      // its track's plot area (viewBox units) — raw data units on any path
+      // (curves drawn off-band / off-canvas) fail the capture.
+      const pathCount = { total: 0 };
+      svgs.forEach((svg) => {
+        const sr = svg.getBoundingClientRect();
+        if (sr.width <= 0) return;
+        const toVb = (v) => (v - sr.left) * (${TRACK_WIDTH} / sr.width);
+        const vbHeight = svg.viewBox.baseVal.height;
+        const plotBottom = vbHeight - ${AXIS_STRIP_H};
+        svg.querySelectorAll('path').forEach((p) => {
+          if (!p.getAttribute('d')) return;
+          pathCount.total++;
+          const pr = p.getBoundingClientRect();
+          const left = toVb(pr.left), right = toVb(pr.right);
+          const top = (pr.top - sr.top) * (${TRACK_WIDTH} / sr.width);
+          const bottom = (pr.bottom - sr.top) * (${TRACK_WIDTH} / sr.width);
+          if (left < ${LABEL_W} - 2 || right > ${TRACK_WIDTH} + 2
+            || top < -1 || bottom > plotBottom + 1) {
+            problems.push(svg.getAttribute('data-testid') + ': path out of band (vb ' +
+              [left, top, right, bottom].map((v) => v.toFixed(1)).join(', ') +
+              ', plotBottom=' + plotBottom.toFixed(1) + ')');
+          }
+        });
+      });
+      return JSON.stringify({ problems, svgCount: svgs.length, pathCount: pathCount.total });
     })()`)
     const checkResult = JSON.parse(check)
     if (checkResult.problems.length > 0) {
       throw new Error(`text layout check failed:\n  - ${checkResult.problems.join('\n  - ')}`)
     }
-    console.log(`[capture] layout check clean across ${checkResult.svgCount} track SVGs`)
+    if (checkResult.pathCount < 10) {
+      throw new Error(`path-in-band check found only ${checkResult.pathCount} paths — curves missing`)
+    }
+    console.log(`[capture] layout check clean across ${checkResult.svgCount} track SVGs, ${checkResult.pathCount} curve paths all in-band`)
 
     mkdirSync(ASSETS, { recursive: true })
     const shot1 = await cdp.send('Page.captureScreenshot', {

@@ -131,14 +131,15 @@ export function ControlBar({ arms, comparisonArms, arm, onArm, mode, onMode, fra
 
       <button
         type="button"
-        className={realizedOn ? 'tail-toggle realized-on' : 'tail-toggle'}
+        className={realizedOn && realizedAvailable ? 'tail-toggle realized-on' : 'tail-toggle'}
         data-testid="realized-toggle"
-        aria-pressed={realizedOn}
+        aria-pressed={realizedOn && realizedAvailable}
         disabled={!realizedAvailable}
         title={realizedAvailable ? undefined : t('noRealizedView')}
         onClick={() => onRealized(!realizedOn)}
       >
-        {t('realizedLabel')}: {realizedOn ? t('realizedOn') : t('realizedOff')}
+        {/* a disabled (unavailable) switch never claims to be "on" (R1) */}
+        {t('realizedLabel')}: {realizedOn && realizedAvailable ? t('realizedOn') : t('realizedOff')}
       </button>
 
       <div className="control" role="group" aria-label={t('tracksLabel')}>

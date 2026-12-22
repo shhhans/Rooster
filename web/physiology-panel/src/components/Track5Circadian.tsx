@@ -12,15 +12,16 @@ import type { CurveKey, CurveVisibility, PanelData, PanelGrid, PanelScenario,
   PanelView, TimezoneFrame } from '../types'
 import type { TFunc } from '../i18n'
 import {
-  makeXScale, makeYScale, offsetAt, pathForIndices, visibleIndexRange,
+  LABEL_W, PLOT_W, makeXScale, makeYScale, offsetAt, pathForIndices,
+  visibleIndexRange,
 } from '../trackLayout'
 import { BandFrame, BandTitle, CrosshairDot, TrackSvg } from './TrackSvg'
 import { CurveChip, StaticLegendChip } from './CurveChip'
 import { useCrosshair } from '../CrosshairContext'
 
-const PLOT_TOP = 16
+const PLOT_TOP = 20
 const PLOT_H = 210
-const PLOT_HEIGHT = PLOT_TOP + PLOT_H // 226
+const PLOT_HEIGHT = PLOT_TOP + PLOT_H // 230
 
 const PHI_MIN = -3.5
 const PHI_MAX = 3
@@ -65,8 +66,13 @@ export function Track5Circadian({ panel, scenario, frame, tailOn, view, baseline
   const renderPhi = (grid: PanelGrid, color: string, testId: string, strokeWidth: number,
                      opacity: number, dashed: boolean) => {
     const { startIdx, endIdx } = visibleIndexRange(grid, gridMeta, tailOn)
-    const d = pathForIndices(grid.delta_phi_h, startIdx, endIdx, xFor,
-      (i) => grid.delta_phi_h[i])
+    // R1 Spec B1: raw Δφ values MUST be mapped through the band's Y scale
+    // before they are valid SVG coordinates.
+    const yFor = (i: number) => {
+      const value = grid.delta_phi_h[i]
+      return value === null || !Number.isFinite(value) ? null : phiScale.y(value)
+    }
+    const d = pathForIndices(startIdx, endIdx, xFor, yFor)
     return (
       <path data-testid={testId} d={d} fill="none" stroke={color} strokeWidth={strokeWidth}
         strokeDasharray={dashed ? '5 4' : undefined} opacity={opacity} />
@@ -124,9 +130,9 @@ export function Track5Circadian({ panel, scenario, frame, tailOn, view, baseline
       <BandFrame top={PLOT_TOP} height={PLOT_H} yMin={PHI_MIN} yMax={PHI_MAX}
         ticks={PHI_TICKS} format={(v) => v.toFixed(0)} />
       {/* zero phase-shift line: no travel / no light shift ⇒ Δφ ≡ 0 */}
-      <line x1={150} x2={150 + 1100} y1={phiScale.y(0)} y2={phiScale.y(0)}
+      <line x1={LABEL_W} x2={LABEL_W + PLOT_W} y1={phiScale.y(0)} y2={phiScale.y(0)}
         stroke="#94A3B8" strokeDasharray="2 4" />
-      <text x={150 + 1100 - 6} y={phiScale.y(0) - 4} fontSize={10} fill="#64748B"
+      <text x={LABEL_W + PLOT_W - 6} y={phiScale.y(0) - 4} fontSize={10} fill="#64748B"
         textAnchor="end" paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3}>
         {t('zeroPhaseLine')}
       </text>

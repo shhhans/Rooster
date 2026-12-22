@@ -19,6 +19,7 @@ import type { CurveKey, CurveVisibility, Lang, PanelData, PanelRun, PanelView,
   TimezoneFrame, TrackKey } from './types'
 import { ALL_CURVES_ON } from './types'
 import { makeT } from './i18n'
+import { useCrosshair } from './CrosshairContext'
 import { TopBar } from './components/TopBar'
 import { ScenarioPills } from './components/ScenarioPills'
 import { ControlBar } from './components/ControlBar'
@@ -51,6 +52,21 @@ export function resolveView(run: PanelRun | undefined, mode: ViewMode): PanelVie
     return run.raw ?? run.effective
   }
   return run.effective ?? run.raw
+}
+
+/**
+ * R1 Standards S1: clamp the shared crosshair index when the visible domain
+ * shrinks (e.g. 144 h Tail turned off), so no stale pre-clamp index can leak
+ * into any track, timestamp, state chip or readout cell.
+ */
+function CrosshairDomainClamp({ maxIndex }: { maxIndex: number | null }) {
+  const crosshair = useCrosshair()
+  useEffect(() => {
+    if (maxIndex !== null && crosshair.index !== null && crosshair.index > maxIndex) {
+      crosshair.commitIndex(maxIndex)
+    }
+  }, [maxIndex, crosshair])
+  return null
 }
 
 export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
@@ -112,10 +128,21 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
 
   const activeArm = arm && comparisonArms.includes(arm) ? arm : comparisonArms[0] ?? ''
 
+  // Baseline arm is identified by its declared role (ADR-0004 §1), never by
+  // a hardcoded arm-name string.
+  const baselineArm = useMemo(() => {
+    if (!panel) {
+      return ''
+    }
+    return Object.entries(panel.arms).find(([, meta]) => meta.role === 'baseline')?.[0]
+      ?? Object.keys(panel.arms)[0] ?? ''
+  }, [panel])
+  const baselineArmLabel = panel?.arms[baselineArm]?.label ?? 'Baseline'
+
   const scenario = panel?.scenarios[Math.min(scenarioIndex, (panel?.scenarios.length ?? 1) - 1)]
   const run = scenario?.runs[activeArm]?.[Math.min(sampleIndex, (scenario?.runs[activeArm]?.length ?? 1) - 1)]
   const view = resolveView(run, mode)
-  const baselineRun = scenario?.runs['instinctive']?.[Math.min(sampleIndex, (scenario?.runs['instinctive']?.length ?? 1) - 1)]
+  const baselineRun = scenario?.runs[baselineArm]?.[Math.min(sampleIndex, (scenario?.runs[baselineArm]?.length ?? 1) - 1)]
   const baselineView = resolveView(baselineRun, 'effective')
 
   const onCurve = (key: CurveKey) => {
@@ -184,6 +211,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
         t={t}
       />
       <CrosshairProvider>
+        <CrosshairDomainClamp maxIndex={tailOn ? null : panel.grid.horizon_end_index} />
         <div className="panel-body">
           <main className="panel-main">
             {mode === 'raw' && run && !run.raw && (
@@ -193,7 +221,7 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
               baselineView={baselineView}
               view={view}
               comparison={view?.comparison ?? null}
-              baselineArmLabel={panel.arms['instinctive']?.label ?? 'Instinctive Sleeper'}
+              baselineArmLabel={baselineArmLabel}
               comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
               run={run}
               realizedKpis={realizedOn ? view?.realized?.kpis ?? null : null}
@@ -272,14 +300,6 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
                 t={t}
               />
             )}
-            <DiagnosticCards
-              scenario={scenario}
-              view={view}
-              mode={mode}
-              comparison={view?.comparison ?? null}
-              lang={lang}
-              t={t}
-            />
             <ReadoutBar
               panel={panel}
               scenario={scenario}
@@ -287,7 +307,16 @@ export function PhysiologyPanelApp({ data, dataUrl }: PhysiologyPanelAppProps) {
               view={view}
               frame={frame}
               tailOn={tailOn}
+              baselineArmLabel={baselineArmLabel}
               comparisonArmLabel={panel.arms[activeArm]?.label ?? activeArm}
+              t={t}
+            />
+            <DiagnosticCards
+              scenario={scenario}
+              view={view}
+              mode={mode}
+              comparison={view?.comparison ?? null}
+              lang={lang}
               t={t}
             />
           </main>

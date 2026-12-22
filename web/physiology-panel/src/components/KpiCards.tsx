@@ -109,8 +109,19 @@ export function KpiCards({ baselineView, view, comparison, baselineArmLabel,
               <span className="kpi-value">{formatHours(realizedKpis.exceedance_340ms_h, 2)}</span>
             </div>
             <div className="kpi-line">
-              <span className="kpi-label">{t('kpiPvt')}</span>
-              <span className="kpi-value">{realizedKpis.pvt_mean_ms === null ? '—' : `${realizedKpis.pvt_mean_ms.toFixed(1)} ms`}</span>
+              {/* R1: label must match the shown fields — only the mean is
+                  guaranteed on the realized view; P95 rides along when the
+                  snapshot provides it */}
+              <span className="kpi-label">
+                {t('kpiPvtMean')}
+                {realizedKpis.pvt_p95_ms !== null && realizedKpis.pvt_p95_ms !== undefined
+                  ? ` / ${t('kpiPvtP95')}` : ''}
+              </span>
+              <span className="kpi-value">
+                {realizedKpis.pvt_mean_ms === null ? '—' : `${realizedKpis.pvt_mean_ms.toFixed(1)} ms`}
+                {realizedKpis.pvt_p95_ms !== null && realizedKpis.pvt_p95_ms !== undefined
+                  ? ` / ${realizedKpis.pvt_p95_ms.toFixed(1)} ms` : ''}
+              </span>
             </div>
           </div>
         )}

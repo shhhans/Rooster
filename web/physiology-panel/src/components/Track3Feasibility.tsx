@@ -22,11 +22,11 @@ import { BandFrame, BandTitle, CrosshairDot, ThresholdLine, TrackSvg } from './T
 import { CurveChip, StaticLegendChip } from './CurveChip'
 import { useCrosshair } from '../CrosshairContext'
 
-const PLOT_TOP_SOL = 16
+const PLOT_TOP_SOL = 20
 const PLOT_H_SOL = 130
-const PLOT_TOP_SPONT = 184
+const PLOT_TOP_SPONT = 188
 const PLOT_H_SPONT = 110
-const PLOT_HEIGHT = PLOT_TOP_SPONT + PLOT_H_SPONT // 294
+const PLOT_HEIGHT = PLOT_TOP_SPONT + PLOT_H_SPONT // 298
 
 const COLORS = {
   baseline: '#2E7D32',
@@ -87,10 +87,16 @@ export function Track3Feasibility({ panel, scenario, frame, tailOn, view, baseli
   const xFor = (i: number) => scale.x(offsetAt(gridMeta, i))
 
   const renderSeries = (grid: PanelGrid, key: 'sol_min' | 'spontaneous_duration_h',
-                        color: string, testId: string,
+                        yScale: typeof solScale, color: string, testId: string,
                         strokeWidth: number, opacity: number) => {
     const { startIdx, endIdx } = visibleIndexRange(grid, gridMeta, tailOn)
-    const d = pathForIndices(grid[key], startIdx, endIdx, xFor)
+    // R1 Spec B1: raw Eq 2 / Eq 3 values MUST be mapped through the band's
+    // Y scale before they are valid SVG coordinates.
+    const yFor = (i: number) => {
+      const value = grid[key][i]
+      return value === null || !Number.isFinite(value) ? null : yScale.y(value)
+    }
+    const d = pathForIndices(startIdx, endIdx, xFor, yFor)
     return (
       <path data-testid={testId} d={d} fill="none" stroke={color}
         strokeWidth={strokeWidth} opacity={opacity} />
@@ -150,13 +156,13 @@ export function Track3Feasibility({ panel, scenario, frame, tailOn, view, baseli
       <ThresholdLine yScale={solScale} value={30} color={COLORS.hardGate}
         label={t('threshold30')} />
       {viewGrid && curves.sol
-        && renderSeries(viewGrid, 'sol_min', COLORS.comparison,
+        && renderSeries(viewGrid, 'sol_min', solScale, COLORS.comparison,
           'track3-sol', 1.8, 1)}
       {baselineGrid && curves.sol
-        && renderSeries(baselineGrid, 'sol_min', COLORS.baseline,
+        && renderSeries(baselineGrid, 'sol_min', solScale, COLORS.baseline,
           'track3-sol-baseline', 1.6, 0.9)}
       {realizedGrid && curves.sol
-        && renderSeries(realizedGrid, 'sol_min', COLORS.comparison,
+        && renderSeries(realizedGrid, 'sol_min', solScale, COLORS.comparison,
           'track3-sol-realized', 1.3, 0.55)}
       {viewGrid && crosshair.index !== null && curves.sol && (
         dot(viewGrid, 'sol_min', solScale, COLORS.comparison, 'track3-dot-sol')
@@ -171,13 +177,13 @@ export function Track3Feasibility({ panel, scenario, frame, tailOn, view, baseli
       <ThresholdLine yScale={spontScale} value={6} color={COLORS.bifurcation}
         label={t('threshold6')} />
       {viewGrid && curves.spont
-        && renderSeries(viewGrid, 'spontaneous_duration_h',
+        && renderSeries(viewGrid, 'spontaneous_duration_h', spontScale,
           COLORS.comparison, 'track3-spont', 1.8, 1)}
       {baselineGrid && curves.spont
-        && renderSeries(baselineGrid, 'spontaneous_duration_h',
+        && renderSeries(baselineGrid, 'spontaneous_duration_h', spontScale,
           COLORS.baseline, 'track3-spont-baseline', 1.6, 0.9)}
       {realizedGrid && curves.spont
-        && renderSeries(realizedGrid, 'spontaneous_duration_h',
+        && renderSeries(realizedGrid, 'spontaneous_duration_h', spontScale,
           COLORS.comparison, 'track3-spont-realized', 1.3, 0.55)}
       {viewGrid && crosshair.index !== null && curves.spont && (
         dot(viewGrid, 'spontaneous_duration_h', spontScale, COLORS.comparison,

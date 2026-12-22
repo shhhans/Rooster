@@ -56,13 +56,14 @@ function metricValue(grid: PanelGrid | null, key: string, index: number): string
 }
 
 export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
-                              comparisonArmLabel, t }: {
+                              baselineArmLabel, comparisonArmLabel, t }: {
   panel: PanelData
   scenario: PanelScenario
   baselineView: PanelView | null
   view: PanelView | null
   frame: TimezoneFrame
   tailOn: boolean
+  baselineArmLabel: string
   comparisonArmLabel: string
   t: TFunc
 }) {
@@ -72,14 +73,24 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
   const baselineGrid = baselineView ? panel.grids[baselineView.grid_id] ?? null : null
   const index = crosshair.index
 
-  const stamp = index !== null
+  // Clamp to the visible lattice so a stale index from a longer domain
+  // (e.g. after turning the tail off) can never read past the grid. The
+  // timestamp, state chip and EVERY metric cell derive from this single
+  // clamped index (R1 Standards S1: no mixed pre/post-clamp values).
+  const visible = viewGrid
+    ? visibleIndexRange(viewGrid, gridMeta, tailOn)
+    : { startIdx: 0, endIdx: -1 }
+  const clamped = index === null ? null
+    : Math.min(Math.max(index, visible.startIdx), visible.endIdx)
+
+  const stamp = clamped !== null
     ? formatReadoutStamp(
-        scenario, frame, offsetAt(gridMeta, index), Date.parse(scenario.reference_time_utc),
+        scenario, frame, offsetAt(gridMeta, clamped), Date.parse(scenario.reference_time_utc),
         viewGrid?.local_offset_minutes ?? null, gridMeta.start_offset_hours,
         gridStepHours(gridMeta))
     : null
-  const state = index !== null && viewGrid && index < viewGrid.point_count
-    ? viewGrid.state[index]
+  const state = clamped !== null && viewGrid && clamped < viewGrid.point_count
+    ? viewGrid.state[clamped]
     : null
   const stateLabel = state === 'duty'
     ? t('stateDuty')
@@ -94,14 +105,6 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
       ? 'readout-state-chip state-sleep'
       : 'readout-state-chip state-awake'
 
-  // Clamp to the visible lattice so a stale index from a longer domain
-  // (e.g. after turning the tail off) can never read past the grid.
-  const visible = viewGrid
-    ? visibleIndexRange(viewGrid, gridMeta, tailOn)
-    : { startIdx: 0, endIdx: -1 }
-  const clamped = index === null ? null
-    : Math.min(Math.max(index, visible.startIdx), visible.endIdx)
-
   return (
     <section className="readout card" data-testid="readout-bar" aria-live="polite">
       <div className="readout-cell readout-time" data-testid="readout-time">
@@ -115,7 +118,7 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
       </div>
       <div className="readout-arm readout-arm-baseline" data-testid="readout-baseline">
         <span className="readout-arm-name readout-arm-baseline-name">
-          {panel.arms['instinctive']?.label ?? 'Instinctive Sleeper'}
+          {baselineArmLabel}
         </span>
         {METRICS.map((metric) => (
           <span key={metric.key} className="readout-metric" data-testid={`readout-${metric.key}-baseline`}>
@@ -137,7 +140,7 @@ export function ReadoutBar({ panel, scenario, baselineView, view, frame, tailOn,
           </span>
         ))}
       </div>
-      {index === null && (
+      {clamped === null && (
         <span className="readout-hint" data-testid="readout-hint">{t('readoutHint')}</span>
       )}
     </section>

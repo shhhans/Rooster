@@ -11,15 +11,16 @@ import type { CurveKey, CurveVisibility, PanelData, PanelGrid, PanelScenario,
   PanelView, TimezoneFrame } from '../types'
 import type { TFunc } from '../i18n'
 import {
-  makeXScale, makeYScale, offsetAt, pathForIndices, visibleIndexRange,
+  LABEL_W, PLOT_W, makeXScale, makeYScale, offsetAt, pathForIndices,
+  visibleIndexRange,
 } from '../trackLayout'
 import { BandFrame, BandTitle, CrosshairDot, TrackSvg } from './TrackSvg'
 import { CurveChip, StaticLegendChip } from './CurveChip'
 import { useCrosshair } from '../CrosshairContext'
 
-const PLOT_TOP = 16
+const PLOT_TOP = 20
 const PLOT_H = 210
-const PLOT_HEIGHT = PLOT_TOP + PLOT_H // 226
+const PLOT_HEIGHT = PLOT_TOP + PLOT_H // 230
 
 const RESERVE_MIN = 0
 const RESERVE_MAX = 100
@@ -65,10 +66,18 @@ export function Track4Recovery({ panel, scenario, frame, tailOn, view, baselineV
   const xFor = (i: number) => scale.x(offsetAt(gridMeta, i))
 
   const renderSeries = (grid: PanelGrid, key: 'reserve_score' | 'd_bar' | 'd',
-                        color: string, testId: string,
+                        yScale: typeof reserveScale, color: string, testId: string,
                         dashed: boolean, strokeWidth: number, opacity: number) => {
     const { startIdx, endIdx } = visibleIndexRange(grid, gridMeta, tailOn)
-    const d = pathForIndices(grid[key], startIdx, endIdx, xFor)
+    // R1 Spec B1: raw ReserveScore / d̄ / d values MUST be mapped through
+    // their axis scale before they are valid SVG coordinates.
+    const yFor = (i: number) => {
+      const value = grid[key][i]
+      return value === null || value === undefined || !Number.isFinite(value)
+        ? null
+        : yScale.y(value)
+    }
+    const d = pathForIndices(startIdx, endIdx, xFor, yFor)
     return (
       <path data-testid={testId} d={d} fill="none" stroke={color}
         strokeWidth={strokeWidth} strokeDasharray={dashed ? '5 4' : undefined}
@@ -129,40 +138,46 @@ export function Track4Recovery({ panel, scenario, frame, tailOn, view, baselineV
           edge so the shared viewBox width (and cross-track X alignment) is
           never broken */}
       {DEBT_TICKS.filter((tick) => tick > 0).map((tick) => (
-        <text key={`debt-${tick}`} x={150 + 1100 - 4}
+        <text key={`debt-${tick}`} x={LABEL_W + PLOT_W - 4}
           y={debtScale.y(tick) + 3.5} fontSize={10} fill="#64748B"
           textAnchor="end" paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3}>
           {tick.toFixed(1)}
         </text>
       ))}
-      <line x1={150} x2={150 + 1100} y1={debtScale.y(0)} y2={debtScale.y(0)}
+      <line x1={LABEL_W} x2={LABEL_W + PLOT_W} y1={debtScale.y(0)} y2={debtScale.y(0)}
         stroke={COLORS.zero} strokeDasharray="2 4" />
-      <text x={150 + 1100 - 6} y={debtScale.y(0) - 4} fontSize={10} fill={COLORS.zero}
+      <text x={LABEL_W + PLOT_W - 6} y={debtScale.y(0) - 4} fontSize={10} fill={COLORS.zero}
         textAnchor="end" paintOrder="stroke" stroke="#FFFFFF" strokeWidth={3}>
         {t('zeroDebtLine')}
       </text>
 
       {viewGrid && curves.reserve
-        && renderSeries(viewGrid, 'reserve_score', COLORS.comparison,
+        && renderSeries(viewGrid, 'reserve_score', reserveScale, COLORS.comparison,
           'track4-reserve', false, 1.9, 1)}
       {viewGrid && curves.dbar
-        && renderSeries(viewGrid, 'd_bar', COLORS.comparison,
+        && renderSeries(viewGrid, 'd_bar', debtScale, COLORS.comparison,
           'track4-dbar', true, 1.6, 0.95)}
       {viewGrid && curves.d
-        && renderSeries(viewGrid, 'd', COLORS.comparison,
+        && renderSeries(viewGrid, 'd', debtScale, COLORS.comparison,
           'track4-d', false, 1.2, 0.75)}
       {baselineGrid && curves.reserve
-        && renderSeries(baselineGrid, 'reserve_score', COLORS.baseline,
+        && renderSeries(baselineGrid, 'reserve_score', reserveScale, COLORS.baseline,
           'track4-reserve-baseline', false, 1.7, 0.9)}
       {baselineGrid && curves.dbar
-        && renderSeries(baselineGrid, 'd_bar', COLORS.baseline,
+        && renderSeries(baselineGrid, 'd_bar', debtScale, COLORS.baseline,
           'track4-dbar-baseline', true, 1.4, 0.85)}
       {baselineGrid && curves.d
-        && renderSeries(baselineGrid, 'd', COLORS.baseline,
+        && renderSeries(baselineGrid, 'd', debtScale, COLORS.baseline,
           'track4-d-baseline', false, 1.1, 0.65)}
       {realizedGrid && curves.reserve
-        && renderSeries(realizedGrid, 'reserve_score', COLORS.comparison,
+        && renderSeries(realizedGrid, 'reserve_score', reserveScale, COLORS.comparison,
           'track4-reserve-realized', true, 1.4, 0.55)}
+      {realizedGrid && curves.dbar
+        && renderSeries(realizedGrid, 'd_bar', debtScale, COLORS.comparison,
+          'track4-dbar-realized', true, 1.3, 0.5)}
+      {realizedGrid && curves.d
+        && renderSeries(realizedGrid, 'd', debtScale, COLORS.comparison,
+          'track4-d-realized', true, 1.1, 0.45)}
 
       {viewGrid && crosshair.index !== null && curves.reserve && (
         dot(viewGrid, 'reserve_score', reserveScale, COLORS.comparison, 'track4-dot-reserve')

@@ -13,7 +13,7 @@ import type { PanelData, PanelGrid, PanelScenario, PanelState, PanelView,
   TimezoneFrame, CurveKey, CurveVisibility } from '../types'
 import type { TFunc } from '../i18n'
 import {
-  gridStepHours, makeXScale, makeYScale, offsetAt, padEndRuns, pathForIndices,
+  makeXScale, makeYScale, offsetAt, padEndRuns, pathForIndices,
   runsWhere, visibleIndexRange,
 } from '../trackLayout'
 import { BandFrame, BandTitle, CrosshairDot, ThresholdLine, TrackSvg } from './TrackSvg'
@@ -25,11 +25,11 @@ const P_TICKS = [0, 150, 300, 450, 600]
 const ST_MIN = 100
 const ST_MAX = 520
 const ST_TICKS = [100, 200, 300, 400, 500]
-const PLOT_TOP_P = 16
+const PLOT_TOP_P = 20
 const PLOT_H_P = 150
-const PLOT_TOP_ST = 184
+const PLOT_TOP_ST = 188
 const PLOT_H_ST = 110
-const PLOT_HEIGHT = PLOT_TOP_ST + PLOT_H_ST // 294
+const PLOT_HEIGHT = PLOT_TOP_ST + PLOT_H_ST // 298
 
 const COLORS = {
   baseline: '#2E7D32',
@@ -61,7 +61,6 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
   const scale = makeXScale(gridMeta.start_offset_hours,
     tailOn ? gridMeta.tail_end_offset_hours : gridMeta.horizon_end_offset_hours)
   const crosshair = useCrosshair()
-  const stepH = gridStepHours(gridMeta)
 
   const pScale = makeYScale(PLOT_TOP_P, PLOT_H_P, 0, P_MAX)
   const stScale = makeYScale(PLOT_TOP_ST, PLOT_H_ST, ST_MIN, ST_MAX)
@@ -80,11 +79,16 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
   const renderP = (grid: PanelGrid, color: string, suffix: string, opacity: number) => {
     const { startIdx, endIdx } = visibleIndexRange(grid, gridMeta, tailOn)
     const byState = (state: PanelState) => (i: number) => grid.state[i] === state
-    const yFor = (i: number) => grid.p_ms[i]
+    // R1 Spec B1: raw P(t) values MUST be mapped through the P band's
+    // Y scale before they are valid SVG coordinates.
+    const yFor = (i: number) => {
+      const value = grid.p_ms[i]
+      return value === null || !Number.isFinite(value) ? null : pScale.y(value)
+    }
     const style = (state: PanelState, extra: Record<string, string | number | undefined>,
                    testId: string) =>
       padEndRuns(runsWhere(byState(state), startIdx, endIdx), startIdx, endIdx)
-        .map(([a, b]) => pathForIndices(grid.p_ms, a, b, xFor, yFor))
+        .map(([a, b]) => pathForIndices(a, b, xFor, yFor))
         .filter(Boolean)
         .map((d, index) => (
           <path key={index} d={d} fill="none" stroke={color}
@@ -103,7 +107,11 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
   const renderLine = (grid: PanelGrid, series: 's_ms' | 't_ms',
                       color: string, testId: string, dashed: boolean, opacity: number) => {
     const { startIdx, endIdx } = visibleIndexRange(grid, gridMeta, tailOn)
-    const d = pathForIndices(grid[series], startIdx, endIdx, xFor, (i) => grid[series][i])
+    const yFor = (i: number) => {
+      const value = grid[series][i]
+      return value === null || !Number.isFinite(value) ? null : stScale.y(value)
+    }
+    const d = pathForIndices(startIdx, endIdx, xFor, yFor)
     return (
       <path data-testid={testId} d={d} fill="none" stroke={color} strokeWidth={1.6}
         strokeDasharray={dashed ? '5 4' : undefined} opacity={opacity} />
@@ -111,9 +119,12 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
   }
 
   // Rose exceedance shading: ONLY non-duty waking runs of the current view
-  // grid whose P(t) crosses the 340 ms threshold (ADR-0004 hard boundary).
+  // grid whose P(t) crosses the 340 ms threshold (ADR-0004 hard boundary),
+  // clipped to the planning horizon (offset_hours >= 0, ADR-0004 §5) so the
+  // shading matches the KPI `>340 ms exceedance` accounting exactly.
   const exceedRuns = viewGrid
-    ? runsWhere((i) => viewGrid.state[i] === 'awake_off_duty'
+    ? runsWhere((i) => i >= gridMeta.reference_index
+        && viewGrid.state[i] === 'awake_off_duty'
         && viewGrid.p_ms[i] !== null && (viewGrid.p_ms[i] as number) > 340,
         startIdx, endIdx)
     : []
@@ -175,8 +186,9 @@ export function Track2Alertness({ panel, scenario, frame, tailOn, view, baseline
         ticks={P_TICKS} />
       {exceedRuns.map(([a, b], index) => (
         <rect key={index} data-testid={index === 0 ? 'track2-exceedance' : undefined}
-          x={scale.x(a)} y={PLOT_TOP_P} width={(b - a) * stepH * scale.pxPerHour}
-          height={PLOT_H_P} fill={COLORS.exceed} opacity={0.22} />
+          x={scale.x(offsetAt(gridMeta, a))}
+          width={(offsetAt(gridMeta, b) - offsetAt(gridMeta, a)) * scale.pxPerHour}
+          y={PLOT_TOP_P} height={PLOT_H_P} fill={COLORS.exceed} opacity={0.22} />
       ))}
       <ThresholdLine yScale={pScale} value={340} color="#DC2626"
         label={t('threshold340')} />
