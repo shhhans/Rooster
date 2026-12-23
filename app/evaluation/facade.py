@@ -22,7 +22,8 @@ from .constants import CURVE_HISTORY_HOURS, D_4H, GRID_STEP_HOURS, NATURAL_SEARC
 from .gate import assess_validity, duty_spans, flexible_commitment_spans, fixed_commitment_spans
 from .report import (CircadianAlignment, CircadianDayDeviation, PlanComparison,
                      RealizedBlock, RealizedSensitivity, RecoveryCurve, SleepPlanReport)
-from .trajectory import PhaseTrack, composite_phase_deviation, reserve_score
+from .trajectory import (PhaseTrack, SleepInertiaTrack, composite_phase_deviation,
+                         reserve_score)
 from .replay_context import ReplayContext, validate_horizon
 from .sleep_math import realized_sleep_hours
 from .waking import waking_quality
@@ -50,9 +51,17 @@ def _validate_blocks(sleep_blocks, t0, t_end):
     return list(sleep_blocks)
 
 
+def _sleep_inertia_track(result):
+    """Layer 1's ``h(t)`` track when the opt-in overlay actually ran."""
+    if not (result.get('sleep_inertia') or {}).get('enabled'):
+        return None
+    return SleepInertiaTrack(result['trace'])
+
+
 def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
                         horizon_hours=120.0, grid_step_hours=GRID_STEP_HOURS,
-                        physiology_config=None, realized_sensitivity=False):
+                        physiology_config=None, realized_sensitivity=False,
+                        enable_sleep_inertia=False):
     """Evaluate a candidate sleep plan on a Timeline snapshot (Layer 2).
 
     Consumes the candidate ``sleep_blocks`` together with the snapshot's
@@ -86,6 +95,14 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
     phase track used for delta_phi, CPD and RT. Slow-debt replay uses the
     locked MODE_BPRIME UMP constants independently of this configuration.
 
+    ``enable_sleep_inertia`` (default ``False``; also honored through
+    ``physiology_config={'enable_sleep_inertia': True}``) opts into Layer 1's
+    McCauley et al. (2024) dynamic sleep-inertia overlay: waking-quality RT
+    samples become ``RT_eff = P + xi_h * h(t)``, lowering ``w_eff`` and raising
+    the supra-340 ms exceedance/AUC after fragmented sleep. ``ReserveScore``
+    stays strictly independent (slow-debt state only); flag-off output is
+    identical to the default evaluator.
+
     - ``reference_time_utc`` (t0) must not precede the snapshot's knowledge
       cutoff; when it is later, the in-between gap follows the habit-prior
       fill of the history replay, and callers evaluating at a future anchor
@@ -97,6 +114,8 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
       the pre-t0 curve integrates over the replayed history trajectory so
       the junction at t0 is continuous with zero jump across forks.
     """
+    if not isinstance(enable_sleep_inertia, bool):
+        raise ValueError('enable_sleep_inertia must be boolean')
     if not isinstance(timeline_snapshot, dict):
         raise TypeError('timeline_snapshot must be a snapshot dict')
     if 'now_utc' not in timeline_snapshot:
@@ -112,11 +131,12 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
 
     core = api.compute(deepcopy(timeline_snapshot), deepcopy(blocks),
                        start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
-                       config=physiology_config)
+                       config=physiology_config, enable_sleep_inertia=enable_sleep_inertia)
     snapshot = core['normalized']['snapshot']
     profile = snapshot['profile']
     home_timezone = profile.get('home_timezone', 'UTC')
     observed_sleep = core['actual_sleep']
+    sleep_inertia_track = _sleep_inertia_track(core)
 
     # --- causal trajectory -------------------------------------------------
     replay_context = ReplayContext(snapshot, observed_sleep, t0, t_end)
@@ -140,7 +160,8 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
     quality = waking_quality(trajectory, phase_track, start=t0, end=t_end,
                              home_timezone=home_timezone, events=snapshot['events'],
                              sleep_blocks=blocks, habit_profile=profile, duty=duty,
-                             flexible_commitments=flexible, step_hours=grid_step_hours)
+                             flexible_commitments=flexible, step_hours=grid_step_hours,
+                             sleep_inertia_track=sleep_inertia_track)
 
     view = None
     if realized_sensitivity:
@@ -151,7 +172,8 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
             current = replay_context.trajectory(realized_blocks)
             phase_core = api.compute(deepcopy(timeline_snapshot), deepcopy(realized_blocks),
                                      start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
-                                     config=physiology_config)
+                                     config=physiology_config,
+                                     enable_sleep_inertia=enable_sleep_inertia)
             phase = PhaseTrack(phase_core['trace'])
             clock = local_clock_hours(start, home_timezone=home_timezone)
             state = current.state_at(start)
@@ -176,9 +198,11 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
                 realized_end_utc=stamp(actual_end) if amount > 0 else None))
         realized_core = api.compute(deepcopy(timeline_snapshot), deepcopy(realized_blocks),
                                     start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
-                                    config=physiology_config)
+                                    config=physiology_config,
+                                    enable_sleep_inertia=enable_sleep_inertia)
         realized_phase = PhaseTrack(realized_core['trace'])
         realized_trajectory = replay_context.trajectory(realized_blocks)
+        realized_sleep_inertia_track = _sleep_inertia_track(realized_core)
         view = RealizedSensitivity(
             per_block_diagnostics=realized_diagnostics,
             recovery_curve=_recovery_curve(realized_trajectory, t0, t_end, grid_step_hours),
@@ -186,7 +210,7 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
             waking_quality=waking_quality(realized_trajectory, realized_phase, start=t0, end=t_end,
                 home_timezone=home_timezone, events=snapshot['events'], sleep_blocks=realized_blocks,
                 habit_profile=profile, duty=duty, flexible_commitments=flexible,
-                step_hours=grid_step_hours))
+                step_hours=grid_step_hours, sleep_inertia_track=realized_sleep_inertia_track))
 
     return SleepPlanReport(
         reference_time_utc=stamp(t0), horizon_hours=float(horizon_hours),
