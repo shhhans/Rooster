@@ -59,9 +59,12 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
     (default off, McCauley et al. 2024) replays the dynamic sleep-inertia state
     ``h(t)`` along the same rows: awake decay ``dh/dt = -nu*h``, sleep
     evolution ``dh/dt = -nu[(1 + gamma*xi_h)h - gamma(p - p_f)]`` with the
-    left-edge row's UMP alertness as ``p``, and per-row
-    ``ump_sleep_inertia_h`` / ``ump_RT_eff_ms = P + xi_h*h``. Flag-off rows
-    carry no extra fields and are byte-identical to the pre-overlay model.
+    left-edge row's UMP alertness as ``p`` (ms), and per-row
+    ``ump_sleep_inertia_h`` (ms, PVT millisecond scale) /
+    ``ump_RT_eff_ms = P + xi_h*h`` (ms). ``h(t)`` is seeded at ``0.0`` at the
+    first trace row (observed sleep history before the window is not replayed
+    into ``h``; documented limitation). Flag-off rows carry no extra fields and
+    are byte-identical to the pre-overlay model.
 
     Rows additionally carry the separate ``melatonin_phase_shift_hours`` so
     consumers can decompose the two contributions.

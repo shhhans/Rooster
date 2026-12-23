@@ -267,11 +267,19 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     ``enable_sleep_inertia`` (``bool``, default ``False``; also accepted as
     ``config={'enable_sleep_inertia': True}``) opts into the McCauley et al.
     (2024) dynamic sleep-inertia overlay ``h(t)`` on the default UMP kernel.
-    When enabled every trace row gains ``ump_sleep_inertia_h`` and
-    ``ump_RT_eff_ms = P + xi_h*h`` and the result gains a ``sleep_inertia``
-    parameter/units block; when off (default) no field changes and all outputs
-    remain byte-identical to the pre-overlay model. The UMP kernel is
-    unchanged; Layer 2 metric wiring is a separate slice.
+    When enabled every trace row gains ``ump_sleep_inertia_h`` (ms, PVT
+    millisecond scale; equilibrium ``gamma*(p - p_f)/(1 + gamma*xi_h)``) and
+    ``ump_RT_eff_ms = P + xi_h*h`` (ms), and the result gains a
+    ``sleep_inertia`` parameter/units/initialization block; when off (default)
+    no field changes and all outputs remain byte-identical to the pre-overlay
+    model. The UMP kernel is unchanged; Layer 2 metric wiring is a separate
+    slice.
+
+    Documented limitation: ``h(t)`` is seeded at ``0.0`` at the first trace
+    row. The UMP state is seeded from observed sleep history, but observed
+    sleep before the evaluation window is not replayed as sleep-inertia
+    buildup, so a window opening during or right after sleep starts from
+    ``h = 0`` and initially reports ``ump_RT_eff_ms == ump_alertness_ms``.
     """
     if not isinstance(enable_sleep_inertia, bool):
         raise ValueError('enable_sleep_inertia must be boolean')
@@ -339,13 +347,23 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     }
     if inert:
         result['units'].update({
-            'ump_sleep_inertia_h': 'dimensionless McCauley et al. (2024) sleep-inertia state h(t)',
+            'ump_sleep_inertia_h': 'ms, McCauley et al. (2024) sleep-inertia state h(t) '
+                                   'on the PVT millisecond scale',
             'ump_RT_eff_ms': 'ms, effective mean PVT response time P + xi_h*h (sleep inertia overlay)',
         })
+        result['assumptions'] = list(result['assumptions']) + [
+            'sleep-inertia overlay h(t) is seeded at 0.0 at the first trace row; observed sleep '
+            'history before the evaluation window is not replayed into h(t)']
         result['sleep_inertia'] = {
             'enabled': True,
             'model': 'mccauley2024biomathematical',
             'parameters': dict(MCCAULEY2024_SLEEP_INERTIA_PARAMETERS),
+            'initial_h': 0.0,
+            'initialization': 'zero_at_first_trace_row',
+            'limitation': 'h(t) is seeded at 0.0 at the first trace row; observed sleep history '
+                          'before the evaluation window is not replayed into h(t), so a window '
+                          'opening during or right after sleep starts from h = 0 and initially '
+                          'reports ump_RT_eff_ms == ump_alertness_ms',
         }
     if 'melatonin' in resolved:
         result['melatonin'] = _melatonin_block(core, snapshot, physio, melatonin_config,

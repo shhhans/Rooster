@@ -128,7 +128,16 @@ def test_enabled_flag_exposes_rt_eff_at_api_seam(short_sleep_run):
     assert enabled['sleep_inertia']['enabled'] is True
     assert enabled['sleep_inertia']['parameters'] == api.MCCAULEY2024_SLEEP_INERTIA_PARAMETERS
     assert 'ump_RT_eff_ms' in enabled['units']
-    assert 'ump_sleep_inertia_h' in enabled['units']
+    assert 'ms' in enabled['units']['ump_sleep_inertia_h']
+    assert 'PVT millisecond scale' in enabled['units']['ump_sleep_inertia_h']
+    assert enabled['sleep_inertia']['initial_h'] == 0.0
+    assert enabled['sleep_inertia']['initialization'] == 'zero_at_first_trace_row'
+    assert 'not replayed into h(t)' in enabled['sleep_inertia']['limitation']
+    assert any('seeded at 0.0 at the first trace row' in assumption
+               for assumption in enabled['assumptions'])
+    # The first trace row starts from h = 0, so its RT_eff equals alertness.
+    assert enabled['trace'][0]['ump_sleep_inertia_h'] == 0.0
+    assert enabled['trace'][0]['ump_RT_eff_ms'] == enabled['trace'][0]['ump_alertness_ms']
     for row in enabled['trace']:
         expected = row['ump_alertness_ms'] + 1.09 * row['ump_sleep_inertia_h']
         assert row['ump_RT_eff_ms'] == pytest.approx(expected, abs=1e-9)
