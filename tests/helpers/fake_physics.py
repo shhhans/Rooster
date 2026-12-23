@@ -45,7 +45,7 @@ from hashlib import sha256
 import importlib
 import json
 
-from app.contracts.time import dt, interval, stamp
+from app.contracts.time import clock_hours, dt, interval, stamp
 from app.evaluation import FailureKind, InstinctiveScheduleResult
 from app.evaluation.constants import DUTY_EVENT_KINDS, INERTIA_BUFFER_HOURS
 from app.evaluation.gate import track_for
@@ -325,13 +325,6 @@ def fake_simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
         is_feasible=True, re_failed=False, failure_reasons=[], failure_kind=None)
 
 
-def _clock_hours_value(value):
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    hour, minute = str(value).split(':')
-    return int(hour) + int(minute) / 60.0
-
-
 def _fake_planner_blocks(t0, t_end, events, timezone):
     """Deterministic main-sleep blocks inside the window's free spans."""
     blocks = []
@@ -422,10 +415,13 @@ def fake_api_compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=Non
     normalized = deepcopy(snapshot)
     profile = normalized.setdefault('profile', {})
     if '_bed' not in profile:
-        profile['_bed'] = _clock_hours_value(profile.get(
-            'preferred_sleep_start_hour', profile.get('habit_bed_local', 23.0)))
+        bed_values = [clock_hours(profile[key])
+                      for key in ('habit_bed_local', 'habit_bed_hour',
+                                  'preferred_bed_hour', 'preferred_sleep_start_hour')
+                      if profile.get(key) is not None]
+        profile['_bed'] = bed_values[0] if bed_values else 23.0
     if '_wake' not in profile:
-        profile['_wake'] = _clock_hours_value(profile.get('habit_wake_local', 7.0))
+        profile['_wake'] = clock_hours(profile.get('habit_wake_local', 7.0))
     observed = [dict(event) for event in normalized.get('events', [])
                 if event.get('kind') == 'sleep_actual']
     start = dt(start_utc) if start_utc else dt(normalized['now_utc'])

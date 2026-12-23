@@ -284,9 +284,11 @@ class RoosterFullArm:
 class LLMClosedLoopArm:
     """Legacy MiniMax M3.1 Flash + Layer 1/2 evaluation tools closed loop.
 
-    Not registered as a default arm: ``rooster_full`` is the deterministic
-    ``app.planner`` ``balanced`` policy. Kept as an opt-in registry entry for
-    LLM closed-loop experiments.
+    Not registered in ``default_registry()``/``GLOBAL_REGISTRY`` and not
+    exported in ``rooster_eval.ablation.__all__``: ``rooster_full`` is the
+    deterministic ``app.planner`` ``balanced`` policy. Retained as a
+    non-default helper class for LLM closed-loop experiments; use it only by
+    direct import plus explicit ``register_arm`` / ``register_arm_in``.
     """
 
     name = 'llm_closed_loop'
@@ -362,9 +364,10 @@ def _candidate_w_eff(candidates, round_index):
 def evaluation_feedback(report, *, comparison=None, round_index=None) -> dict:
     """Single source of truth for the Layer 2 diagnostic feedback payload.
 
-    Shared by the ``rooster_full`` round feedback, the ``evaluate_sleep_plan``
-    tool-result trace entries and ``HarnessTools.diagnostics`` so the three
-    copies cannot drift. ``comparison`` is the actual pairwise
+    Shared by the legacy ``LLMClosedLoopArm`` round feedback, the
+    ``evaluate_sleep_plan`` tool-result trace entries and
+    ``HarnessTools.diagnostics`` so the three copies cannot drift.
+    ``comparison`` is the actual pairwise
     ``compare_sleep_plans`` result against the previous candidate (or ``None``
     for the first evaluated round).
     """

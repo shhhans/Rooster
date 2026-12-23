@@ -43,8 +43,9 @@ Issue #27 resilience semantics (when ``RunConfig.output_dir`` is set):
   ``total_trace_lines``;
 - ``--concurrency`` (CLI default 3) dispatches independent
   ``(scenario, arm, sample)`` units over a bounded ``ThreadPoolExecutor``;
-  the deterministic ``instinctive`` baseline is computed once per scenario
-  up front and reused, and in-rooster_full round order stays strictly
+  the deterministic ``instinctive`` baseline and ``rooster_full`` planner
+  solution are computed once per scenario up front and reused, and any
+  explicitly registered legacy ``LLMClosedLoopArm`` round order stays strictly
   serial.
 """
 from copy import deepcopy

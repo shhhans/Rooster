@@ -74,7 +74,7 @@ CLOSED_LOOP_SYSTEM_PROMPT = (
 
 
 def closed_loop_messages(scenario: Scenario) -> list[dict]:
-    """Round-0 conversation for ``rooster_full``: [system, user(snapshot + schema)].
+    """Round-0 conversation for the legacy opt-in ``LLMClosedLoopArm``.
 
     The caller keeps this list and appends assistant/feedback turns per round
     (``append_round_feedback``), so every stateless ``provider.complete()``
