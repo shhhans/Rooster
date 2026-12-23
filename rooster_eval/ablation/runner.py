@@ -43,8 +43,9 @@ Issue #27 resilience semantics (when ``RunConfig.output_dir`` is set):
   ``total_trace_lines``;
 - ``--concurrency`` (CLI default 3) dispatches independent
   ``(scenario, arm, sample)`` units over a bounded ``ThreadPoolExecutor``;
-  the deterministic ``instinctive`` baseline is computed once per scenario
-  up front and reused, and in-rooster_full round order stays strictly
+  the deterministic ``instinctive`` baseline and ``rooster_full`` planner
+  solution are computed once per scenario up front and reused, and any
+  explicitly registered legacy ``LLMClosedLoopArm`` round order stays strictly
   serial.
 """
 from copy import deepcopy
@@ -64,8 +65,8 @@ from app.evaluation import evaluate_sleep_plan, simulate_instinctive_schedule
 
 from .version import HARNESS_VERSION
 from .arms import (FAILURE_GATE, FAILURE_PROVIDER_ERROR, GLOBAL_REGISTRY, ArmRegistry,
-                   ArmRequest, ArmRunResult, InstinctiveArm, RoundRecord, default_registry,
-                   round_attempts)
+                   ArmRequest, ArmRunResult, InstinctiveArm, RoosterFullArm, RoundRecord,
+                   default_registry, round_attempts)
 from .extractor import canonical_bytes
 from .fixtures import Scenario, load_scenarios
 from .provider import MockLLMProvider, MiniMaxChatProvider, ProviderError
@@ -778,6 +779,13 @@ def run_ablation(config: RunConfig) -> dict:
             arm = registry.create(arm_name)
             if isinstance(arm, InstinctiveArm):
                 shared_results[arm_name] = _instinctive_arm_result(arm, scenario, fallback)
+            elif type(arm) is RoosterFullArm:
+                # The deterministic planner arm is sample-independent: solve
+                # once per scenario and replicate across samples (like the
+                # Instinctive baseline). Custom subclasses are never shared.
+                request = ArmRequest(scenario=scenario, sample_index=0,
+                                     max_rounds=config.max_rounds, provider=None)
+                shared_results[arm_name] = arm.plan(request, tools)
         contexts[scenario.scenario_id] = {
             'scenario': scenario, 'tools': tools, 'cache_planned': cache_planned,
             'cache_full': cache_full, 'fallback_blocks': fallback_blocks,

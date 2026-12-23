@@ -1,11 +1,14 @@
 """Deterministic ms-level physics doubles for ablation mechanism tests (#36).
 
-``fake_physics`` replaces the two Layer 1/2 seams the ablation harness
-consumes -- ``evaluate_sleep_plan`` and ``simulate_instinctive_schedule`` --
-with pure-Python stand-ins so engineering-mechanism tests (fsync, resume,
-fingerprints, concurrency, CLI flags, report schema) never pay for real ODE
-solves. The REAL evaluator/simulator stay untouched for the tests that keep
-them (scientific regressions and full-fidelity E2E).
+``fake_physics`` replaces the Layer 1/2 and Layer 3 seams the ablation
+harness consumes -- ``evaluate_sleep_plan``, ``simulate_instinctive_schedule``
+and ``plan_sleep_schedules`` -- with pure-Python stand-ins so engineering-
+mechanism tests (fsync, resume, fingerprints, concurrency, CLI flags, report
+schema) never pay for real ODE solves. The REAL evaluator/simulator/planner
+stay untouched for the tests that keep them (scientific regressions and
+full-fidelity E2E). The read-only panel exporter's trajectory recomputation
+seam (``app.sleep_model.api.compute``) is doubled too, so mechanism tests can
+exercise ``export_panel_data`` under the same fail-fast ODE guard.
 
 Fidelity contract (locked by ``tests/test_fake_physics_parity.py``):
 
@@ -42,13 +45,14 @@ from hashlib import sha256
 import importlib
 import json
 
-from app.contracts.time import dt, interval, stamp
+from app.contracts.time import clock_hours, dt, interval, stamp
 from app.evaluation import FailureKind, InstinctiveScheduleResult
 from app.evaluation.constants import DUTY_EVENT_KINDS, INERTIA_BUFFER_HOURS
 from app.evaluation.gate import track_for
 from app.evaluation.report import (BlockDiagnostics, CircadianAlignment, CircadianDayDeviation,
                                    GateFailure, RealizedBlock, RealizedSensitivity,
                                    RecoveryCurve, SleepPlanReport, ValidityGate, WakingQuality)
+from app.planner import (PlannerCandidate, PlannerMetrics, PlannerResult, PlannerStats)
 from app.sleep_model.contracts import digest
 
 EVALUATOR_KERNEL = 'fake-physics-evaluator-v1 (#36 mechanism tests)'
@@ -321,6 +325,119 @@ def fake_simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
         is_feasible=True, re_failed=False, failure_reasons=[], failure_kind=None)
 
 
+def _fake_planner_blocks(t0, t_end, events, timezone):
+    """Deterministic main-sleep blocks inside the window's free spans."""
+    blocks = []
+    for span_start, span_end in _free_spans(t0, t_end, events):
+        available = (span_end - span_start).total_seconds() / 3600.0
+        if available < 1.0:
+            continue
+        lead = min(0.5, max(0.0, available - 1.0))
+        onset = span_start + timedelta(hours=lead)
+        duration = max(1.0, min(7.0, available - lead))
+        blocks.append({'id': f'planner-{len(blocks)}', 'start_utc': stamp(onset),
+                       'end_utc': stamp(onset + timedelta(hours=duration)),
+                       'role': 'main', 'timezone': timezone})
+        if len(blocks) >= 2:
+            break
+    return blocks
+
+
+def fake_plan_sleep_schedules(timeline_snapshot, *, reference_time_utc,
+                              horizon_hours=120.0, physiology_config=None,
+                              beam_width=6, scan_step_minutes=30.0, refine_top_k=3,
+                              refine_rounds=2, max_evaluated_candidates=8,
+                              action_expanders=()):
+    """Deterministic ms-level stand-in for ``app.planner.plan_sleep_schedules``.
+
+    Returns a real ``PlannerResult`` whose ``balanced`` pick is a pair of
+    free-span main-sleep blocks passing the fake geometric gate. Pure function
+    of (snapshot, reference time, horizon): safe under threads and xdist and
+    never calls the real Layer 1/2 ODE solvers.
+    """
+    if not isinstance(timeline_snapshot, dict):
+        raise TypeError('timeline_snapshot must be a snapshot dict')
+    if 'now_utc' not in timeline_snapshot:
+        raise ValueError('timeline_snapshot missing required field: now_utc')
+    snapshot = deepcopy(timeline_snapshot)
+    t0 = dt(reference_time_utc)
+    t_end = t0 + timedelta(hours=float(horizon_hours))
+    zone = str((snapshot.get('profile') or {}).get('home_timezone', 'UTC'))
+    blocks = _fake_planner_blocks(t0, t_end, snapshot.get('events'), zone)
+    free_window_count = len(_free_spans(t0, t_end, snapshot.get('events')))
+    stats = PlannerStats(
+        free_window_count=free_window_count, stage1_expanded_count=len(blocks),
+        stage1_terminal_count=len(blocks), refinement_proposals=0,
+        refinement_accepted=0, refined_candidate_count=0,
+        deduplicated_candidates=len(blocks), evaluated_candidates=len(blocks),
+        stage3_truncated_count=0, invalid_candidates=0,
+        valid_candidates=len(blocks), frontier_size=len(blocks),
+        beam_width=int(beam_width), scan_step_minutes=float(scan_step_minutes),
+        refine_top_k=int(refine_top_k), refine_rounds=int(refine_rounds),
+        max_evaluated_candidates=int(max_evaluated_candidates))
+    if not blocks:
+        return PlannerResult(
+            reference_time_utc=stamp(t0), horizon_hours=float(horizon_hours),
+            candidates=(), balanced=None, waking_first=None, recovery_first=None,
+            habit_aligned=None, stats=stats,
+            metadata={'schema_version': 'rooster-planner-v1',
+                      'policy_selection': 'fake_physics'})
+    report = fake_evaluate_sleep_plan(snapshot, blocks, reference_time_utc=reference_time_utc,
+                                      horizon_hours=float(horizon_hours))
+    quality = report.waking_quality
+    metrics = PlannerMetrics(
+        off_duty_waking_quality=quality.w_eff,
+        reserve_score=report.recovery_curve.reserve_score[-1],
+        cpd_mean_hours=report.circadian_alignment.mean_cpd_hours,
+        habit_commitment_alignment=-(quality.habit_deviation_hours
+                                     + quality.flexible_commitment_overlap_hours))
+    candidate = PlannerCandidate(
+        blocks=tuple(dict(block) for block in blocks), report=report, metrics=metrics,
+        normalized_metrics=(1.0, 1.0, 1.0, 1.0), utopia_distance=0.0, source='stage1')
+    return PlannerResult(
+        reference_time_utc=stamp(t0), horizon_hours=float(horizon_hours),
+        candidates=(candidate,), balanced=candidate, waking_first=candidate,
+        recovery_first=candidate, habit_aligned=candidate, stats=stats,
+        metadata={'schema_version': 'rooster-planner-v1',
+                  'policy_selection': 'fake_physics'})
+
+
+def fake_api_compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None,
+                     mode='forecast', **_kwargs):
+    """Minimal ``app.sleep_model.api.compute`` double for panel-export grids.
+
+    Supplies the normalized snapshot (with shared `_bed`/`_wake` profile
+    clocks), observed sleep history and a flat phase-track trace so the
+    exporter's real Layer 2 curve/label math runs without any ODE solve.
+    """
+    if not isinstance(snapshot, dict):
+        raise TypeError('timeline_snapshot must be a snapshot dict')
+    normalized = deepcopy(snapshot)
+    profile = normalized.setdefault('profile', {})
+    if '_bed' not in profile:
+        bed_values = [clock_hours(profile[key])
+                      for key in ('habit_bed_local', 'habit_bed_hour',
+                                  'preferred_bed_hour', 'preferred_sleep_start_hour')
+                      if profile.get(key) is not None]
+        profile['_bed'] = bed_values[0] if bed_values else 23.0
+    if '_wake' not in profile:
+        profile['_wake'] = clock_hours(profile.get('habit_wake_local', 7.0))
+    observed = [dict(event) for event in normalized.get('events', [])
+                if event.get('kind') == 'sleep_actual']
+    start = dt(start_utc) if start_utc else dt(normalized['now_utc'])
+    end = dt(end_utc) if end_utc else dt(normalized['horizon_end_utc'])
+    trace = []
+    cursor = start
+    while True:
+        trace.append({'time_utc': stamp(cursor), 'ump_phase_offset_hours': 0.0})
+        if cursor >= end:
+            break
+        cursor = min(cursor + timedelta(hours=1.0), end)
+    return {'normalized': {'snapshot': normalized,
+                           'sleep_blocks': [dict(block) for block in (sleep_blocks or [])]},
+            'actual_sleep': observed, 'trace': trace}
+
+
 # ---------------------------------------------------------------------------
 # Fail-fast ODE solver guard
 # ---------------------------------------------------------------------------
@@ -360,12 +477,22 @@ def activate_fake_physics(monkeypatch):
     undo happens when ``monkeypatch`` unwinds.
     """
     import rooster_eval.ablation.arms as arms_module
+    import rooster_eval.ablation.panel_export as panel_export_module
     import rooster_eval.ablation.runner as runner_module
 
     for module, attribute, replacement in (
             (runner_module, 'evaluate_sleep_plan', fake_evaluate_sleep_plan),
             (runner_module, 'simulate_instinctive_schedule', fake_simulate_instinctive_schedule),
-            (arms_module, 'simulate_instinctive_schedule', fake_simulate_instinctive_schedule)):
+            (arms_module, 'simulate_instinctive_schedule', fake_simulate_instinctive_schedule),
+            (arms_module, 'plan_sleep_schedules', fake_plan_sleep_schedules),
+            (panel_export_module, 'evaluate_sleep_plan', fake_evaluate_sleep_plan)):
         monkeypatch.setattr(module, attribute, replacement)
+
+    # Shadow only the panel exporter's imported ``api`` name so the shared
+    # ``app.sleep_model.api.compute`` used by the real evaluator stays intact.
+    class _FakeSleepApi:
+        compute = staticmethod(fake_api_compute)
+
+    monkeypatch.setattr(panel_export_module, 'api', _FakeSleepApi)
 
     install_ode_guard(monkeypatch)

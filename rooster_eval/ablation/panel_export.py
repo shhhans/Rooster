@@ -162,6 +162,7 @@ _SCENARIO_LABELS = {
 _ARM_META = {
     'instinctive': {'label': 'Instinctive Sleeper', 'role': 'baseline'},
     'vanilla_llm': {'label': 'Vanilla LLM', 'role': 'comparison'},
+    'rooster_full': {'label': 'Rooster Full', 'role': 'comparison'},
 }
 
 

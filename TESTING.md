@@ -26,7 +26,7 @@ Reuse shared test assets instead of building ad-hoc heavy snapshots or calling f
 | Overlap and gate failure | `tests/fixtures/scenarios/night_duty_conflict.json` | Contains duty overlap & short-fragment boundaries |
 | Roster parser & HTTP route isolation | `tests/fixtures/scenarios/roster_minimal.json` | Lightweight synthetic roster input |
 | Full-fidelity physiological / E2E smoke | `rooster_eval/scenarios/` (Eva 120 h) | **Scientific regression & limited E2E smoke only** |
-| Ablation / CLI / resilience mechanics | `tests/conftest.py` `fast_ablation` (doubles in `tests/helpers/fake_physics.py`) | Deterministic ms-level evaluator & instinctive stub preserving real geometric `duty_overlap` gate semantics; locked by a parity test against the real gate across mock sample classes (`tests/test_fake_physics_parity.py`) |
+| Ablation / CLI / resilience mechanics | `tests/conftest.py` `fast_ablation` (doubles in `tests/helpers/fake_physics.py`) | Deterministic ms-level evaluator, instinctive stub, Layer 3 planner stub & panel-compute double preserving real geometric `duty_overlap` gate semantics; locked by a parity test against the real gate across mock sample classes (`tests/test_fake_physics_parity.py`) |
 | Isolated DB / FastAPI app | `tests/conftest.py` `isolated_db` / `isolated_app` | Forces `tmp_path`; never touches default disk DB |
 
 ### 2.2 Canonical Testing Seams

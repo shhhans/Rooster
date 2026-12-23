@@ -2,8 +2,10 @@
 
 ``MockLLMProvider`` is fully deterministic (zero network, zero API key) and
 covers the real harness branches: gate-valid plans, gate-failing plans (for
-Fallback / Common Valid Subset / failure breakdown) and the ``rooster_full``
-first-round-invalid -> tool-repaired-valid closed loop.
+Fallback / Common Valid Subset / failure breakdown) and the legacy opt-in
+``llm_closed_loop`` first-round-invalid -> tool-repaired-valid closed loop.
+The default ``rooster_full`` arm is the deterministic Layer 3 ``app.planner``
+``balanced`` policy and never calls a provider.
 
 ``MiniMaxChatProvider`` performs one non-streaming OpenAI-compatible chat
 completion per call against the MiniMax endpoint (repo convention:
@@ -297,8 +299,8 @@ def _fragment_invalid_blocks(scenario: Scenario) -> list[dict]:
 def mock_blocks(scenario: Scenario, arm: str, sample_index: int, round_index: int) -> list[dict]:
     """Deterministic branch selection per (scenario, arm, sample, round).
 
-    ``vanilla_llm`` sample 1 and ``rooster_full`` round 0 submit the
-    hard-constraint-failing duty-overlap variant whenever the window carries
+    ``vanilla_llm`` sample 1 and closed-loop ``llm_closed_loop`` round 0 submit
+    the hard-constraint-failing duty-overlap variant whenever the window carries
     real duty, so every scenario deterministically exercises the gate-failure,
     fallback and closed-loop repair branches.
     """
@@ -307,7 +309,7 @@ def mock_blocks(scenario: Scenario, arm: str, sample_index: int, round_index: in
     invalid = _fragment_invalid_blocks(scenario)
     if arm == 'vanilla_llm':
         return [valid, invalid, valid_alt][sample_index % 3]
-    if arm == 'rooster_full':
+    if arm in ('rooster_full', 'llm_closed_loop'):
         if round_index == 0:
             return invalid
         if round_index == 1:

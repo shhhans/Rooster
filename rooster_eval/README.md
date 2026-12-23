@@ -32,8 +32,8 @@ python -m rooster_eval.ablation run --mode mock --output-dir <output-dir>
 
 ## 有界并发与实时进度
 
-- `--concurrency <N>` 默认 `3`，范围 `>= 1`（`0` 报错；`1` 退回严格串行）。先单线程计算各场景确定性 `instinctive` 基准并复用，再以独立 `(scenario, arm, sample)` 为单元并发执行 LLM 任务；单个 `rooster_full` 样本内部 Round `0 → 1 → 2` 保持串行。报告按稳定排序产出，并发与串行在同数据下结果一致。
-- stderr 每完成一个样本立即打印并 flush 一行进度，例如 `[12/54] eva-b-... | rooster_full | s=1 | pass (rounds=2, 87.4s) | elapsed=14m12s`。
+- `--concurrency <N>` 默认 `3`，范围 `>= 1`（`0` 报错；`1` 退回严格串行）。先单线程计算各场景确定性 `instinctive` 基准与 `rooster_full` 的 `app.planner` `balanced` 解并复用，再以独立 `(scenario, arm, sample)` 为单元并发执行 LLM 任务（`vanilla_llm`；显式注册的 legacy `LLMClosedLoopArm` 内部轮次保持串行）。报告按稳定排序产出，并发与串行在同数据下结果一致。
+- stderr 每完成一个样本立即打印并 flush 一行进度，例如 `[12/54] eva-b-... | vanilla_llm | s=1 | pass (rounds=1, 8.4s) | elapsed=0m42s`。
 - `progress.json` 每完成一个样本（以及 `--resume` 跳过初始化后）通过临时文件 + `flush()` + `os.fsync()` + `os.replace()` 原子更新，记录 `completed`、`total`、`by_arm`、`by_scenario`、`status_counts`（`passed` / `gate_failure` / `schema_error` / `provider_error` 等）、`elapsed_seconds`、`resumed`、`updated_at`；重跑替换的 `provider_error` 不重复计数。
 
 ## 超时与传输重试（live 模式）
