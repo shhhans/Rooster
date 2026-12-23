@@ -113,6 +113,20 @@ VL2021_SOL_PARAMETERS = {'A_sl_minutes': 272.4, 'k_sl_per_ms': 0.012}
 #: Vital-Lopez (2021) Eq (3) spontaneous-sleep-termination threshold constants.
 VL2021_DURATION_PARAMETERS = {'A_sd_ms': 211.6, 'kappa_sd_ms': 41.2, 'phi_sd_hours': 2.0}
 
+#: McCauley et al. (2024), J Theor Biol 590:111851 (``mccauley2024biomathematical``)
+#: Table 2 sleep-inertia parameters for the PVT scale: decay rate constant
+#: ``nu = 1.37 h^-1`` (time constant ``tau = 0.73 h``, half-life
+#: ``t_0.5 = 0.51 h``), dynamic asymptote scaling ``gamma = 0.71``, additive
+#: scaling ``xi_h = 1.09`` (PVT) and metric floor ``p_f = 0``. The overlay is
+#: opt-in (``enable_sleep_inertia`` flag, default off) and does not retune any
+#: UMP homeostat parameter.
+MCCAULEY2024_SLEEP_INERTIA_PARAMETERS = {
+    'nu': 1.37,       # h^-1, decay rate constant (nu_w = nu_s)
+    'gamma': 0.71,    # scaling factor for the dynamic sleep asymptote (Eq 3b)
+    'xi_h': 1.09,     # PVT scaling factor in P_eff = P + xi_h * h (Eq 10)
+    'p_f': 0.0,       # PVT metric-scale floor (Table 2)
+}
+
 #: Well-rested initial sleep debt, Eq (S4)/(S5): d0 = L0 / U = 140 / 497.
 #: Ramakrishnan et al. (2016b), Table 3, reports S0 = 176 ms and L0 = 140 ms;
 #: this calibration assigns d0 to the recurring 07:00 wake state.
@@ -620,6 +634,43 @@ def advance_ump(state, hours, *, asleep, mode=MODE_BPRIME):
             return (L_floor + (S_star - L_floor) * math.exp(-(hours - t_star) / _TAU_S),
                     floor)
     return _sleep_branch(S, d, asymptote, hours)
+
+
+def advance_sleep_inertia(h, hours, *, asleep=False, alertness_ms=None):
+    """Advance the McCauley et al. (2024) dynamic sleep-inertia state ``h(t)``.
+
+    Wakefulness (Eq 3a): ``dh/dt = -nu * h`` so ``h(t+dt) = h * exp(-nu*dt)``.
+    Sleep (Eq 3b): ``dh/dt = -nu * ((1 + gamma*xi_h) * h - gamma*(p - p_f))``;
+    with ``p = alertness_ms`` held constant over the step the exact linear-ODE
+    update is ``h_eq + (h - h_eq) * exp(-nu*(1 + gamma*xi_h)*dt)`` where
+    ``h_eq = gamma*(p - p_f)/(1 + gamma*xi_h)``. The post-wake overlay output
+    is ``P_eff = P + xi_h * h`` (:func:`sleep_inertia_rt_eff`). The
+    ``alertness_ms`` argument is required and validated only during sleep.
+    """
+    h = _finite(h, 'h')
+    hours = _finite(hours, 'hours')
+    if hours < 0:
+        raise ValueError('hours must be nonnegative')
+    parameters = MCCAULEY2024_SLEEP_INERTIA_PARAMETERS
+    if hours == 0.0:
+        return h
+    if not asleep:
+        return h * math.exp(-parameters['nu'] * hours)
+    if alertness_ms is None:
+        raise ValueError('alertness_ms is required during sleep')
+    alertness = _finite(alertness_ms, 'alertness_ms')
+    gamma = parameters['gamma']
+    xi_h = parameters['xi_h']
+    rate = parameters['nu'] * (1.0 + gamma * xi_h)
+    equilibrium = gamma * (alertness - parameters['p_f']) / (1.0 + gamma * xi_h)
+    return equilibrium + (h - equilibrium) * math.exp(-rate * hours)
+
+
+def sleep_inertia_rt_eff(alertness_ms, h):
+    """Eq (10) effective mean PVT response time ``P_eff = P + xi_h * h`` (ms)."""
+    alertness = _finite(alertness_ms, 'alertness_ms')
+    inertia = _finite(h, 'h')
+    return alertness + MCCAULEY2024_SLEEP_INERTIA_PARAMETERS['xi_h'] * inertia
 
 
 def alertness_impairment(S_ms, debt, clock_hours, *, phase_offset_hours=0.0):
