@@ -5,10 +5,11 @@ from .normalize import normalize, dt, stamp, interval, merge
 from .initialization import build_state
 from .simulation import simulate
 from .sleep_forecast import forecast_sleep
-from .literature import (advance_ump, alertness_impairment, baseline_orbit_hours,
-                         compare_models, dbb84_feasibility, entrained_baseline,
-                         local_clock_hours, phase_coordinates, resolve_layer1_kernel,
-                         sample_row_phase_offset, sleep_latency_minutes,
+from .literature import (advance_sleep_inertia, advance_ump, alertness_impairment,
+                         baseline_orbit_hours, compare_models, dbb84_feasibility,
+                         entrained_baseline, local_clock_hours, phase_coordinates,
+                         resolve_layer1_kernel, sample_row_phase_offset,
+                         sleep_inertia_rt_eff, sleep_latency_minutes,
                          state_from_sleep_history)
 from .ump import wrap_pm12
 
@@ -54,6 +55,14 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
     exogenous-melatonin chronobiotic phase shift per row: the combined
     ``delta_phi`` is the wrapped sum of the Forger99 offset and the shift, and
     every circadian evaluation (alertness, SOL) consumes the combined phase.
+    On top of the UMP fields, the opt-in ``enable_sleep_inertia`` flag
+    (default off, McCauley et al. 2024) replays the dynamic sleep-inertia state
+    ``h(t)`` along the same rows: awake decay ``dh/dt = -nu*h``, sleep
+    evolution ``dh/dt = -nu[(1 + gamma*xi_h)h - gamma(p - p_f)]`` with the
+    left-edge row's UMP alertness as ``p``, and per-row
+    ``ump_sleep_inertia_h`` / ``ump_RT_eff_ms = P + xi_h*h``. Flag-off rows
+    carry no extra fields and are byte-identical to the pre-overlay model.
+
     Rows additionally carry the separate ``melatonin_phase_shift_hours`` so
     consumers can decompose the two contributions.
     """
@@ -86,11 +95,18 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
         for index, hour in zip(batch_rows, hours):
             orbit_hours[index] = float(hour)
     previous = None
+    enable_sleep_inertia = bool(config.get('enable_sleep_inertia', False))
+    sleep_inertia_h = 0.0
+    previous_alertness = None
     for index, row in enumerate(trace):
         instant = dt(row['time_utc'])
         if previous is not None:
-            state = advance_ump(state, (instant - dt(previous['time_utc'])).total_seconds() / 3600.0,
-                                asleep=bool(previous['asleep']))
+            elapsed_hours = (instant - dt(previous['time_utc'])).total_seconds() / 3600.0
+            state = advance_ump(state, elapsed_hours, asleep=bool(previous['asleep']))
+            if enable_sleep_inertia:
+                sleep_inertia_h = advance_sleep_inertia(
+                    sleep_inertia_h, elapsed_hours, asleep=bool(previous['asleep']),
+                    alertness_ms=previous_alertness if previous['asleep'] else None)
         offset = sample_row_phase_offset(
             row, instant, home_timezone=home_timezone, baseline=baseline, default=None,
             orbit_hour=orbit_hours[index])
@@ -108,10 +124,15 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
             row['melatonin_phase_shift_hours'] = melatonin_shift
         row['ump_S_ms'] = state[0]
         row['ump_debt'] = state[1]
-        row['ump_alertness_ms'] = alertness_impairment(state[0], state[1], clock,
-                                                       phase_offset_hours=phase)
+        alertness = alertness_impairment(state[0], state[1], clock,
+                                         phase_offset_hours=phase)
+        row['ump_alertness_ms'] = alertness
         row['ump_sol_min'] = sleep_latency_minutes(state, clock_hours=clock,
                                                    phase_offset_hours=phase)
+        if enable_sleep_inertia:
+            row['ump_sleep_inertia_h'] = sleep_inertia_h
+            row['ump_RT_eff_ms'] = sleep_inertia_rt_eff(alertness, sleep_inertia_h)
+        previous_alertness = alertness
         previous = row
 
 

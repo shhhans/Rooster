@@ -10,11 +10,13 @@ from . import pipeline
 from .contracts import (VERSION, compatibility_configuration,
                         digest, physiological_configuration)
 from .homeostat import advance as _homeostat_advance
-from .literature import (DEFAULT_LAYER1_KERNEL, LAYER1_KERNELS, compare_models,
+from .literature import (DEFAULT_LAYER1_KERNEL, LAYER1_KERNELS,
+                         MCCAULEY2024_SLEEP_INERTIA_PARAMETERS, compare_models,
                          dbb84_feasibility, pr07_feasibility, resolve_layer1_kernel,
-                         advance_ump, alertness_impairment, circadian_phase_offset_hours,
-                         cliff_analysis, entrained_baseline, entrained_cbtmin_local_hour,
-                         initial_ump_state, kernel_label, sleep_latency_minutes,
+                         advance_sleep_inertia, advance_ump, alertness_impairment,
+                         circadian_phase_offset_hours, cliff_analysis, entrained_baseline,
+                         entrained_cbtmin_local_hour, initial_ump_state, kernel_label,
+                         sleep_inertia_rt_eff, sleep_latency_minutes,
                          spontaneous_sleep_duration_hours)
 from .sleep_forecast import soft_metrics_row
 from .initialization import build_state, checkpoint_key
@@ -46,6 +48,8 @@ __all__ = [
     'compare_models', 'dbb84_feasibility', 'pr07_feasibility',
     # Route 1 UMP + Vital-Lopez (2021) kernel surface (app.sleep_model.ump)
     'initial_ump_state', 'advance_ump', 'alertness_impairment',
+    'MCCAULEY2024_SLEEP_INERTIA_PARAMETERS', 'advance_sleep_inertia',
+    'sleep_inertia_rt_eff',
     'sleep_latency_minutes', 'spontaneous_sleep_duration_hours',
     'cliff_analysis', 'circadian_phase_offset_hours',
     'entrained_baseline', 'entrained_cbtmin_local_hour', 'kernel_label',
@@ -190,14 +194,16 @@ def _validate_state(state):
                 raise ValueError('invalid state anchor: ' + key) from None
 
 
-def _input_identity(snapshot, blocks, core, kernel, melatonin_doses, melatonin_config):
+def _input_identity(snapshot, blocks, core, kernel, melatonin_doses, melatonin_config,
+                    enable_sleep_inertia=False):
     """The output-affecting input identity behind ``provenance['input_hash']``.
 
     The legacy default-call payload (snapshot, opportunities, mode, window) is
     preserved verbatim, so recorded default hashes stay valid; a non-empty
-    ``melatonin_doses`` list, a non-default physiology ``kernel`` and a
-    non-empty ``melatonin_config`` join the payload only when the caller
-    supplies one, because each changes the computation's output.
+    ``melatonin_doses`` list, a non-default physiology ``kernel``, a
+    non-empty ``melatonin_config`` and the enabled ``enable_sleep_inertia``
+    overlay join the payload only when supplied, because each changes the
+    computation's output.
     """
     identity = {'snapshot': snapshot, 'opportunities': blocks, 'mode': core['mode'],
                 'start_utc': stamp(core['start']), 'end_utc': stamp(core['end'])}
@@ -207,12 +213,15 @@ def _input_identity(snapshot, blocks, core, kernel, melatonin_doses, melatonin_c
         identity['kernel'] = kernel
     if melatonin_config:
         identity['melatonin_config'] = melatonin_config
+    if enable_sleep_inertia:
+        identity['enable_sleep_inertia'] = True
     return identity
 
 
 def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='forecast',
             config=None, components=None, melatonin_config=None, melatonin_summaries=None,
-            melatonin_crossings=False, kernel=None, melatonin_doses=None):
+            melatonin_crossings=False, kernel=None, melatonin_doses=None,
+            enable_sleep_inertia=False):
     """Full pure physiological computation over an evaluation window.
 
     Returns normalized inputs, actual/effective/predicted sleeps, the UTC
@@ -254,11 +263,27 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     (when selected) is computed with the same doses. Only the chronobiotic
     phase shift is modeled -- never an acute hypnotic effect, and doses are
     never recommended or optimized by the model.
+
+    ``enable_sleep_inertia`` (``bool``, default ``False``; also accepted as
+    ``config={'enable_sleep_inertia': True}``) opts into the McCauley et al.
+    (2024) dynamic sleep-inertia overlay ``h(t)`` on the default UMP kernel.
+    When enabled every trace row gains ``ump_sleep_inertia_h`` and
+    ``ump_RT_eff_ms = P + xi_h*h`` and the result gains a ``sleep_inertia``
+    parameter/units block; when off (default) no field changes and all outputs
+    remain byte-identical to the pre-overlay model. The UMP kernel is
+    unchanged; Layer 2 metric wiring is a separate slice.
     """
+    if not isinstance(enable_sleep_inertia, bool):
+        raise ValueError('enable_sleep_inertia must be boolean')
     physio = physiological_configuration(config)
+    if enable_sleep_inertia:
+        physio['enable_sleep_inertia'] = True
     compat = compatibility_configuration(physio)
+    inert = bool(physio.get('enable_sleep_inertia', False))
     requested, resolved = resolve_components(components)
     selection = resolve_layer1_kernel(kernel)
+    if inert and selection != DEFAULT_LAYER1_KERNEL:
+        raise ValueError('enable_sleep_inertia requires the ump_vl2021 Layer 1 kernel')
     _validate_snapshot(snapshot)
     if end_utc is None and 'horizon_end_utc' not in snapshot:
         raise ValueError('snapshot missing required field: horizon_end_utc (or pass end_utc)')
@@ -305,12 +330,23 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
             'snapshot_hash': digest(snapshot),
             'opportunity_hash': digest(blocks),
             'input_hash': digest(_input_identity(snapshot, blocks, core, selection,
-                                                 melatonin_doses, melatonin_config)),
+                                                 melatonin_doses, melatonin_config,
+                                                 enable_sleep_inertia=inert)),
             'trace_hash': digest(core['trace']),
             'initialization': initialization,
             'equation_source': 'sources/circadian/manifest.json',
         },
     }
+    if inert:
+        result['units'].update({
+            'ump_sleep_inertia_h': 'dimensionless McCauley et al. (2024) sleep-inertia state h(t)',
+            'ump_RT_eff_ms': 'ms, effective mean PVT response time P + xi_h*h (sleep inertia overlay)',
+        })
+        result['sleep_inertia'] = {
+            'enabled': True,
+            'model': 'mccauley2024biomathematical',
+            'parameters': dict(MCCAULEY2024_SLEEP_INERTIA_PARAMETERS),
+        }
     if 'melatonin' in resolved:
         result['melatonin'] = _melatonin_block(core, snapshot, physio, melatonin_config,
                                                 melatonin_summaries, melatonin_crossings,
