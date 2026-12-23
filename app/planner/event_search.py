@@ -286,8 +286,8 @@ def _seed_local_hour(free_spans: Sequence[tuple[int, int]], t0: datetime,
                      ) -> tuple[tuple[int, int], ...]:
     """Place ``duration_hours`` blocks at a fixed local clock hour per day."""
     duration_us = int(round(duration_hours * _US_PER_HOUR))
-    hour = int(math.floor(start_hour)) % 24
-    minute = int(round((start_hour - math.floor(start_hour)) * 60.0))
+    total_minutes = int(round(start_hour * 60.0)) % (24 * 60)
+    hour, minute = divmod(total_minutes, 60)
     blocks: list[tuple[int, int]] = []
     for free_start, free_end in free_spans:
         first_local = (t0 + timedelta(microseconds=free_start)).astimezone(zone).date()

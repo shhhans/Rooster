@@ -263,6 +263,24 @@ def test_event_search_config_rejects_invalid_bounds(kwargs):
         EventSearchConfig(**kwargs)
 
 
+def test_preferred_sleep_hour_rounding_to_midnight_does_not_crash_search():
+    fixture = load_scenario_fixture(STEADY_DAY)
+    snapshot = planner_view(fixture)
+    snapshot['profile']['habit_bed_local'] = 23.999
+    snapshot['profile']['preferred_sleep_start_hour'] = 23.999
+    t0 = snapshot['now_utc']
+    horizon = float(fixture['horizon_hours'])
+    kernel = FastKernel(
+        deepcopy(snapshot), reference_time_utc=t0, horizon_hours=horizon,
+        enable_sleep_inertia=True)
+    result = run_event_search(
+        kernel, config=EventSearchConfig(max_evaluations=12))
+    assert 0 < result.evaluations <= 12
+    assert result.gate_passing_evaluations + result.failed_evaluations == result.evaluations
+    assert result.seed_count >= 1
+    assert all(candidate.metrics is not None for candidate in result.frontier)
+
+
 def test_fully_busy_scenario_returns_empty_frontier_and_zero_evaluation(search_run):
     fixture = load_scenario_fixture(STEADY_DAY)
     snapshot = planner_view(fixture)
