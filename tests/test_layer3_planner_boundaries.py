@@ -5,7 +5,9 @@ from pathlib import Path
 PLANNER_DIR = Path(__file__).resolve().parents[1] / 'app' / 'planner'
 FORBIDDEN_MODULE = 'app.planning'
 FORBIDDEN_SYMBOL = 'simulate_instinctive_schedule'
-ALLOWED_PUBLIC_ROOTS = {'app.sleep_model', 'app.evaluation'}
+# Layer 1/2 public roots plus the Lead-managed neutral shared time contract
+# (``app.contracts``, re-exported by ``app.sleep_model.normalize``).
+ALLOWED_PUBLIC_ROOTS = {'app.sleep_model', 'app.evaluation', 'app.contracts'}
 
 
 def _planner_sources():

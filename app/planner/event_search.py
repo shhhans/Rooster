@@ -34,8 +34,9 @@ from zoneinfo import ZoneInfo
 
 from app.contracts.time import dt, stamp
 from app.evaluation.constants import NAP_MAX_HOURS
-from app.planner.fast_kernel import FastKernel
-from app.planner.pareto import dominates, min_max_normalize, utopia_distance
+
+from .fast_kernel import FastKernel
+from .pareto import dominates, min_max_normalize, utopia_distance
 
 __all__ = [
     'EventCandidate',
