@@ -377,3 +377,327 @@ def test_multiday_transmeridian_candidates_pass_phase_aligned_validation():
         assert len(diagnostics) == len(candidate.blocks)
         assert all(block.passed and block.track == 'main_sleep'
                    for block in diagnostics)
+
+
+# ---------------------------------------------------------------------------
+# 7. Joint chronological Strategic Nap (<= 40 min) branching
+# ---------------------------------------------------------------------------
+
+NAP_T0 = datetime(2027, 4, 6, 0, 0, tzinfo=UTC)
+NAP_HORIZON = 36.0
+NAP_SOLVE_KWARGS = dict(beam_width=4, refine_top_k=2, refine_rounds=2,
+                        max_evaluated_candidates=8)
+
+
+def _nap_snapshot(*, duties):
+    """Overnight-awake History ending 17 h before t0 plus given Duties."""
+    events = []
+    for index in range(4):
+        events.append({
+            'id': f'nap-sleep-{index}', 'kind': 'sleep_actual',
+            'source': 'synthetic_observation',
+            'start_utc': iso(datetime(2027, 4, 4 - index, 23, 0, tzinfo=UTC)),
+            'end_utc': iso(datetime(2027, 4, 5 - index, 7, 0, tzinfo=UTC)),
+            'timezone': 'UTC',
+        })
+    events.append({
+        'id': 'nap-wake', 'kind': 'wake_actual',
+        'source': 'synthetic_observation',
+        'start_utc': iso(datetime(2027, 4, 5, 7, 0, tzinfo=UTC)),
+        'end_utc': iso(NAP_T0), 'timezone': 'UTC',
+    })
+    events.append({
+        'id': 'nap-env-home', 'kind': 'environment', 'location': 'home',
+        'timezone': 'UTC', 'availability': 'available', 'confirmed': True,
+        'start_utc': iso(NAP_T0 - timedelta(days=6)),
+        'end_utc': iso(NAP_T0 + timedelta(hours=NAP_HORIZON)),
+    })
+    events.extend(duties)
+    return {
+        'snapshot_id': 'planner-strategic-nap-fixture', 'revision': 1,
+        'now_utc': iso(NAP_T0),
+        'horizon_end_utc': iso(NAP_T0 + timedelta(hours=NAP_HORIZON)),
+        'profile': {
+            'home_timezone': 'UTC', 'habit_bed_local': '23:00',
+            'habit_wake_local': '07:00', 'sleep_need_hours': 8,
+        },
+        'initial_state': {}, 'events': events,
+    }
+
+
+def _nap_duty(event_id, start_minutes, end_minutes):
+    return {
+        'id': event_id, 'kind': 'duty',
+        'start_utc': iso(NAP_T0 + timedelta(minutes=start_minutes)),
+        'end_utc': iso(NAP_T0 + timedelta(minutes=end_minutes)),
+        'timezone': 'UTC',
+    }
+
+
+@pytest.fixture(scope='module')
+def pre_duty_nap_scenario():
+    # Awake since 07:00 the previous day; early 07:00 Duty and next-day Duty.
+    return _nap_snapshot(duties=(
+        _nap_duty('nap-duty-early', 7 * 60, 12 * 60),
+        _nap_duty('nap-duty-next', 31 * 60, 36 * 60),
+    ))
+
+
+@pytest.fixture(scope='module')
+def pre_duty_nap_solved(pre_duty_nap_scenario):
+    return plan_sleep_schedules(
+        pre_duty_nap_scenario, reference_time_utc=iso(NAP_T0),
+        horizon_hours=NAP_HORIZON, **NAP_SOLVE_KWARGS)
+
+
+@pytest.fixture(scope='module')
+def tight_gap_nap_scenario():
+    # Overnight Duty ends 08:00, next Duty starts 08:50: a 50 min gap.
+    return _nap_snapshot(duties=(
+        _nap_duty('nap-duty-night', 0, 8 * 60),
+        _nap_duty('nap-duty-follow', 8 * 60 + 50, 14 * 60),
+    ))
+
+
+@pytest.fixture(scope='module')
+def tight_gap_nap_solved(tight_gap_nap_scenario):
+    return plan_sleep_schedules(
+        tight_gap_nap_scenario, reference_time_utc=iso(NAP_T0),
+        horizon_hours=NAP_HORIZON, **NAP_SOLVE_KWARGS)
+
+
+def _assert_strategic_nap_contract(scenario, result):
+    hard_spans = [parse_interval(event) for event in scenario['events']
+                  if event['kind'] in ('duty', 'flight')
+                  or (event['kind'] == 'commitment'
+                      and event.get('locked', True))]
+    t0 = datetime.fromisoformat(scenario['now_utc'].replace('Z', '+00:00'))
+    horizon_end = datetime.fromisoformat(
+        scenario['horizon_end_utc'].replace('Z', '+00:00'))
+    nap_count = 0
+    for candidate in result.candidates:
+        assert candidate.report.validity_gate.passed is True
+        assert candidate.report.validity_gate.criteria['hard_constraints'] is True
+        assert candidate.report.validity_gate.criteria['nap_inertia_buffer'] is True
+        assert candidate.report.validity_gate.failure_reasons == []
+        diagnostics = {diag.block_id: diag
+                       for diag in candidate.report.per_block_diagnostics}
+        spans = [parse_interval(block) for block in candidate.blocks]
+        nap_since_main = 0
+        for block, span in zip(candidate.blocks, spans):
+            start, end = span
+            assert t0 <= start < end <= horizon_end
+            for hard in hard_spans:
+                assert not overlaps(span, hard)
+            if block['role'] == 'strategic_nap':
+                nap_count += 1
+                nap_since_main += 1
+                assert nap_since_main <= 1
+                duration_minutes = (end - start).total_seconds() / 60.0
+                assert 30.0 <= duration_minutes <= 40.0
+                diag = diagnostics[block['id']]
+                assert diag.track == 'strategic_nap'
+                assert diag.sol_minutes <= 30.0
+                assert diag.sleep_efficiency >= 0.85
+                assert diag.inertia_buffer_ok is True
+                assert diag.passed is True
+                buffer_end = end + timedelta(minutes=15)
+                for hard in hard_spans:
+                    assert not overlaps((end, buffer_end), hard)
+            elif block['role'] == 'main':
+                nap_since_main = 0
+            else:
+                raise AssertionError(f"unexpected block role {block['role']!r}")
+        for index, first in enumerate(spans):
+            for second in spans[index + 1:]:
+                assert not overlaps(first, second)
+    return nap_count
+
+
+def _has_nap_before_main(candidate):
+    seen_nap = False
+    for block in sorted(candidate.blocks, key=lambda item: item['start_utc']):
+        if block['role'] == 'strategic_nap':
+            seen_nap = True
+        elif block['role'] == 'main' and seen_nap:
+            return True
+    return False
+
+
+def test_strategic_nap_branches_reach_valid_nap_and_subsequent_main_sleep(
+        pre_duty_nap_scenario, pre_duty_nap_solved):
+    result = pre_duty_nap_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(pre_duty_nap_scenario, result) > 0
+    nap_candidates = [
+        candidate for candidate in result.candidates
+        if any(block['role'] == 'strategic_nap' for block in candidate.blocks)
+    ]
+    assert nap_candidates
+    assert any(_has_nap_before_main(candidate) for candidate in nap_candidates)
+    # The downstream main sleep is evaluated from the true post-nap state and
+    # still passes the authoritative Layer 2 Validity gate.
+    for candidate in nap_candidates:
+        assert candidate.report.validity_gate.passed is True
+        main_diagnostics = [
+            diag for diag in candidate.report.per_block_diagnostics
+            if diag.track == 'main_sleep'
+        ]
+        assert main_diagnostics
+        assert all(diag.passed for diag in main_diagnostics)
+
+
+def test_tight_inter_duty_gap_nap_respects_buffer_and_anti_fragmentation(
+        tight_gap_nap_scenario, tight_gap_nap_solved):
+    result = tight_gap_nap_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(tight_gap_nap_scenario, result) > 0
+    gap_span = (NAP_T0 + timedelta(hours=8),
+                NAP_T0 + timedelta(hours=8, minutes=50))
+    tight_gap_naps = [
+        block for candidate in result.candidates for block in candidate.blocks
+        if block['role'] == 'strategic_nap'
+        and gap_span[0] <= parse_interval(block)[0] < parse_interval(block)[1]
+        <= gap_span[1]
+    ]
+    assert tight_gap_naps
+    for block in tight_gap_naps:
+        end = parse_interval(block)[1]
+        assert end + timedelta(minutes=15) <= gap_span[1]
+
+
+def _short_sleep_snapshot(*, t0, history_end, sleep_hours, duties):
+    """Finite-history snapshot with chronically short sleep for phase probes."""
+    horizon = 24.0
+    events = []
+    for index in range(5):
+        end = history_end - timedelta(days=index)
+        start = end - timedelta(hours=sleep_hours)
+        events.append({
+            'id': f'short-sleep-{index}', 'kind': 'sleep_actual',
+            'source': 'synthetic_observation',
+            'start_utc': iso(start), 'end_utc': iso(end), 'timezone': 'UTC',
+        })
+    if history_end < t0:
+        events.append({
+            'id': 'short-wake', 'kind': 'wake_actual',
+            'source': 'synthetic_observation',
+            'start_utc': iso(history_end), 'end_utc': iso(t0),
+            'timezone': 'UTC',
+        })
+    events.append({
+        'id': 'short-env-home', 'kind': 'environment', 'location': 'home',
+        'timezone': 'UTC', 'availability': 'available', 'confirmed': True,
+        'start_utc': iso(t0 - timedelta(days=6)),
+        'end_utc': iso(t0 + timedelta(hours=horizon)),
+    })
+    events.extend(duties)
+    return {
+        'snapshot_id': 'planner-short-sleep-fixture', 'revision': 1,
+        'now_utc': iso(t0),
+        'horizon_end_utc': iso(t0 + timedelta(hours=horizon)),
+        'profile': {
+            'home_timezone': 'UTC', 'habit_bed_local': '23:00',
+            'habit_wake_local': '07:00', 'sleep_need_hours': 8,
+        },
+        'initial_state': {}, 'events': events,
+    }
+
+
+@pytest.fixture(scope='module')
+def observed_wake_before_ref_solved():
+    # Observed wake at 07:00 the previous day (17 h before t0), early 06:00
+    # Duty with only a 6 h pre-Duty window: onsets before 06:00 are < 6 h
+    # from t0 but > 22 h from the observed wake boundary.
+    snapshot = _short_sleep_snapshot(
+        t0=NAP_T0, history_end=NAP_T0 - timedelta(hours=17),
+        sleep_hours=4.0,
+        duties=(_nap_duty('short-duty-early', 6 * 60, 10 * 60),))
+    return snapshot, plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(NAP_T0), horizon_hours=24.0,
+        **NAP_SOLVE_KWARGS)
+
+
+def test_observed_wake_before_reference_unlocks_pre_duty_nap(
+        observed_wake_before_ref_solved):
+    snapshot, result = observed_wake_before_ref_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(snapshot, result) > 0
+    duty_start = NAP_T0 + timedelta(hours=6)
+    pre_duty_naps = [
+        block for candidate in result.candidates for block in candidate.blocks
+        if block['role'] == 'strategic_nap'
+        and NAP_T0 <= parse_interval(block)[0] < parse_interval(block)[1]
+        <= duty_start
+    ]
+    assert pre_duty_naps
+
+
+@pytest.fixture(scope='module')
+def short_wake_tight_gap_solved():
+    # Sleep ends exactly at t0, so only 4 h of continuous wakefulness at the
+    # 04:00-04:50 tight gap (which also ends before 09:00, i.e. pre-Duty).
+    t0 = NAP_T0
+    snapshot = _short_sleep_snapshot(
+        t0=t0, history_end=t0, sleep_hours=4.0,
+        duties=(
+            {'id': 'short-duty-night', 'kind': 'duty',
+             'start_utc': iso(t0), 'end_utc': iso(t0 + timedelta(hours=4)),
+             'timezone': 'UTC'},
+            {'id': 'short-duty-follow', 'kind': 'duty',
+             'start_utc': iso(t0 + timedelta(hours=4, minutes=50)),
+             'end_utc': iso(t0 + timedelta(hours=8, minutes=50)),
+             'timezone': 'UTC'},
+        ))
+    return snapshot, plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(t0), horizon_hours=24.0,
+        **NAP_SOLVE_KWARGS)
+
+
+def test_tight_gap_nap_has_no_six_hour_wake_precondition(
+        short_wake_tight_gap_solved):
+    snapshot, result = short_wake_tight_gap_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(snapshot, result) > 0
+    gap_start = NAP_T0 + timedelta(hours=4)
+    gap_end = NAP_T0 + timedelta(hours=4, minutes=50)
+    gap_naps = [
+        block for candidate in result.candidates for block in candidate.blocks
+        if block['role'] == 'strategic_nap'
+        and gap_start <= parse_interval(block)[0] < parse_interval(block)[1]
+        <= gap_end
+    ]
+    assert gap_naps
+
+
+@pytest.fixture(scope='module')
+def long_tight_gap_solved():
+    # 90 min inter-Duty gap (12:00-13:30) that cannot host a main-sleep
+    # placement at this state, but can host a 30-40 min nap plus 15 min buffer.
+    t0 = NAP_T0 + timedelta(hours=7)
+    snapshot = _short_sleep_snapshot(
+        t0=t0, history_end=t0, sleep_hours=4.0,
+        duties=(
+            _nap_duty('long-gap-duty-1', 9 * 60, 12 * 60),
+            _nap_duty('long-gap-duty-2', 13 * 60 + 30, 16 * 60 + 30),
+        ))
+    return snapshot, plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(t0), horizon_hours=24.0,
+        **NAP_SOLVE_KWARGS)
+
+
+def test_tight_gap_beyond_sixty_minutes_triggers_nap_when_main_sleep_infeasible(
+        long_tight_gap_solved):
+    snapshot, result = long_tight_gap_solved
+    assert result.stats.invalid_candidates == 0
+    assert _assert_strategic_nap_contract(snapshot, result) > 0
+    gap_start = NAP_T0 + timedelta(hours=12)
+    gap_end = NAP_T0 + timedelta(hours=13, minutes=30)
+    assert (gap_end - gap_start).total_seconds() / 60.0 == 90.0
+    gap_naps = [
+        block for candidate in result.candidates for block in candidate.blocks
+        if block['role'] == 'strategic_nap'
+        and gap_start <= parse_interval(block)[0] < parse_interval(block)[1]
+        <= gap_end
+    ]
+    assert gap_naps

@@ -117,9 +117,15 @@ def run_beam_search(context: PlannerContext, expanders: Sequence[WindowActionExp
                 physiology=skip_state, cursor=window_end, blocks=state.blocks,
                 proxy=skip_proxy))
             for expander in expanders:
-                for action in expander.expand(context, state_at_window,
+                if getattr(expander, 'accepts_prior_blocks', False):
+                    actions = expander.expand(context, state_at_window,
                                               (window_start, window_end),
-                                              phase_track):
+                                              phase_track, prior_blocks=state.blocks)
+                else:
+                    actions = expander.expand(context, state_at_window,
+                                              (window_start, window_end),
+                                              phase_track)
+                for action in actions:
                     if not action.blocks:
                         continue
                     blocks = state.blocks + tuple(action.blocks)
