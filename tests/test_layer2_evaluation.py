@@ -719,3 +719,69 @@ def test_report_structure_and_serialization():
                   'local_daytime_coverage_fraction', 'w_eff'):
         assert field in quality
     assert quality['pvt_mean_rt_ms'] <= quality['pvt_p95_rt_ms'] <= quality['pvt_max_rt_ms']
+
+
+# ---------------------------------------------------------------------------
+# 9. Layer 2 sleep-inertia overlay wiring (Issue #66)
+# ---------------------------------------------------------------------------
+
+def _fragmented_sleep_blocks(t0=T0, count=3):
+    """Short fragmented sleep blocks spread across the horizon."""
+    return [{'id': f'frag-{i}',
+             'start_utc': iso(t0 + timedelta(hours=3 + 24 * i)),
+             'end_utc': iso(t0 + timedelta(hours=5 + 24 * i)),
+             'role': 'main', 'timezone': 'UTC'} for i in range(count)]
+
+
+def test_sleep_inertia_flag_off_is_identical_to_default():
+    blocks = _fragmented_sleep_blocks()
+    args = (habit_snapshot(), blocks)
+    kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': 72.0}
+    default = evaluate_sleep_plan(*args, **kwargs)
+    explicit = evaluate_sleep_plan(*args, enable_sleep_inertia=False, **kwargs)
+    configured = evaluate_sleep_plan(
+        *args, physiology_config={'enable_sleep_inertia': False}, **kwargs)
+    assert explicit == default
+    assert configured == default
+    with pytest.raises(ValueError, match='enable_sleep_inertia must be boolean'):
+        evaluate_sleep_plan(*args, enable_sleep_inertia='yes', **kwargs)
+
+
+def test_sleep_inertia_overlay_penalizes_fragmented_waking_quality():
+    blocks = _fragmented_sleep_blocks()
+    args = (habit_snapshot(), blocks)
+    kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': 72.0}
+    baseline = evaluate_sleep_plan(*args, **kwargs)
+    enabled = evaluate_sleep_plan(*args, enable_sleep_inertia=True, **kwargs)
+    configured = evaluate_sleep_plan(
+        *args, physiology_config={'enable_sleep_inertia': True}, **kwargs)
+    assert configured == enabled
+    base_quality = baseline.waking_quality
+    enabled_quality = enabled.waking_quality
+    # RT_eff = P + xi_h * h >= P at every awake sample, strictly after waking.
+    assert all(enabled_sample.rt_ms >= base_sample.rt_ms
+               for base_sample, enabled_sample in
+               zip(base_quality.awake_rt_samples, enabled_quality.awake_rt_samples))
+    assert any(enabled_sample.rt_ms > base_sample.rt_ms
+               for base_sample, enabled_sample in
+               zip(base_quality.awake_rt_samples, enabled_quality.awake_rt_samples))
+    assert enabled_quality.pvt_mean_rt_ms > base_quality.pvt_mean_rt_ms
+    assert enabled_quality.w_eff < base_quality.w_eff
+    assert enabled_quality.supra_exceedance_hours > base_quality.supra_exceedance_hours
+    assert enabled_quality.supra_auc_ms_hours > base_quality.supra_auc_ms_hours
+    # Inertia touches waking quality only: the gate and circadian track are
+    # the same plan evaluation.
+    assert enabled.validity_gate == baseline.validity_gate
+    assert enabled.per_block_diagnostics == baseline.per_block_diagnostics
+    assert enabled.circadian_alignment == baseline.circadian_alignment
+
+
+def test_reserve_score_is_strictly_independent_of_sleep_inertia():
+    blocks = _fragmented_sleep_blocks()
+    args = (habit_snapshot(), blocks)
+    kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': 72.0}
+    baseline = evaluate_sleep_plan(*args, **kwargs)
+    enabled = evaluate_sleep_plan(*args, enable_sleep_inertia=True, **kwargs)
+    assert enabled.recovery_curve == baseline.recovery_curve
+    assert enabled.recovery_curve.reserve_score == baseline.recovery_curve.reserve_score
+    assert enabled.recovery_curve.d_bar_end == baseline.recovery_curve.d_bar_end

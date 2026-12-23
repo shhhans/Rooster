@@ -128,8 +128,15 @@ def _symmetric_difference_hours(spans_a, spans_b):
 
 def waking_quality(trajectory, phase_track, *, start, end, home_timezone, events,
                    sleep_blocks, habit_profile, duty, flexible_commitments,
-                   step_hours=15.0 / 60.0):
-    """Compute the raw primary-source metrics and the display wrapper over M."""
+                   step_hours=15.0 / 60.0, sleep_inertia_track=None):
+    """Compute the raw primary-source metrics and the display wrapper over M.
+
+    ``sleep_inertia_track`` (optional) carries Layer 1's dynamic sleep-inertia
+    ``h(t)``; when supplied every RT sample is the effective ``RT_eff = P +
+    xi_h * h``, so post-wake recovery lowers ``w_eff`` and raises the
+    supra-340 ms duration/AUC. Slow-debt recovery and ReserveScore never read
+    this track.
+    """
     sleep_spans = merge(interval(block) for block in sleep_blocks)
     busy = merge(duty + sleep_spans)
     awake = subtract_spans([(start, end)], busy)
@@ -147,7 +154,8 @@ def waking_quality(trajectory, phase_track, *, start, end, home_timezone, events
     for piece_start, piece_end in pieces:
         duration_hours = (piece_end - piece_start).total_seconds() / 3600.0
         midpoint = piece_start + (piece_end - piece_start) / 2
-        rt = alertness_at(trajectory, phase_track, midpoint, home_timezone)
+        rt = alertness_at(trajectory, phase_track, midpoint, home_timezone,
+                          sleep_inertia_track=sleep_inertia_track)
         total_hours += duration_hours
         weighted_rt += duration_hours * rt
         weighted_reciprocal += duration_hours * 1000.0 / rt

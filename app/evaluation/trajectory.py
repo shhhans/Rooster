@@ -29,7 +29,8 @@ from app.contracts.time import dt, interval, merge
 from app.sleep_model.literature import (D_MEAN_HABITUAL_BPRIME, D_SLEEP_ASYMPTOTE_BPRIME, MODE_BPRIME,
                                         SLEEP_DEBT_FLOOR, UMP_PARAMETERS,
                                         advance_ump, alertness_impairment,
-                                        initial_ump_state, local_clock_hours)
+                                        initial_ump_state, local_clock_hours,
+                                        sleep_inertia_rt_eff)
 
 #: Habit-cycle warm-up length (cycles): the per-cycle contraction of the
 #: debt state is e^(-24/tau_la) ~= 0.867, so 400 cycles drive any initial
@@ -297,6 +298,31 @@ class PhaseTrack:
         return means
 
 
+class SleepInertiaTrack:
+    """Piecewise-constant sleep-inertia state ``h(t)`` from Layer 1 rows.
+
+    Reads Layer 1's opt-in ``ump_sleep_inertia_h`` field (present only when
+    ``enable_sleep_inertia=True``) on the trace's minute grid, mirroring
+    :class:`PhaseTrack`. The vertical penalty is applied by the consumer
+    through Layer 1's ``sleep_inertia_rt_eff`` (``P + xi_h * h``); the slow
+    debt state and hence ReserveScore never read this track.
+    """
+
+    def __init__(self, trace):
+        self.times = [dt(row['time_utc']) for row in trace]
+        self.h = [float(row['ump_sleep_inertia_h']) for row in trace]
+        if not self.times:
+            raise ValueError('trajectory rows are required for the sleep-inertia track')
+        if any(not math.isfinite(value) or value < 0.0 for value in self.h):
+            raise ValueError('invalid sleep-inertia state row')
+
+    def at(self, instant):
+        index = bisect_right(self.times, instant) - 1
+        if index < 0:
+            index = 0
+        return self.h[index]
+
+
 def composite_phase_deviation(phase_track, start, day_count, day_hours=24.0):
     """Internal-phase CPD (Fischer et al. 2016) on Layer 1's ``delta_phi``.
 
@@ -326,11 +352,16 @@ def reserve_score(d_bar_value, d_4h):
     return 100.0 * math.exp(-max(0.0, d_bar_value) / d_4h)
 
 
-def alertness_at(trajectory, phase_track, instant, home_timezone):
+def alertness_at(trajectory, phase_track, instant, home_timezone,
+                 sleep_inertia_track=None):
     """Eq (1) mean PVT RT (ms) at ``instant``: replayed kernel state combined
     with the Layer 1 phase track in the home frame (Layer 1's own
-    row-annotation combination convention)."""
+    row-annotation combination convention). When ``sleep_inertia_track`` is
+    supplied, Layer 1's ``RT_eff = P + xi_h * h`` overlay is applied."""
     state = trajectory.state_at(instant)
-    return alertness_impairment(state[0], state[1],
-                                local_clock_hours(instant, home_timezone=home_timezone),
-                                phase_offset_hours=phase_track.at(instant))
+    alertness = alertness_impairment(state[0], state[1],
+                                     local_clock_hours(instant, home_timezone=home_timezone),
+                                     phase_offset_hours=phase_track.at(instant))
+    if sleep_inertia_track is not None:
+        return sleep_inertia_rt_eff(alertness, sleep_inertia_track.at(instant))
+    return alertness
