@@ -326,7 +326,7 @@ def render_markdown(report: dict) -> str:
         f"- mode: `{report['mode']}`  provider: `{report.get('provider')}`  "
         f"model: `{report.get('model')}`",
         f"- arms: `{', '.join(config['arms'])}`  samples/scenario: {config['samples']}  "
-        f"max_rounds (rooster_full): {config['max_rounds']}  "
+        f"legacy LLM max_rounds: {config['max_rounds']}  "
         f"concurrency: {config.get('concurrency', 1)}",
         f"- harness: `{report.get('harness_version')}`  "
         f"git: `{(report.get('fingerprints') or {}).get('git_commit', 'unknown')}`",

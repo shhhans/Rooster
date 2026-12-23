@@ -139,7 +139,8 @@ def test_end_to_end_mock_full_suite(tmp_path):
     assert gate['instinctive']['passed'] == 18
     assert gate['vanilla_llm']['passed'] == 10
     assert gate['vanilla_llm']['failure_kinds'] == {'gate_failure': 8}
-    assert gate['rooster_full']['passed'] == 15
+    assert gate['rooster_full']['passed'] == 18
+    assert gate['rooster_full']['failure_kinds'] == {}
     fallback = views['full_suite_instinctive_fallback']
     assert all(row['denominator'] == 18 for row in fallback['arms'].values())
     assert fallback['arms']['vanilla_llm']['fallback_used'] == 8

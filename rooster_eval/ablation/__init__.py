@@ -6,7 +6,8 @@ windows:
 - versioned, read-only JSON scenario fixtures extracted from the static
   backup ``.timeline_kens/evaluation-initial-2026-11.db`` (SHA256-pinned);
 - a ``PlannerArm`` protocol + registry with ``instinctive``, ``vanilla_llm``
-  and ``rooster_full``;
+  and ``rooster_full`` (deterministic Layer 3 ``app.planner`` ``balanced``
+  policy, zero LLM calls);
 - a deterministic Mock/Dry-Run mode and a live MiniMax runner CLI writing
   full JSONL traces;
 - six evaluation/report views (3 primary + 3 robustness/diagnostic).

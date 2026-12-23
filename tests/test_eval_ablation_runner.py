@@ -13,6 +13,8 @@ from rooster_eval.ablation.provider import MockLLMProvider
 SCENARIO_A = 'eva-a-lhr-outbound-20261112T1300Z'
 UTC = timezone.utc
 
+pytestmark = pytest.mark.usefixtures('fast_ablation')
+
 
 @pytest.fixture(scope='module')
 def one_scenario_bundle():
@@ -85,23 +87,20 @@ def test_trace_line_completeness(one_scenario_bundle):
         assert line['realized_120h']['waking_quality']['w_eff'] is not None
 
 
-def test_trace_records_llm_messages_and_tool_rounds(one_scenario_bundle):
+def test_trace_records_provider_rounds_and_planner_generator(one_scenario_bundle):
     lines = one_scenario_bundle['trace_lines']
     vanilla = [line for line in lines if line['arm'] == 'vanilla_llm'][0]
     assert vanilla['rounds'][0]['messages'][0]['role'] == 'system'
     assert 'sleep_blocks' in vanilla['rounds'][0]['messages'][1]['content']
     rooster = [line for line in lines if line['arm'] == 'rooster_full'][0]
-    assert len(rooster['rounds']) == 3
-    assert rooster['rounds'][0]['tool_calls'][0]['name'] == 'evaluate_sleep_plan'
-    # the persistent conversation: round >= 1 carries the round-0 frozen
-    # snapshot, the prior assistant turn and the structured feedback
-    round1 = rooster['rounds'][1]
-    assert round1['messages'][1]['role'] == 'user'
-    assert '2026-11-12T13:00:00Z' in round1['messages'][1]['content']
-    assert '"duties"' in round1['messages'][1]['content']
-    assert round1['messages'][2]['role'] == 'assistant'
-    assert round1['messages'][3]['content'].startswith('Evaluation of your previous')
-    assert '"compare_sleep_plans"' in round1['messages'][3]['content']
+    assert len(rooster['rounds']) == 1
+    assert rooster['rounds'][0]['kind'] == 'generator'
+    assert rooster['rounds'][0]['tool_calls'][0]['name'] == 'plan_sleep_schedules'
+    tool_result = rooster['rounds'][0]['tool_calls'][0]['result']
+    assert tool_result['policy'] == 'balanced' and tool_result['balanced_found'] is True
+    assert rooster['final']['native_valid'] is True
+    assert rooster['final']['used_fallback'] is False
+    assert rooster['rounds'][0]['parsed_blocks'] == rooster['final']['native_blocks']
     instinctive = [line for line in lines if line['arm'] == 'instinctive'][0]
     assert instinctive['rounds'][0]['kind'] == 'generator'
 
@@ -153,18 +152,40 @@ def test_totals_all_unknown_and_empty():
 
 
 # ---------------------------------------------------------------------------
-# rooster_full gate-failure breakdown (Spec B2)
+# rooster_full deterministic planner failure / fallback honesty
 # ---------------------------------------------------------------------------
 
-def test_rooster_full_max_rounds_1_reports_gate_failure_codes():
-    bundle = run_ablation(RunConfig(mode='mock', samples=1, max_rounds=1,
+def test_rooster_full_planner_empty_frontier_falls_back_honestly(monkeypatch):
+    import rooster_eval.ablation.arms as arms_module
+    from app.planner import PlannerResult, PlannerStats
+
+    def empty_planner(snapshot, *, reference_time_utc, horizon_hours=120.0, **_kwargs):
+        return PlannerResult(
+            reference_time_utc=reference_time_utc, horizon_hours=float(horizon_hours),
+            candidates=(), balanced=None, waking_first=None, recovery_first=None,
+            habit_aligned=None,
+            stats=PlannerStats(
+                free_window_count=0, stage1_expanded_count=0, stage1_terminal_count=0,
+                refinement_proposals=0, refinement_accepted=0,
+                refined_candidate_count=0, deduplicated_candidates=0,
+                evaluated_candidates=0, stage3_truncated_count=0,
+                invalid_candidates=0, valid_candidates=0, frontier_size=0,
+                beam_width=6, scan_step_minutes=30.0, refine_top_k=3,
+                refine_rounds=2, max_evaluated_candidates=8),
+            metadata={})
+
+    monkeypatch.setattr(arms_module, 'plan_sleep_schedules', empty_planner)
+    bundle = run_ablation(RunConfig(mode='mock', samples=1,
                                     arms=('rooster_full',), scenario_ids=(SCENARIO_A,)))
     record = bundle['records'][0]
-    assert record.failure_kind == 'gate_failure'
-    assert record.failure_reasons, 'gate failure must carry structured codes'
-    assert 'duty_overlap' in record.failure_reasons
-    report = json.loads(json.dumps(bundle['trace_lines'][0]))
-    assert report['final']['failure_reasons'] == record.failure_reasons
+    assert record.native_valid is False
+    assert record.failure_kind == 'no_valid_sleep_placement'
+    assert record.used_fallback is True
+    assert record.evaluated_blocks
+    trace_line = json.loads(json.dumps(bundle['trace_lines'][0]))
+    assert trace_line['final']['failure_kind'] == 'no_valid_sleep_placement'
+    assert trace_line['final']['native_blocks'] == []
+    assert trace_line['evaluation_120h']['recovery_curve']['d_bar']
 
 
 def test_runner_rejects_unknown_mode():

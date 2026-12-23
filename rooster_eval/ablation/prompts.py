@@ -3,9 +3,9 @@
 Both LLM arms receive the same frozen 120 h planner view (history + immovable
 roster + profile -- never the tail roster) and the same strict JSON output
 schema. ``vanilla_llm`` gets no sleep-physiology guidance and no tool
-feedback; ``rooster_full`` additionally receives per-round Layer 1/2
-evaluation diagnostics (gate verdicts, per-block diagnostics, comparison
-deltas) produced by the harness tools.
+feedback; the legacy opt-in ``llm_closed_loop`` arm additionally receives
+per-round Layer 1/2 evaluation diagnostics (gate verdicts, per-block
+diagnostics, comparison deltas) produced by the harness tools.
 """
 import json
 

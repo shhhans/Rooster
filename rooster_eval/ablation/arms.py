@@ -14,16 +14,19 @@ The three shipped arms:
    unified fallback plan whenever an LLM arm fails the Strict Validity Gate.
 2. ``vanilla_llm`` -- raw MiniMax M3.1 Flash with only the frozen snapshot,
    profile and strict JSON schema (no skill heuristics, no tool feedback).
-3. ``rooster_full`` -- MiniMax M3.1 Flash plus the Layer 1/2 evaluation tool
-   loop (``evaluate_sleep_plan``, ``compare_sleep_plans``, per-block Strict
-   Validity Gate diagnostics) in a bounded iteration (``max_rounds``, default
-   ``K = 3``), submitting its best gate-valid candidate.
+3. ``rooster_full`` -- deterministic Layer 3 ``app.planner`` solver's
+   ``balanced`` Utopia-Knee policy point (zero LLM calls, zero random seed
+   drift), for pure-roster offline evaluation.
+
+The earlier MiniMax closed-loop LLM arm is retained as the non-default
+``LLMClosedLoopArm`` for opt-in experiments; it is not registered by default.
 """
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import json
 from typing import Callable, Protocol, runtime_checkable
 
 from app.evaluation import FailureKind, compare_sleep_plans, simulate_instinctive_schedule
+from app.planner import plan_sleep_schedules
 
 from .prompts import append_round_feedback, closed_loop_messages, vanilla_messages
 from .provider import ProviderError
@@ -241,9 +244,52 @@ class VanillaLLMArm:
 
 
 class RoosterFullArm:
-    """MiniMax M3.1 Flash + Layer 1/2 evaluation tools, bounded closed loop."""
+    """Deterministic Layer 3 ``app.planner`` ``balanced`` policy arm (zero LLM)."""
 
     name = 'rooster_full'
+
+    def plan(self, request: ArmRequest, tools: ToolSeam) -> ArmRunResult:
+        scenario = request.scenario
+        result = plan_sleep_schedules(
+            scenario.planner_snapshot(), reference_time_utc=scenario.reference_time_utc,
+            horizon_hours=scenario.horizon_hours)
+        balanced = result.balanced
+        balanced_blocks = ([dict(block) for block in balanced.blocks]
+                           if balanced is not None else None)
+        stats = asdict(result.stats)
+        round_record = RoundRecord(
+            round_index=0, kind='generator', messages=None, raw_output=None,
+            parsed_blocks=([dict(block) for block in balanced_blocks]
+                           if balanced_blocks is not None else None),
+            parse_error=None,
+            tool_calls=[{'name': 'plan_sleep_schedules',
+                         'arguments': {'policy': 'balanced',
+                                       'reference_time_utc': scenario.reference_time_utc,
+                                       'horizon_hours': scenario.horizon_hours},
+                         'result': {'policy': 'balanced',
+                                    'balanced_found': balanced is not None,
+                                    'candidate_count': len(result.candidates),
+                                    'balanced_blocks': balanced_blocks or [],
+                                    'stats': stats}}],
+            usage=None, latency_ms=None, model=None)
+        if balanced_blocks is None:
+            return ArmRunResult(arm=self.name, rounds=[round_record],
+                                final_blocks=None, final_round_index=None,
+                                failure_kind=FAILURE_NO_PLACEMENT, failure_reasons=[])
+        return ArmRunResult(arm=self.name, rounds=[round_record],
+                            final_blocks=[dict(block) for block in balanced_blocks],
+                            final_round_index=0)
+
+
+class LLMClosedLoopArm:
+    """Legacy MiniMax M3.1 Flash + Layer 1/2 evaluation tools closed loop.
+
+    Not registered as a default arm: ``rooster_full`` is the deterministic
+    ``app.planner`` ``balanced`` policy. Kept as an opt-in registry entry for
+    LLM closed-loop experiments.
+    """
+
+    name = 'llm_closed_loop'
 
     def plan(self, request: ArmRequest, tools: ToolSeam) -> ArmRunResult:
         max_rounds = max(1, int(request.max_rounds or DEFAULT_MAX_ROUNDS))

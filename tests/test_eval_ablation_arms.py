@@ -6,7 +6,7 @@ import pytest
 from rooster_eval.ablation.arms import (ArmRegistry, ArmRequest, ArmRunResult,
                                         FAILURE_GATE, FAILURE_PROVIDER_ERROR,
                                         FAILURE_SCHEMA_ERROR, InstinctiveArm,
-                                        PlannerArm, RoosterFullArm, VanillaLLMArm,
+                                        LLMClosedLoopArm, PlannerArm, VanillaLLMArm,
                                         default_registry, parse_blocks_payload,
                                         register_arm_in)
 from rooster_eval.ablation.fixtures import load_scenario
@@ -185,8 +185,8 @@ def test_vanilla_llm_provider_error_and_schema_error(scenario, cache):
     assert result.failure_kind == FAILURE_SCHEMA_ERROR
 
 
-def test_rooster_full_bounded_rounds_and_best_valid_selection(scenario, cache, mock_provider):
-    arm = RoosterFullArm()
+def test_llm_closed_loop_bounded_rounds_and_best_valid_selection(scenario, cache, mock_provider):
+    arm = LLMClosedLoopArm()
     tools = tools_for(cache)
     result = arm.plan(ArmRequest(scenario=scenario, sample_index=0, max_rounds=3,
                                  provider=mock_provider), tools)
@@ -210,12 +210,12 @@ def test_rooster_full_bounded_rounds_and_best_valid_selection(scenario, cache, m
     assert result.rounds[1].tool_calls[-1]['name'] == 'compare_sleep_plans'
 
 
-def test_rooster_full_round_1_messages_carry_frozen_snapshot_and_diagnostics(
+def test_llm_closed_loop_round_1_messages_carry_frozen_snapshot_and_diagnostics(
         scenario, cache, mock_provider):
     """B1 regression: repair rounds must keep the frozen snapshot, the JSON
     schema and the real structured tool diagnostics (incl. the actual
     compare_sleep_plans result) in the stateless conversation."""
-    arm = RoosterFullArm()
+    arm = LLMClosedLoopArm()
     tools = tools_for(cache)
     result = arm.plan(ArmRequest(scenario=scenario, sample_index=0, max_rounds=3,
                                  provider=mock_provider), tools)
@@ -260,7 +260,7 @@ def test_rooster_full_round_1_messages_carry_frozen_snapshot_and_diagnostics(
         assert diagnostics['w_eff'] == previous_report.waking_quality.w_eff
 
 
-def test_rooster_full_schema_error_round_still_gets_feedback(scenario, cache):
+def test_llm_closed_loop_schema_error_round_still_gets_feedback(scenario, cache):
     """A non-JSON submission is fed back (assistant turn + corrective note)
     while the frozen snapshot stays in the conversation."""
     from rooster_eval.ablation.provider import ProviderResponse
@@ -284,7 +284,7 @@ def test_rooster_full_schema_error_round_still_gets_feedback(scenario, cache):
             return ProviderResponse(content=content, finish_reason='stop', model='m',
                                     usage=None, latency_ms=None, raw=None)
 
-    arm = RoosterFullArm()
+    arm = LLMClosedLoopArm()
     tools = tools_for(cache)
     result = arm.plan(ArmRequest(scenario=scenario, sample_index=0, max_rounds=2,
                                  provider=GarbageThenValidProvider()), tools)
@@ -297,8 +297,8 @@ def test_rooster_full_schema_error_round_still_gets_feedback(scenario, cache):
     assert result.failure_kind is None
 
 
-def test_rooster_full_respects_max_rounds_one(scenario, cache, mock_provider):
-    arm = RoosterFullArm()
+def test_llm_closed_loop_respects_max_rounds_one(scenario, cache, mock_provider):
+    arm = LLMClosedLoopArm()
     tools = tools_for(cache)
     result = arm.plan(ArmRequest(scenario=scenario, sample_index=0, max_rounds=1,
                                  provider=mock_provider), tools)
@@ -309,7 +309,7 @@ def test_rooster_full_respects_max_rounds_one(scenario, cache, mock_provider):
     assert result.final_blocks is not None
 
 
-def test_rooster_full_provider_error_aborts_loop(scenario, cache):
+def test_llm_closed_loop_provider_error_aborts_loop(scenario, cache):
     tools = tools_for(cache)
 
     class FailingProvider:
@@ -318,9 +318,9 @@ def test_rooster_full_provider_error_aborts_loop(scenario, cache):
         def complete(self, messages, *, key):
             raise ProviderError('boom')
 
-    result = RoosterFullArm().plan(ArmRequest(scenario=scenario, sample_index=0,
-                                              max_rounds=3,
-                                              provider=FailingProvider()), tools)
+    result = LLMClosedLoopArm().plan(ArmRequest(scenario=scenario, sample_index=0,
+                                                max_rounds=3,
+                                                provider=FailingProvider()), tools)
     assert result.failure_kind == FAILURE_PROVIDER_ERROR
     assert len(result.rounds) == 1
     assert result.final_blocks is None
