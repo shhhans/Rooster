@@ -1,0 +1,658 @@
+"""Experimental deterministic multi-start event search on the exact 6D kernel.
+
+This is the Step 2 prototype on top of :mod:`app.planner.fast_kernel`: every
+candidate sleep plan is evaluated directly by the pure-numeric 6D minute
+kernel (``FastKernel.evaluate``), so the search sees the same ``W_eff``,
+``>340 ms`` exceedance, endpoint ``ReserveScore``, ``CPD`` and Strict Validity
+Gate as ``evaluate_sleep_plan(..., enable_sleep_inertia=True)``.
+
+The search is deliberately simple and fully deterministic (zero RNG, no
+random seed and no wall-clock cutoff):
+
+- deterministic multi-start initialization builds local-hour aligned plans
+  from the scenario's free spans and profile; optional externally supplied
+  plans (for example the baseline plan) can be added as extra starts;
+- deterministic neighborhood operators cover all four event families:
+  ``shift``, ``resize``, ``insert_delete`` and ``split_merge``;
+- every gate-passing candidate enters a strict 4D Pareto archive over the
+  oriented vector ``(W_eff, -supra_exceedance_hours, reserve_score_end,
+  -cpd_mean_hours)`` (all maximized, matching ``rooster_eval`` directions);
+- budget is a fixed maximum number of kernel evaluations per scenario and the
+  result records evaluations, gate-passing candidates and elapsed time.
+
+This module is experimental and not wired into the production planner or
+``rooster_eval`` arms.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+import math
+import time
+from typing import Iterable, Mapping, Sequence
+from zoneinfo import ZoneInfo
+
+from app.contracts.time import dt, stamp
+from app.evaluation.constants import NAP_MAX_HOURS
+
+from .fast_kernel import FastKernel
+from .pareto import dominates, min_max_normalize, utopia_distance
+
+__all__ = [
+    'EventCandidate',
+    'EventSearchConfig',
+    'EventSearchMetrics',
+    'EventSearchResult',
+    'ParetoArchive',
+    'run_event_search',
+]
+
+_US_PER_MINUTE = 60_000_000
+_US_PER_HOUR = 3_600_000_000
+_MIN_BLOCK_US = 15 * _US_PER_MINUTE
+_OBJECTIVE_DIMENSIONS = 4
+
+#: Deterministic local-hour seed templates: ``(local start hour, duration h)``.
+_SEED_TEMPLATES = (
+    (19.0, 8.0),
+    (20.0, 8.0),
+    (21.0, 8.0),
+    (23.0, 8.0),
+)
+
+
+@dataclass(frozen=True)
+class EventSearchMetrics:
+    """The four Layer 2 outcome dimensions used by the Pareto archive."""
+
+    w_eff: float
+    exceedance_hours: float
+    reserve_score_end: float
+    cpd_mean_hours: float
+
+    @property
+    def objective(self) -> tuple[float, float, float, float]:
+        """All dimensions oriented so higher is better (``rooster_eval``)."""
+        return (float(self.w_eff), -float(self.exceedance_hours),
+                float(self.reserve_score_end), -float(self.cpd_mean_hours))
+
+    def to_dict(self) -> dict:
+        return {
+            'w_eff': self.w_eff,
+            'supra_exceedance_hours': self.exceedance_hours,
+            'reserve_score_end': self.reserve_score_end,
+            'cpd_mean_hours': self.cpd_mean_hours,
+        }
+
+
+@dataclass(frozen=True)
+class EventCandidate:
+    """One gate-passing candidate plan and its deterministic identity."""
+
+    plan: tuple[tuple[int, int], ...]
+    blocks: tuple[dict, ...]
+    metrics: EventSearchMetrics
+    source: str
+
+    @property
+    def signature(self) -> tuple[tuple[int, int], ...]:
+        return self.plan
+
+    @property
+    def objective(self) -> tuple[float, float, float, float]:
+        return self.metrics.objective
+
+
+@dataclass(frozen=True)
+class EventSearchConfig:
+    """Budget and deterministic operator parameters for one scenario."""
+
+    max_evaluations: int = 240
+    shift_minutes: tuple[float, ...] = (-15.0, 15.0, -30.0, 30.0, -60.0, 60.0)
+    resize_minutes: tuple[float, ...] = (-30.0, -15.0, 15.0, 30.0, -60.0, 60.0)
+    split_gap_minutes: tuple[float, ...] = (30.0, 60.0)
+    merge_gap_minutes: float = 120.0
+    parents_per_round: int = 2
+    max_blocks: int = 8
+    nap_minutes: tuple[float, ...] = (30.0, 40.0)
+    post_nap_buffer_minutes: float = 15.0
+
+    def __post_init__(self):
+        if self.max_evaluations < 1:
+            raise ValueError('max_evaluations must be at least 1')
+        if self.parents_per_round < 1:
+            raise ValueError('parents_per_round must be at least 1')
+        if self.max_blocks < 1:
+            raise ValueError('max_blocks must be at least 1')
+        if self.merge_gap_minutes < 0:
+            raise ValueError('merge_gap_minutes must be nonnegative')
+
+
+@dataclass(frozen=True)
+class _EvaluationRecord:
+    signature: tuple[tuple[int, int], ...]
+    gate_passed: bool
+    failure_codes: tuple[str, ...]
+    metrics: EventSearchMetrics | None
+    blocks: tuple[dict, ...]
+    source: str
+
+    @property
+    def objective(self) -> tuple[float, float, float, float] | None:
+        return None if self.metrics is None else self.metrics.objective
+
+
+@dataclass(frozen=True)
+class EventSearchResult:
+    """Deterministic search output plus accounting for one scenario."""
+
+    frontier: tuple[EventCandidate, ...]
+    balanced: EventCandidate | None
+    policy_picks: dict[str, EventCandidate | None]
+    evaluations: int
+    gate_passing_evaluations: int
+    failed_evaluations: int
+    elapsed_seconds: float
+    seed_count: int
+    operator_evaluations: dict[str, int]
+    operator_valid: dict[str, int]
+    max_evaluations: int
+
+
+class ParetoArchive:
+    """Strict 4D non-dominated archive over gate-passing candidates."""
+
+    def __init__(self):
+        self._frontier: dict[tuple[tuple[int, int], ...], EventCandidate] = {}
+
+    def add(self, candidate: EventCandidate) -> bool:
+        if any(dominates(other.objective, candidate.objective)
+               for other in self._frontier.values()):
+            return False
+        dominated = [signature for signature, other in self._frontier.items()
+                     if dominates(candidate.objective, other.objective)]
+        for signature in dominated:
+            del self._frontier[signature]
+        self._frontier[candidate.signature] = candidate
+        return True
+
+    def frontier(self) -> tuple[EventCandidate, ...]:
+        return tuple(sorted(self._frontier.values(),
+                            key=lambda candidate: candidate.signature))
+
+    def __len__(self) -> int:
+        return len(self._frontier)
+
+
+def _relative_us(instant: datetime, origin: datetime) -> int:
+    delta = instant - origin
+    return (delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds
+
+
+def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _subtract_spans(spans: Iterable[tuple[int, int]],
+                    cuts: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged_cuts = _merge_spans(cuts)
+    remaining: list[tuple[int, int]] = []
+    for start, end in _merge_spans(spans):
+        cursor = start
+        for cut_start, cut_end in merged_cuts:
+            if cut_end <= cursor:
+                continue
+            if cut_start >= end:
+                break
+            if cut_start > cursor:
+                remaining.append((cursor, min(cut_start, end)))
+            cursor = max(cursor, cut_end)
+            if cursor >= end:
+                break
+        if cursor < end:
+            remaining.append((cursor, end))
+    return _merge_spans(remaining)
+
+
+def _free_spans(kernel: FastKernel) -> list[tuple[int, int]]:
+    busy = list(kernel.duty_us) + list(kernel.fixed_us)
+    return _subtract_spans([(0, kernel.horizon_us)], busy)
+
+
+def _block_role(start_us: int, end_us: int) -> str:
+    return ('strategic_nap'
+            if (end_us - start_us) / _US_PER_HOUR <= NAP_MAX_HOURS
+            else 'main')
+
+
+def _blocks_from_plan(plan: Sequence[tuple[int, int]], t0: datetime,
+                      timezone_name: str) -> tuple[dict, ...]:
+    blocks = []
+    for index, (start_us, end_us) in enumerate(sorted(plan)):
+        blocks.append({
+            'id': f'event-search-{index + 1}',
+            'start_utc': stamp(t0 + timedelta(microseconds=int(start_us))),
+            'end_utc': stamp(t0 + timedelta(microseconds=int(end_us))),
+            'role': _block_role(start_us, end_us),
+            'timezone': timezone_name,
+        })
+    return tuple(blocks)
+
+
+def _plan_from_blocks(blocks: Sequence[Mapping], t0: datetime) -> tuple[tuple[int, int], ...]:
+    plan = []
+    for block in blocks:
+        start = _relative_us(dt(block['start_utc']), t0)
+        end = _relative_us(dt(block['end_utc']), t0)
+        plan.append((start, end))
+    return tuple(sorted(plan))
+
+
+def _is_valid_plan(plan: Sequence[tuple[int, int]],
+                   free_spans: Sequence[tuple[int, int]],
+                   horizon_us: int, max_blocks: int) -> bool:
+    if not plan or len(plan) > max_blocks:
+        return False
+    previous_end = None
+    free_index = 0
+    for start, end in plan:
+        if end - start < _MIN_BLOCK_US:
+            return False
+        if start < 0 or end > horizon_us:
+            return False
+        if previous_end is not None and start < previous_end:
+            return False
+        while free_index < len(free_spans) and free_spans[free_index][1] <= start:
+            free_index += 1
+        if free_index >= len(free_spans):
+            return False
+        free_start, free_end = free_spans[free_index]
+        if start < free_start or end > free_end:
+            return False
+        previous_end = end
+    return True
+
+
+def _seed_local_hour(free_spans: Sequence[tuple[int, int]], t0: datetime,
+                     zone: ZoneInfo, start_hour: float, duration_hours: float
+                     ) -> tuple[tuple[int, int], ...]:
+    """Place ``duration_hours`` blocks at a fixed local clock hour per day."""
+    duration_us = int(round(duration_hours * _US_PER_HOUR))
+    total_minutes = int(round(start_hour * 60.0)) % (24 * 60)
+    hour, minute = divmod(total_minutes, 60)
+    blocks: list[tuple[int, int]] = []
+    for free_start, free_end in free_spans:
+        first_local = (t0 + timedelta(microseconds=free_start)).astimezone(zone).date()
+        last_local = (t0 + timedelta(microseconds=free_end)).astimezone(zone).date()
+        day = first_local - timedelta(days=1)
+        last_day = last_local + timedelta(days=1)
+        while day <= last_day:
+            local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
+            if start_hour >= 24.0:
+                local += timedelta(hours=start_hour - 24.0)
+            start_us = _relative_us(local, t0)
+            end_us = start_us + duration_us
+            if (start_us >= free_start and end_us <= free_end
+                    and not any(max(start_us, a) < min(end_us, b) for a, b in blocks)):
+                blocks.append((start_us, end_us))
+            day += timedelta(days=1)
+    return tuple(sorted(blocks))
+
+
+def _initial_seeds(kernel: FastKernel,
+                   extra_seeds: Sequence[Sequence[Mapping]] = ()
+                   ) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
+    free_spans = _free_spans(kernel)
+    zone = ZoneInfo(kernel.home_timezone)
+    templates = list(_SEED_TEMPLATES)
+    preferred_hour = kernel.profile.get('preferred_sleep_start_hour')
+    sleep_need = kernel.profile.get('sleep_need_hours')
+    if (isinstance(preferred_hour, (int, float))
+            and not isinstance(preferred_hour, bool)
+            and isinstance(sleep_need, (int, float))
+            and not isinstance(sleep_need, bool)):
+        template = (float(preferred_hour), float(sleep_need))
+        if template not in templates:
+            templates.append(template)
+    seeds: list[tuple[str, tuple[tuple[int, int], ...]]] = []
+    for start_hour, duration_hours in templates:
+        plan = _seed_local_hour(free_spans, kernel.t0, zone, start_hour, duration_hours)
+        seeds.append((f'seed-local-{start_hour:g}h-{duration_hours:g}h', plan))
+    for index, blocks in enumerate(extra_seeds):
+        seeds.append((f'seed-provided-{index + 1}', _plan_from_blocks(blocks, kernel.t0)))
+    return seeds
+
+
+def _operator_neighbors(plan: tuple[tuple[int, int], ...],
+                        free_spans: Sequence[tuple[int, int]],
+                        kernel: FastKernel, config: EventSearchConfig) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
+    """Deterministic neighbors in four operator families, in fixed order."""
+    horizon_us = kernel.horizon_us
+    by_operator: dict[str, list[tuple[tuple[int, int], ...]]] = {
+        'shift': [], 'resize': [], 'insert_delete': [], 'split_merge': [],
+    }
+    seen: set[tuple[tuple[int, int], ...]] = set()
+
+    def add(operator: str, candidate: list[tuple[int, int]]):
+        candidate_plan = tuple(sorted(candidate))
+        if candidate_plan == plan or candidate_plan in seen:
+            return
+        if not _is_valid_plan(candidate_plan, free_spans, horizon_us, config.max_blocks):
+            return
+        seen.add(candidate_plan)
+        by_operator[operator].append(candidate_plan)
+
+    # shift: translate one block as a whole; delta-major order spreads moves
+    # across every block before stepping to the next delta.
+    for delta_minutes in config.shift_minutes:
+        delta = int(round(delta_minutes * _US_PER_MINUTE))
+        for index, (start, end) in enumerate(plan):
+            add('shift', list(plan[:index]) + [(start + delta, end + delta)]
+                + list(plan[index + 1:]))
+
+    # resize: move one block boundary (duration change).
+    for delta_minutes in config.resize_minutes:
+        delta = int(round(delta_minutes * _US_PER_MINUTE))
+        for index, (start, end) in enumerate(plan):
+            add('resize', list(plan[:index]) + [(start, end + delta)]
+                + list(plan[index + 1:]))
+            add('resize', list(plan[:index]) + [(start + delta, end)]
+                + list(plan[index + 1:]))
+
+    # split_merge.
+    for index, (start, end) in enumerate(plan):
+        duration = end - start
+        for gap_minutes in config.split_gap_minutes:
+            gap = int(round(gap_minutes * _US_PER_MINUTE))
+            if duration - gap < 2 * _MIN_BLOCK_US:
+                continue
+            first_duration = (duration - gap) // 2
+            first = (start, start + first_duration)
+            second = (start + first_duration + gap, end)
+            candidate = list(plan[:index]) + [first, second] + list(plan[index + 1:])
+            if len(candidate) <= config.max_blocks:
+                add('split_merge', candidate)
+    merge_gap = int(round(config.merge_gap_minutes * _US_PER_MINUTE))
+    for index in range(len(plan) - 1):
+        start, end = plan[index]
+        next_start, next_end = plan[index + 1]
+        if next_start - end <= merge_gap:
+            candidate = (list(plan[:index]) + [(start, next_end)]
+                         + list(plan[index + 2:]))
+            add('split_merge', candidate)
+
+    # insert_delete: insert deterministic gaps/blocks, then delete one block.
+    gaps = _subtract_spans(free_spans, plan)
+    busy_starts = {int(start) for start, _end in
+                   list(kernel.duty_us) + list(kernel.fixed_us)}
+    buffer_us = int(round(config.post_nap_buffer_minutes * _US_PER_MINUTE))
+    preferred_hour = kernel.profile.get('preferred_sleep_start_hour')
+    sleep_need = kernel.profile.get('sleep_need_hours')
+    if not isinstance(preferred_hour, (int, float)) or isinstance(preferred_hour, bool):
+        preferred_hour = None
+    if not isinstance(sleep_need, (int, float)) or isinstance(sleep_need, bool):
+        sleep_need = 8.0
+    zone = ZoneInfo(kernel.home_timezone)
+    for gap_start, gap_end in gaps:
+        gap_length = gap_end - gap_start
+        # Controlled-rest naps at gap start and just before the next fixed
+        # duty/commitment (respecting the 15 min post-nap inertia buffer).
+        for nap_minutes in config.nap_minutes:
+            nap_us = int(round(nap_minutes * _US_PER_MINUTE))
+            if nap_us > gap_length:
+                continue
+            add('insert_delete', list(plan) + [(gap_start, gap_start + nap_us)])
+            next_busy = int(gap_end) in busy_starts
+            latest_end = gap_end - (buffer_us if next_busy else 0)
+            if latest_end - nap_us >= gap_start:
+                add('insert_delete',
+                    list(plan) + [(latest_end - nap_us, latest_end)])
+        # Main sleep insertion, anchored at the local preferred sleep hour
+        # when it fits, otherwise at the gap start; clipped to the gap end.
+        desired_us = int(round(float(sleep_need) * _US_PER_HOUR))
+        if gap_length < 2 * _US_PER_HOUR:
+            continue
+        if preferred_hour is not None:
+            gap_start_local = (kernel.t0 + timedelta(microseconds=gap_start)).astimezone(zone)
+            local = datetime(gap_start_local.year, gap_start_local.month,
+                             gap_start_local.day, int(preferred_hour) % 24, 0,
+                             tzinfo=zone)
+            if local < gap_start_local:
+                local += timedelta(days=1)
+            anchored = _relative_us(local, kernel.t0)
+            if gap_start <= anchored and anchored + _MIN_BLOCK_US <= gap_end:
+                end = min(anchored + desired_us, gap_end)
+                add('insert_delete', list(plan) + [(anchored, end)])
+        if gap_start + _MIN_BLOCK_US <= gap_end:
+            end = min(gap_start + desired_us, gap_end)
+            add('insert_delete', list(plan) + [(gap_start, end)])
+    for index in range(len(plan)):
+        candidate = list(plan[:index]) + list(plan[index + 1:])
+        if candidate:
+            add('insert_delete', candidate)
+
+    order = ('shift', 'resize', 'insert_delete', 'split_merge')
+    neighbors: list[tuple[str, tuple[tuple[int, int], ...]]] = []
+    max_length = max((len(by_operator[name]) for name in order), default=0)
+    for position in range(max_length):
+        for operator in order:
+            group = by_operator[operator]
+            if position < len(group):
+                neighbors.append((operator, group[position]))
+    return neighbors
+
+
+def _interleave(per_parent: Sequence[Sequence[tuple[str, tuple[tuple[int, int], ...]]]]
+                ) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
+    result = []
+    max_length = max((len(items) for items in per_parent), default=0)
+    for position in range(max_length):
+        for items in per_parent:
+            if position < len(items):
+                result.append(items[position])
+    return result
+
+
+def _select_parents(pool: Mapping[tuple[tuple[int, int], ...], _EvaluationRecord],
+                    expanded: set[tuple[tuple[int, int], ...]],
+                    limit: int) -> list[_EvaluationRecord]:
+    candidates = sorted(
+        (record for signature, record in pool.items()
+         if signature not in expanded and record.gate_passed),
+        key=lambda record: record.signature)
+    if not candidates:
+        return []
+    objectives = [record.objective for record in candidates]
+    normalized = min_max_normalize(objectives)
+    chosen: list[_EvaluationRecord] = []
+
+    def choose(index: int):
+        record = candidates[index]
+        if record not in chosen:
+            chosen.append(record)
+
+    for dimension in range(_OBJECTIVE_DIMENSIONS):
+        remaining = tuple(other for other in range(_OBJECTIVE_DIMENSIONS)
+                          if other != dimension)
+        best = min(range(len(candidates)),
+                   key=lambda index: (
+                       -objectives[index][dimension],
+                       tuple(-objectives[index][other] for other in remaining),
+                       candidates[index].signature))
+        choose(best)
+        if len(chosen) >= limit:
+            return chosen
+    knee = min(range(len(candidates)),
+               key=lambda index: (utopia_distance(normalized[index]),
+                                  tuple(-value for value in objectives[index]),
+                                  candidates[index].signature))
+    choose(knee)
+    for index in range(len(candidates)):
+        if len(chosen) >= limit:
+            break
+        choose(index)
+    return chosen[:limit]
+
+
+_POLICY_KEYS = ('balanced', 'waking_first', 'exceedance_first',
+                'recovery_first', 'cpd_first')
+
+
+def _select_policy_picks(frontier: Sequence[EventCandidate]
+                         ) -> dict[str, EventCandidate | None]:
+    """Deterministic named picks over the oriented 4D frontier.
+
+    Mirrors ``app.planner.pareto.select_policy_picks``: ``balanced``
+    minimizes the Euclidean distance to ``(1, 1, 1, 1)`` in min-max normalized
+    space; dimension extremes break ties by the remaining oriented dimensions
+    in fixed order and then the canonical plan signature.
+    """
+    picks: dict[str, EventCandidate | None] = {key: None for key in _POLICY_KEYS}
+    if not frontier:
+        return picks
+    ordered = sorted(frontier, key=lambda candidate: candidate.signature)
+    objectives = [candidate.objective for candidate in ordered]
+    normalized = min_max_normalize(objectives)
+    distances = [utopia_distance(row) for row in normalized]
+    balanced = min(range(len(ordered)),
+                   key=lambda index: (distances[index],)
+                   + tuple(-value for value in objectives[index])
+                   + (ordered[index].signature,))
+    picks['balanced'] = ordered[balanced]
+    for key, dimension in (('waking_first', 0), ('exceedance_first', 1),
+                           ('recovery_first', 2), ('cpd_first', 3)):
+        remaining = tuple(other for other in range(_OBJECTIVE_DIMENSIONS)
+                          if other != dimension)
+        best = min(range(len(ordered)),
+                   key=lambda index: (
+                       -objectives[index][dimension],
+                       tuple(-objectives[index][other] for other in remaining),
+                       ordered[index].signature))
+        picks[key] = ordered[best]
+    return picks
+
+
+def run_event_search(
+    kernel: FastKernel,
+    *,
+    initial_blocks: Sequence[Sequence[Mapping]] = (),
+    config: EventSearchConfig | None = None,
+) -> EventSearchResult:
+    """Run one deterministic, evaluation-budgeted event search on ``kernel``."""
+    config = config or EventSearchConfig()
+    started = time.perf_counter()
+    free_spans = _free_spans(kernel)
+    timezone_name = kernel.profile.get('home_timezone', 'UTC')
+    archive = ParetoArchive()
+    evaluated: dict[tuple[tuple[int, int], ...], _EvaluationRecord] = {}
+    valid_pool: dict[tuple[tuple[int, int], ...], _EvaluationRecord] = {}
+    operator_evaluations = {'shift': 0, 'resize': 0,
+                             'insert_delete': 0, 'split_merge': 0}
+    operator_valid = {'shift': 0, 'resize': 0,
+                       'insert_delete': 0, 'split_merge': 0}
+
+    def evaluate(plan: tuple[tuple[int, int], ...], source: str
+                 ) -> _EvaluationRecord | None:
+        if plan in evaluated:
+            return evaluated[plan]
+        if len(evaluated) >= config.max_evaluations:
+            return None
+        plan = tuple(sorted(plan))
+        blocks = _blocks_from_plan(plan, kernel.t0, timezone_name)
+        try:
+            evaluation = kernel.evaluate(blocks)
+        except ValueError as exc:
+            record = _EvaluationRecord(
+                signature=plan, gate_passed=False,
+                failure_codes=(f'invalid_plan: {exc}',), metrics=None,
+                blocks=blocks, source=source)
+        else:
+            metrics = None
+            codes: tuple[str, ...] = ()
+            if evaluation.gate_passed:
+                metrics = EventSearchMetrics(
+                    w_eff=float(evaluation.w_eff),
+                    exceedance_hours=float(evaluation.supra_exceedance_hours),
+                    reserve_score_end=float(evaluation.reserve_score[-1]),
+                    cpd_mean_hours=float(evaluation.mean_cpd_hours),
+                )
+            else:
+                codes = tuple(sorted({
+                    code for block_codes in evaluation.block_failure_codes
+                    for code in block_codes
+                }))
+            record = _EvaluationRecord(
+                signature=plan, gate_passed=bool(evaluation.gate_passed),
+                failure_codes=codes, metrics=metrics, blocks=blocks,
+                source=source)
+        evaluated[plan] = record
+        if record.gate_passed and record.metrics is not None:
+            archive.add(EventCandidate(
+                plan=plan, blocks=record.blocks, metrics=record.metrics,
+                source=source))
+            valid_pool[plan] = record
+            if source in operator_valid:
+                operator_valid[source] += 1
+        if source in operator_evaluations:
+            operator_evaluations[source] += 1
+        return record
+
+    seeds = _initial_seeds(kernel, initial_blocks)
+    seed_evaluated = 0
+    for name, plan in seeds:
+        if plan in evaluated:
+            continue
+        if plan and _is_valid_plan(plan, free_spans, kernel.horizon_us,
+                                   config.max_blocks):
+            if evaluate(plan, name) is not None:
+                seed_evaluated += 1
+        if len(evaluated) >= config.max_evaluations:
+            break
+
+    expanded: set[tuple[tuple[int, int], ...]] = set()
+    while len(evaluated) < config.max_evaluations:
+        parents = _select_parents(valid_pool, expanded, config.parents_per_round)
+        if not parents:
+            break
+        per_parent = []
+        for parent in parents:
+            expanded.add(parent.signature)
+            per_parent.append(_operator_neighbors(parent.signature, free_spans,
+                                                  kernel, config))
+        proposals = _interleave(per_parent)
+        progressed = False
+        for operator, plan in proposals:
+            if len(evaluated) >= config.max_evaluations:
+                break
+            if plan in evaluated:
+                continue
+            progressed = True
+            evaluate(plan, operator)
+        if not progressed:
+            continue
+
+    frontier = archive.frontier()
+    policy_picks = _select_policy_picks(frontier)
+    return EventSearchResult(
+        frontier=frontier,
+        balanced=policy_picks['balanced'],
+        policy_picks=policy_picks,
+        evaluations=len(evaluated),
+        gate_passing_evaluations=sum(1 for record in evaluated.values()
+                                     if record.gate_passed),
+        failed_evaluations=sum(1 for record in evaluated.values()
+                               if not record.gate_passed),
+        elapsed_seconds=time.perf_counter() - started,
+        seed_count=seed_evaluated,
+        operator_evaluations=operator_evaluations,
+        operator_valid=operator_valid,
+        max_evaluations=config.max_evaluations,
+    )
