@@ -36,7 +36,9 @@ from app.contracts.time import dt, stamp
 from app.evaluation.constants import NAP_MAX_HOURS
 
 from .fast_kernel import FastKernel
-from .pareto import dominates, min_max_normalize, utopia_distance
+from .pareto import (EVENT_SEARCH_LEGACY_4D_POLICY, RawMetrics, dominates,
+                     min_max_normalize, project_raw_metrics, raw_metrics_to_dict,
+                     utopia_distance)
 
 __all__ = [
     'EventCandidate',
@@ -62,27 +64,35 @@ _SEED_TEMPLATES = (
 
 
 @dataclass(frozen=True)
-class EventSearchMetrics:
-    """The four Layer 2 outcome dimensions used by the Pareto archive."""
+class EventSearchMetrics(RawMetrics):
+    """Full fast-kernel metrics plus the legacy 4D archive orientation.
 
-    w_eff: float
-    exceedance_hours: float
-    reserve_score_end: float
-    cpd_mean_hours: float
+    The legacy ``objective`` tuple ``(w_eff, -exceedance_hours,
+    reserve_score_end, -cpd_mean_hours)`` is kept unchanged for existing
+    archive/search contracts. The remaining ``RawMetrics`` fields retain the
+    individual severe-fatigue exceedance/AUC, endpoint reserve/d_bar, habit
+    deviation, flexible commitment overlap and per-day CPD components so the
+    pipeline can project them under either policy and re-evaluate the valid
+    pool authoritatively.
+    """
 
     @property
     def objective(self) -> tuple[float, float, float, float]:
-        """All dimensions oriented so higher is better (``rooster_eval``)."""
-        return (float(self.w_eff), -float(self.exceedance_hours),
-                float(self.reserve_score_end), -float(self.cpd_mean_hours))
+        """Legacy 4D event-search orientation (higher is better)."""
+        return project_raw_metrics(self, EVENT_SEARCH_LEGACY_4D_POLICY)
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             'w_eff': self.w_eff,
             'supra_exceedance_hours': self.exceedance_hours,
             'reserve_score_end': self.reserve_score_end,
             'cpd_mean_hours': self.cpd_mean_hours,
         }
+        extended = raw_metrics_to_dict(self)
+        for key, value in extended.items():
+            if key not in payload:
+                payload[key] = value
+        return payload
 
 
 @dataclass(frozen=True)
@@ -160,6 +170,11 @@ class EventSearchResult:
     operator_evaluations: dict[str, int]
     operator_valid: dict[str, int]
     max_evaluations: int
+    #: Every gate-passing candidate (signature, source, full fast-kernel metrics)
+    #: in canonical signature order, independent of the legacy 4D frontier.
+    valid_pool: tuple[EventCandidate, ...] = ()
+    #: Count of deterministic free windows scanned by the search.
+    free_window_count: int = 0
 
 
 class ParetoArchive:
@@ -588,6 +603,19 @@ def run_event_search(
                     exceedance_hours=float(evaluation.supra_exceedance_hours),
                     reserve_score_end=float(evaluation.reserve_score[-1]),
                     cpd_mean_hours=float(evaluation.mean_cpd_hours),
+                    habit_deviation_hours=float(evaluation.habit_deviation_hours),
+                    flexible_commitment_overlap_hours=float(
+                        evaluation.flexible_commitment_overlap_hours),
+                    supra_auc_ms_hours=float(evaluation.supra_auc_ms_hours),
+                    d_bar_end=float(evaluation.d_bar_end),
+                    non_duty_awake_hours=float(evaluation.non_duty_awake_hours),
+                    max_cpd_hours=float(evaluation.max_cpd_hours),
+                    cpd_x_hours=tuple(float(value)
+                                      for value in evaluation.cpd_x_hours),
+                    cpd_y_hours=tuple(float(value)
+                                      for value in evaluation.cpd_y_hours),
+                    cpd_day_values_hours=tuple(float(value)
+                                               for value in evaluation.cpd_hours),
                 )
             else:
                 codes = tuple(sorted({
@@ -646,6 +674,12 @@ def run_event_search(
 
     frontier = archive.frontier()
     policy_picks = _select_policy_picks(frontier)
+    valid_candidates = tuple(sorted(
+        (EventCandidate(plan=record.signature, blocks=record.blocks,
+                        metrics=record.metrics, source=record.source)
+         for record in valid_pool.values()
+         if record.gate_passed and record.metrics is not None),
+        key=lambda candidate: candidate.signature))
     return EventSearchResult(
         frontier=frontier,
         balanced=policy_picks['balanced'],
@@ -660,4 +694,6 @@ def run_event_search(
         operator_evaluations=operator_evaluations,
         operator_valid=operator_valid,
         max_evaluations=config.max_evaluations,
+        valid_pool=valid_candidates,
+        free_window_count=len(free_spans),
     )

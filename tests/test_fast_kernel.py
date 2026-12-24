@@ -149,6 +149,8 @@ def test_baseline_metrics_trace_and_gate_align_with_official_evaluation(steady_c
         quality.local_daytime_coverage_fraction, abs=1e-9)
     assert fast.flexible_commitment_overlap_hours == pytest.approx(
         quality.flexible_commitment_overlap_hours, abs=1e-8)
+    assert fast.habit_deviation_hours == pytest.approx(
+        quality.habit_deviation_hours, abs=1e-8)
 
     # Recovery curve on the shared 15 min grid and endpoint state.
     official_d_bar = np.asarray(official.recovery_curve.d_bar, dtype=np.float64)

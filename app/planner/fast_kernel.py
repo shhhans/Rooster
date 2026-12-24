@@ -62,6 +62,7 @@ from app.evaluation.gate import (
     flexible_commitment_spans as _flexible_commitment_spans,
 )
 from app.evaluation.replay_context import ReplayContext, validate_horizon
+from app.evaluation.trajectory import habit_sleep_spans
 from app.evaluation.waking import local_daytime_spans as _local_daytime_spans
 from app.sleep_model.contracts import (
     compatibility_configuration,
@@ -341,7 +342,7 @@ class FastEvaluation:
         'pvt_mean_rt_ms', 'pvt_p95_rt_ms', 'pvt_max_rt_ms',
         'mean_reciprocal_rt_per_s', 'non_duty_awake_hours',
         'local_daytime_coverage_hours', 'local_daytime_coverage_fraction',
-        'flexible_commitment_overlap_hours',
+        'flexible_commitment_overlap_hours', 'habit_deviation_hours',
         'sample_starts_us', 'sample_ends_us', 'sample_rt_ms',
         'd_bar', 'reserve_score', 'd_bar_end', 'd_instant_end',
         'cpd_x_hours', 'cpd_y_hours', 'cpd_hours', 'mean_cpd_hours',
@@ -452,6 +453,10 @@ class FastKernel:
         self.flexible_us = self._events_to_spans(_flexible_commitment_spans(self.events))
         self.daytime_us = self._events_to_spans(
             _local_daytime_spans(self.t0, self.end, self.home_timezone, self.events))
+        habit_spans = habit_sleep_spans(
+            self.profile, self.home_timezone, self.t0, self.end)
+        self.habit_spans_us = _merge_intervals_us(
+            [(_to_us(a, self.t0), _to_us(b, self.t0)) for a, b in habit_spans])
         self.fixed_duty_and_commitment = self.duty_us + self.fixed_us
 
         markers = [dt(m['time_utc']) for m in self.norm_snapshot.get('task_markers', [])
@@ -1182,6 +1187,7 @@ class FastKernel:
         ev.local_daytime_coverage_hours = quality['local_daytime_coverage_hours']
         ev.local_daytime_coverage_fraction = quality['local_daytime_coverage_fraction']
         ev.flexible_commitment_overlap_hours = quality['flexible_commitment_overlap_hours']
+        ev.habit_deviation_hours = quality['habit_deviation_hours']
         ev.sample_starts_us = quality['sample_starts_us']
         ev.sample_ends_us = quality['sample_ends_us']
         ev.sample_rt_ms = quality['sample_rt_ms']
@@ -1300,8 +1306,17 @@ class FastKernel:
         return passed, criteria, failure_codes, sol_list, natural_list, planned_list, tracks
 
     # -- waking quality ------------------------------------------------------
+    def _habit_deviation_hours(self, sleep_spans):
+        if not self.habit_spans_us:
+            return 0.0
+        sleep_hours = sum((b - a) for a, b in sleep_spans) / 1_000_000.0 / 3600.0
+        habit_hours = sum((b - a) for a, b in self.habit_spans_us) / 1_000_000.0 / 3600.0
+        shared = _overlap_hours_between(sleep_spans, self.habit_spans_us)
+        return max(0.0, sleep_hours + habit_hours - 2.0 * shared)
+
     def _evaluate_waking_quality(self, raw_spans, traj, trace_times_us, phase_c, h_c):
         sleep_spans = _merge_intervals_us(raw_spans)
+        habit_deviation = self._habit_deviation_hours(sleep_spans)
         busy = _merge_intervals_us(self.duty_us + sleep_spans)
         awake = _subtract_intervals_us([(0, self.horizon_us)], busy)
         # Lattice pieces anchored at t0.
@@ -1332,6 +1347,7 @@ class FastKernel:
                 'local_daytime_coverage_fraction': None,
                 'flexible_commitment_overlap_hours': _overlap_hours_between(
                     sleep_spans, _merge_intervals_us(self.flexible_us)),
+                'habit_deviation_hours': habit_deviation,
                 'sample_starts_us': ps, 'sample_ends_us': pe,
                 'sample_rt_ms': np.empty(0, dtype=np.float64),
             }
@@ -1401,6 +1417,7 @@ class FastKernel:
             'local_daytime_coverage_fraction': (covered_daytime / daytime_hours
                                                 if daytime_hours > 0 else None),
             'flexible_commitment_overlap_hours': flexible_overlap,
+            'habit_deviation_hours': habit_deviation,
             'sample_starts_us': ps,
             'sample_ends_us': pe,
             'sample_rt_ms': rt,
