@@ -57,11 +57,11 @@ def _annotate_ump(trace, observed_sleep, profile, config, melatonin_shifts=None)
     every circadian evaluation (alertness, SOL) consumes the combined phase.
     On top of the UMP fields, the opt-in ``enable_sleep_inertia`` flag
     (default off, McCauley et al. 2024) replays the dynamic sleep-inertia state
-    ``h(t)`` along the same rows: awake decay ``dh/dt = -nu*h``, sleep
-    evolution ``dh/dt = -nu[(1 + gamma*xi_h)h - gamma(p - p_f)]`` with the
-    left-edge row's UMP alertness as ``p`` (ms), and per-row
-    ``ump_sleep_inertia_h`` (ms, PVT millisecond scale) /
-    ``ump_RT_eff_ms = P + xi_h*h`` (ms). ``h(t)`` is seeded at ``0.0`` at the
+    ``h(t)`` along the same rows: awake decay ``dh/dt = -nu*h`` and sleep
+    evolution Eq (7)+(9) ``dh/dt = -nu*(h - gamma*max(0, p_tilde - p_f))``
+    with the left-edge row's base UMP alertness ``p_tilde`` (ms, without
+    inertia), plus per-row ``ump_sleep_inertia_h`` (ms, PVT millisecond scale)
+    / ``ump_RT_eff_ms = P + xi_h*h`` (ms). ``h(t)`` is seeded at ``0.0`` at the
     first trace row (observed sleep history before the window is not replayed
     into ``h``; documented limitation). Flag-off rows carry no extra fields and
     are byte-identical to the pre-overlay model.

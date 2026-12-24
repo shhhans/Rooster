@@ -309,6 +309,7 @@ from .ump import (  # noqa: E402  (deliberate contract re-exports)
     MODE_BPRIME,
     MODE_PAPER,
     NOMINAL_CBTMIN_LOCAL_HOUR,
+    P_RESTED_MIN_MS,
     SLEEP_DEBT_FLOOR,
     UMP_KERNEL_LABEL_PREFIX,
     UMP_PARAMETERS,
