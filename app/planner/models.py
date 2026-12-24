@@ -5,23 +5,39 @@ from typing import Any, Dict, List, Optional, Tuple
 
 @dataclass(frozen=True)
 class PlannerMetrics:
-    """The four objective dimensions extracted from one Layer 2 report.
+    """The four legacy objective dimensions plus retained raw Layer 2 metrics.
 
-    Directions: ``off_duty_waking_quality`` (``W_eff``), ``reserve_score``
-    (endpoint **ReserveScore** of the causal **Slow-Debt Recovery Curve**)
-    and ``habit_commitment_alignment`` (negative **Habit** deviation minus
-    flexible **Commitment** overlap) are maximized; ``cpd_mean_hours``
-    (internal-phase **Composite Phase Deviation**) is minimized.
+    Legacy 4D (ADR-0005) objective directions: ``off_duty_waking_quality``
+    (``W_eff``), ``reserve_score`` (endpoint **ReserveScore** of the causal
+    **Slow-Debt Recovery Curve**) and ``habit_commitment_alignment`` (negative
+    **Habit** deviation minus flexible **Commitment** overlap) are maximized;
+    ``cpd_mean_hours`` (internal-phase **Composite Phase Deviation**) is
+    minimized.
+
+    Extended raw metrics keep the individual Layer 2 components available
+    for the explicit 3D policy (``supra_exceedance_hours`` in hours of severe
+    fatigue above 340 ms, endpoint ``reserve_score`` and ``W_eff``) without
+    redefining any legacy field.
     """
 
     off_duty_waking_quality: float
     reserve_score: float
     cpd_mean_hours: float
     habit_commitment_alignment: float
+    supra_exceedance_hours: float = 0.0
+    habit_deviation_hours: float = 0.0
+    flexible_commitment_overlap_hours: float = 0.0
+    supra_auc_ms_hours: float = 0.0
+    d_bar_end: float = 0.0
+    non_duty_awake_hours: float = 0.0
+    max_cpd_hours: float = 0.0
+    cpd_x_hours: Tuple[float, ...] = ()
+    cpd_y_hours: Tuple[float, ...] = ()
+    cpd_day_values_hours: Tuple[float, ...] = ()
 
     @property
     def objective_vector(self) -> Tuple[float, float, float, float]:
-        """All four dimensions oriented so higher is better."""
+        """Legacy four dimensions oriented so higher is better."""
         return (self.off_duty_waking_quality, self.reserve_score,
                 -self.cpd_mean_hours, self.habit_commitment_alignment)
 
@@ -50,7 +66,7 @@ class PlannerCandidate:
     blocks: Tuple[Dict[str, Any], ...]
     report: Any
     metrics: PlannerMetrics
-    normalized_metrics: Tuple[float, float, float, float]
+    normalized_metrics: Tuple[float, ...]
     utopia_distance: float
     source: str
 
@@ -65,12 +81,21 @@ class PlannerCandidate:
 
 @dataclass(frozen=True)
 class PlannerPolicyPicks:
-    """Named policy points on the Pareto frontier."""
+    """Named policy points on the Pareto frontier.
+
+    Legacy 4D picks (``waking_first`` / ``recovery_first`` / ``habit_aligned``)
+    are populated only under the legacy policy. The explicit 3D policy
+    populates the three deterministic lifestyle picks (``more_daytime`` /
+    ``less_fatigue`` / ``reserve_first``) alongside its own ``balanced`` knee.
+    """
 
     balanced: Optional[PlannerCandidate]
     waking_first: Optional[PlannerCandidate]
     recovery_first: Optional[PlannerCandidate]
     habit_aligned: Optional[PlannerCandidate]
+    more_daytime: Optional[PlannerCandidate] = None
+    less_fatigue: Optional[PlannerCandidate] = None
+    reserve_first: Optional[PlannerCandidate] = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +134,11 @@ class PlannerResult:
     habit_aligned: Optional[PlannerCandidate]
     stats: PlannerStats
     metadata: Dict[str, Any] = field(default_factory=dict)
+    more_daytime: Optional[PlannerCandidate] = None
+    less_fatigue: Optional[PlannerCandidate] = None
+    reserve_first: Optional[PlannerCandidate] = None
+    #: Optional experimental ordered-tolerance picks on the explicit 3D frontier.
+    tolerance_picks: Dict[str, Optional[PlannerCandidate]] = field(default_factory=dict)
 
     @property
     def frontier(self) -> Tuple[PlannerCandidate, ...]:
@@ -121,6 +151,9 @@ class PlannerResult:
             waking_first=self.waking_first,
             recovery_first=self.recovery_first,
             habit_aligned=self.habit_aligned,
+            more_daytime=self.more_daytime,
+            less_fatigue=self.less_fatigue,
+            reserve_first=self.reserve_first,
         )
 
     @property

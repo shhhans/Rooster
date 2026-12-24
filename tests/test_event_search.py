@@ -252,6 +252,35 @@ def test_budget_is_a_hard_cap_and_never_exceeded(search_run):
     assert result.policy_picks['balanced'] is result.balanced
 
 
+def test_valid_pool_exposes_full_fast_metrics_and_canonical_records(search_run):
+    first = search_run['first']
+    kernel = search_run['kernel']
+    pool = first.valid_pool
+    assert pool
+    assert len(pool) == first.gate_passing_evaluations
+    assert [candidate.plan for candidate in pool] == sorted(
+        candidate.plan for candidate in pool)
+    assert len({candidate.plan for candidate in pool}) == len(pool)
+    for candidate in pool:
+        assert candidate.source
+        metrics = candidate.metrics
+        assert metrics.habit_deviation_hours >= 0.0
+        assert metrics.flexible_commitment_overlap_hours >= 0.0
+        assert metrics.supra_auc_ms_hours >= 0.0
+        assert metrics.d_bar_end == pytest.approx(metrics.d_bar_end)
+        assert metrics.non_duty_awake_hours >= 0.0
+        assert len(metrics.cpd_x_hours) == len(metrics.cpd_y_hours) \
+            == len(metrics.cpd_day_values_hours)
+        fresh = kernel.evaluate([dict(block) for block in candidate.blocks])
+        assert fresh.gate_passed is True
+        assert metrics.habit_deviation_hours == pytest.approx(
+            fresh.habit_deviation_hours, abs=1e-12)
+        assert metrics.flexible_commitment_overlap_hours == pytest.approx(
+            fresh.flexible_commitment_overlap_hours, abs=1e-12)
+        assert metrics.cpd_x_hours == pytest.approx(
+            tuple(float(value) for value in fresh.cpd_x_hours), abs=1e-12)
+
+
 @pytest.mark.parametrize('kwargs', [
     {'max_evaluations': 0},
     {'parents_per_round': 0},

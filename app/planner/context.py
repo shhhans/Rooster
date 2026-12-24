@@ -368,15 +368,24 @@ class PlannerContext:
         day: date = start_day
         pieces: List[Tuple[datetime, datetime]] = []
         while day <= end_day:
-            bed_hour = int(bed)
-            bed_minute = int(round((bed - bed_hour) * 60.0))
-            wake_hour = int(wake)
-            wake_minute = int(round((wake - wake_hour) * 60.0))
-            bed_local = datetime.combine(day, time(hour=bed_hour, minute=bed_minute),
-                                         tzinfo=zone)
-            wake_day = day + timedelta(days=1) if wake <= bed else day
-            wake_local = datetime.combine(wake_day, time(hour=wake_hour,
-                                                         minute=wake_minute), tzinfo=zone)
+            # Round wall-clock hours to whole minutes before constructing the
+            # datetimes, carrying minute == 60 into the next hour/day (#72).
+            bed_total_minutes = int(round(bed * 60.0))
+            wake_total_minutes = int(round(wake * 60.0))
+            bed_day_offset, bed_minute_of_day = divmod(bed_total_minutes, 24 * 60)
+            wake_day_offset, wake_minute_of_day = divmod(wake_total_minutes, 24 * 60)
+            bed_hour, bed_minute = divmod(bed_minute_of_day, 60)
+            wake_hour, wake_minute = divmod(wake_minute_of_day, 60)
+            bed_local = datetime.combine(
+                day + timedelta(days=bed_day_offset),
+                time(hour=bed_hour, minute=bed_minute),
+                tzinfo=zone)
+            wake_local = datetime.combine(
+                day + timedelta(days=wake_day_offset),
+                time(hour=wake_hour, minute=wake_minute),
+                tzinfo=zone)
+            if wake_local <= bed_local:
+                wake_local += timedelta(days=1)
             pieces.append((bed_local.astimezone(UTC), wake_local.astimezone(UTC)))
             day += timedelta(days=1)
         return tuple(merge_intervals(pieces))
