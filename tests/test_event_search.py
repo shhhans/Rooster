@@ -257,10 +257,15 @@ def test_budget_is_a_hard_cap_and_never_exceeded(search_run):
     {'parents_per_round': 0},
     {'max_blocks': 0},
     {'merge_gap_minutes': -1.0},
+    {'post_nap_buffer_minutes': -1.0},
 ])
 def test_event_search_config_rejects_invalid_bounds(kwargs):
     with pytest.raises(ValueError):
         EventSearchConfig(**kwargs)
+
+
+def test_event_search_defaults_to_zero_sleep_buffer():
+    assert EventSearchConfig().post_nap_buffer_minutes == 0.0
 
 
 def test_preferred_sleep_hour_rounding_to_midnight_does_not_crash_search():

@@ -26,6 +26,8 @@ document the boundary honestly (fake and real agree on ``passed`` and on
 ``duty_overlap`` attribution; the extra physiological codes are exactly the
 declared out-of-scope set).
 """
+from copy import deepcopy
+from datetime import timedelta
 import pytest
 
 from rooster_eval.ablation.fixtures import load_scenario
@@ -38,8 +40,7 @@ from tests.helpers.fake_physics import (FAKE_GATE_CODES, fake_evaluate_sleep_pla
 SCENARIO_A = 'eva-a-lhr-outbound-20261112T1300Z'
 
 PHYSIOLOGICAL_CODES = frozenset({'sol_above_hard_gate', 'sol_eq18_min_duration',
-                                 'eq17_planned_exceeds_spontaneous',
-                                 'sleep_efficiency_below_85'})
+                                 'eq17_planned_exceeds_spontaneous'})
 
 
 def _record_failure(report):
@@ -50,28 +51,25 @@ def _record_failure(report):
                                           for reason in report.validity_gate.failure_reasons})
 
 
-def _duty_overlap_sample(scenario):
-    """Mock-provider valid plan with one block extended into its duty span.
+def _duty_overlap_snapshot(scenario, blocks):
+    """Add a Duty inside the first gate-valid mock block's interval.
 
-    ``mock_valid_blocks`` clips the habitual nights to the free spans; block
-    ``mock-1`` ends exactly at the second duty span's start, so extending its
-    end by 30 minutes creates a pure geometric ``duty_overlap`` failure while
-    the sleep onset (and therefore every physiological criterion) is
-    unchanged.
+    The block's onset (and therefore its physiological criteria) is unchanged,
+    so extending the Timeline with an overlapping Duty isolates the pure
+    geometric ``duty_overlap`` failure for real/fake parity.
     """
-    from datetime import timedelta
     from app.contracts.time import dt, stamp
-    duty_starts = sorted(dt(duty['start_utc']) for duty in scenario.duties)
-    blocks = [dict(block) for block in mock_blocks(scenario, 'vanilla_llm', 0, 0)]
-    extended = False
-    for block in blocks:
-        end = dt(block['end_utc'])
-        if any(end <= duty_start <= end + timedelta(minutes=30) for duty_start in duty_starts):
-            block['end_utc'] = stamp(end + timedelta(minutes=30))
-            extended = True
-            break
-    assert extended, 'fixture no longer exposes a block ending at a duty start'
-    return blocks
+    snapshot = scenario.planner_snapshot()
+    block = blocks[0]
+    start = dt(block['start_utc'])
+    end = dt(block['end_utc'])
+    midpoint = start + (end - start) / 2
+    snapshot['events'].append({
+        'id': 'parity-duty-overlap', 'kind': 'duty', 'timezone': 'UTC',
+        'start_utc': stamp(midpoint - timedelta(minutes=30)),
+        'end_utc': stamp(midpoint + timedelta(minutes=30)),
+    })
+    return snapshot
 
 
 def test_parity_lock_on_mock_provider_sample_classes():
@@ -80,16 +78,19 @@ def test_parity_lock_on_mock_provider_sample_classes():
     horizon = scenario.horizon_hours
 
     valid = mock_blocks(scenario, 'vanilla_llm', 0, 0)
-    duty_overlap = _duty_overlap_sample(scenario)
+    duty_overlap = [dict(block) for block in valid]
+    duty_overlap_snapshot = _duty_overlap_snapshot(scenario, valid)
     alternate = mock_blocks(scenario, 'vanilla_llm', 2, 0)
-    cases = [('valid (mock sample 0)', valid),
-             ('duty_overlap failure', duty_overlap),
-             ('alternate valid (mock sample 2)', alternate)]
+    cases = [('valid (mock sample 0)', valid, snapshot),
+             ('duty_overlap failure', duty_overlap, duty_overlap_snapshot),
+             ('alternate valid (mock sample 2)', alternate, snapshot)]
 
-    for name, blocks in cases:
-        real = real_evaluate_sleep_plan(snapshot, blocks, reference_time_utc=scenario.reference_time_utc,
+    for name, blocks, case_snapshot in cases:
+        real = real_evaluate_sleep_plan(case_snapshot, blocks,
+                                        reference_time_utc=scenario.reference_time_utc,
                                         horizon_hours=horizon)
-        fake = fake_evaluate_sleep_plan(snapshot, blocks, reference_time_utc=scenario.reference_time_utc,
+        fake = fake_evaluate_sleep_plan(case_snapshot, blocks,
+                                        reference_time_utc=scenario.reference_time_utc,
                                         horizon_hours=horizon)
         real_verdict = _record_failure(real)
         fake_verdict = _record_failure(fake)
@@ -98,7 +99,7 @@ def test_parity_lock_on_mock_provider_sample_classes():
     # Loud precondition: the constructed duty-overlap class must fail the REAL
     # gate through exactly the geometric code the fake models -- if the fixture
     # or the gate drifts, this fails before any silent parity weakening.
-    real = real_evaluate_sleep_plan(snapshot, duty_overlap,
+    real = real_evaluate_sleep_plan(duty_overlap_snapshot, duty_overlap,
                                     reference_time_utc=scenario.reference_time_utc,
                                     horizon_hours=horizon)
     real_codes = sorted({reason.code for reason in real.validity_gate.failure_reasons})

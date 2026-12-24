@@ -52,21 +52,22 @@ physiological search beats passive scheduling on the same scenario.
 ### 3. Three deterministic stages
 
 **Stage 1 — physics-pruned progressive beam search.** From
-`[reference_time_utc, reference_time_utc + horizon_hours]` subtract **Duty**
-(`duty` and `flight` events) and fixed **Commitment**s (locked commitments,
-locked by default) to obtain chronological free windows. Inside each free
-window, scan onsets on a 15–30 min grid using Layer 1 `advance_ump` along the
-waking branch, predict SOL with the Eq 2 latency equation, and admit only
-onsets with `SOL <= 30 min` that sit on the Eq 3 long-sleep side
-(`spontaneous duration > 6 h`, or open-ended when Eq 3 finds no termination
-within its 18 h search window). Every onset's `delta_phi` (and therefore SOL
-and Eq 3 duration) is read from the real Layer 1 trajectory of the candidate
-prefix's already-placed sleep blocks via the public `api.compute` facade,
-never from an all-awake reference trace; prefix phase tracks are cached and
-addressed by real row timestamps so multi-day sleep-gated darkness is
-reflected before each later onset. Feasible planned durations respect Eq 17,
-Eq 18, the NSF 85% adult sleep-efficiency bound (SOL deducted once), the
-main-sleep track (`> 40 min`), and the containing free window. Each window
+`[reference_time_utc, reference_time_utc + horizon_hours]` subtract
+work-adjacent non-sleepable **Duty** (`duty`, `flight` and `commute` events)
+and fixed **Commitment**s (locked commitments, locked by default) to obtain
+chronological free windows. Inside each free window, scan onsets on a 15–30 min
+grid using Layer 1 `advance_ump` along the waking branch, predict SOL with the
+Eq 2 latency equation, and admit only onsets with `SOL <= 30 min` that sit on
+the Eq 3 long-sleep side (`spontaneous duration > 6 h`, or open-ended when Eq 3
+finds no termination within its 18 h search window). Every onset's `delta_phi`
+(and therefore SOL and Eq 3 duration) is read from the real Layer 1 trajectory
+of the candidate prefix's already-placed sleep blocks via the public
+`api.compute` facade, never from an all-awake reference trace; prefix phase
+tracks are cached and addressed by real row timestamps so multi-day
+sleep-gated darkness is reflected before each later onset. Feasible planned
+durations respect the single-track Layer 2 physical rules (Eq 17 cap, Eq 18
+minimum; no 40 min hard track split, no 85% SE admission, 0 min post-wake
+sleep hard buffer) and the containing free window. Each window
 expands deterministic place/skip branches; prefixes are deduplicated and
 pruned with Pareto fronts over a three-dimensional local physiological proxy
 (recovery, alertness, **Habit** alignment), retaining dimension extremes and
@@ -85,27 +86,23 @@ latest observed sleep end / wake start at or before the reference time,
 falling back to the reference time only when no such history exists) and the
 window leads into an early/overnight **Duty** (home-local start in
 21:00–09:00), and (b) tight inter-**Duty** gaps with no feasible main-sleep
-placement that are still long enough to hold a 30–40 min nap plus the 15 min
-post-wake inertia buffer (this gap trigger carries no wakefulness
-precondition). Every candidate nap satisfies the Layer 2 strategic-nap track
-rules (`<= 40 min`, SOL hard gate, Eq 18 — so its operative SOL bound is
-`< 15 min` for a sub-hour nap — and the 15 min inertia buffer before
-**Duty** / fixed **Commitment**s). In addition, per Issue #59's acceptance
-criterion, the planner applies a **stricter planner-side admission
-constraint** requiring the modeled NSF 85% sleep efficiency (SOL deducted
-once) for every generated **Strategic Nap**; this is deliberately stricter
-than the Layer 2 strategic-nap track, which does not gate on Eq 17 / sleep
-efficiency and could accept additional naps. The anti-fragmentation rule
-allows at most one **Strategic Nap** between consecutive main-sleep blocks
-(and before the first / after the last main sleep).
+placement that are long enough to hold a 30–40 min nap (this gap trigger
+carries no wakefulness precondition). Every candidate nap satisfies the
+single-track Layer 2 Sleep Block rules (`<= 40 min` action role, SOL hard
+gate, Eq 18 — so its operative SOL bound is `< 15 min` for a sub-hour nap —
+Eq 17, and 0 min post-wake sleep hard buffer before **Duty** / flight /
+commute / fixed **Commitment**s). The former planner-only 85% SE admission is
+removed to keep Stage 1/2 feasibility aligned with the authoritative gate.
+The anti-fragmentation rule allows at most one **Strategic Nap** between
+consecutive main-sleep blocks (and before the first / after the last main
+sleep).
 
 **Stage 2 — deterministic local boundary refinement.** For the top K Stage 1
 terminal candidates, try one- and two-round coordinate shifts of block start
 and end boundaries by `±15 min` and `±30 min`. **Strategic Nap** blocks use
 the same `±15`/`±30 min` shifts as whole-block translations within the
-30–40 min controlled-rest band, with the role-aware Layer 1 validity screen
-(SOL, Eq 18, inertia buffer, plus the planner-side Issue #59 efficiency
-admission constraint). A move is retained only if the
+30–40 min controlled-rest band, with the role-aware single-track Layer 1
+validity screen (SOL, Eq 18, Eq 17, zero buffer). A move is retained only if the
 block stays inside its own free window, blocks remain non-overlapping, the
 plan stays inside the horizon, the cheap Layer 1 validity screen still holds
 using the moved block's phase-correct prior-prefix trajectory, and the plan

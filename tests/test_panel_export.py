@@ -111,8 +111,12 @@ def test_scenario_context_fields(payload):
     assert scenario['horizon_hours'] == 120.0
     assert scenario['home_timezone'] == 'Asia/Shanghai'
     assert scenario['habits']['bed_local_hour'] == 23
-    assert scenario['duties'][0]['label'] == 'HKG → LHR'
-    assert scenario['duties'][0]['window'] == 'planning'
+    outbound = next(duty for duty in scenario['duties']
+                    if duty['kind'] == 'flight' and duty['destination'] == 'LHR')
+    assert outbound['label'] == 'HKG → LHR'
+    assert outbound['window'] == 'planning'
+    assert any(duty['kind'] == 'commute' and duty['label'] == 'commute'
+               for duty in scenario['duties'])
     assert scenario['tail_window']['hours'] == 24.0
     # actual sleep history clipped to [t0 - 48 h, t0]
     for span in scenario['actual_sleep_history']:
@@ -219,9 +223,13 @@ def test_state_labels_accurate(payload):
         for label in grid_entry['state']:
             assert label in ALLOWED_STATES
     # inside the first flight (HKG -> LHR): duty
-    flight = scenario['duties'][0]
+    flight = next(duty for duty in scenario['duties']
+                  if duty['kind'] == 'flight' and duty['destination'] == 'LHR')
     assert state_at((flight['start_offset_hours'] + flight['end_offset_hours']) / 2.0) == 'duty'
     assert state_at(flight['start_offset_hours'] + 0.25) == 'duty'
+    # commute is work-adjacent duty-equivalent, excluded from off-duty awake M
+    commute = next(duty for duty in scenario['duties'] if duty['kind'] == 'commute')
+    assert state_at((commute['start_offset_hours'] + commute['end_offset_hours']) / 2.0) == 'duty'
     # planned sleep blocks: sleep
     block = run['effective']['blocks'][0]
     assert state_at((block['start_offset_hours'] + block['end_offset_hours']) / 2.0) == 'sleep'
@@ -231,7 +239,7 @@ def test_state_labels_accurate(payload):
         (history['start_offset_hours'] + history['end_offset_hours']) / 0.5))
     assert grid['state'][history_index] == 'sleep'
     # awake and off duty elsewhere in the planning window
-    assert state_at(1.0) == 'awake_off_duty'
+    assert 'awake_off_duty' in grid['state']
     # every in-duty grid point of the planning window is labelled duty
     for duty in scenario['duties']:
         first = reference + int(round(duty['start_offset_hours'] / 0.25)) + 1

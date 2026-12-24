@@ -57,19 +57,21 @@ EQ18_MIN_PLAN_HOURS = 1.0
 #: one-decimal A_sd = 211.6 ms (7.990 h versus 8 h).
 EQ17_ROUNDING_TOLERANCE_HOURS = 1.0 / 60.0
 
-#: Adult sleep-efficiency lower bound, Ohayon et al. 2017 NSF consensus
-#: (SE = TST/TIB >= 85%). Layer 2 deducts SOL at most once:
-#: ``realized_sleep = max(0, min(planned - SOL, spontaneous_duration))``.
+#: Adult sleep-efficiency diagnostic reference, Ohayon et al. 2017 NSF
+#: consensus (SE = TST/TIB >= 85%). Single-track Layer 2 deducts SOL at most
+#: once: ``realized_sleep = max(0, min(planned - SOL, spontaneous_duration))``.
+#: The value is reported through ``sleep_efficiency`` as a pure diagnostic and
+#: is never a hard gate rejection.
 SLEEP_EFFICIENCY_MIN = 0.85
 
-#: NASA controlled-rest / strategic-nap opportunity bound: planned cockpit
-#: rest <= 40 min (Rosekind et al. 1994, NASA TM-108839; Rosekind et al.
-#: 1995, J Sleep Res 4(S2):62-66; average obtained sleep 26 min).
+#: Diagnostics-only duration split (NASA controlled-rest bound): reported as
+#: ``BlockDiagnostics.track`` and never used as a hard gate split.
 NAP_MAX_HOURS = 40.0 / 60.0
 
-#: Post-wake sleep-inertia buffer before Duty / fixed Commitments (minutes):
-#: the operational 15 min wake-and-brief transition that accompanies the
-#: NASA 40 min controlled-rest bound (Rosekind et al. 1994/1995).
+#: Legacy diagnostics-only post-wake buffer (minutes). The single-track gate
+#: enforces 0 min sleep hard buffer; remember-wake inertia is Layer 1's
+#: continuous McCauley dynamics and pre-duty preparation/commute is a fixed
+#: Commitment on the Timeline.
 INERTIA_BUFFER_HOURS = 15.0 / 60.0
 
 # ---------------------------------------------------------------------------
@@ -142,10 +144,11 @@ WARMUP_REQUIREMENT_HOURS = 24.0
 W_LOCAL_DAY_START_HOUR = 7.0
 W_LOCAL_DAY_END_HOUR = 23.0
 
-#: Event kinds treated as immovable Duty for the hard constraints and the
-#: non-duty awake set. Flights are duty elements (the legacy scheduling
-#: policy treats them identically).
-DUTY_EVENT_KINDS = ('duty', 'flight')
+#: Event kinds treated as immovable work-adjacent non-sleepable time for the
+#: hard constraints and the non-duty awake set M. Flights are duty elements
+#: (the legacy scheduling policy treats them identically); ``commute`` is the
+#: work-adjacent travel block and is excluded from M exactly like Duty.
+DUTY_EVENT_KINDS = ('duty', 'flight', 'commute')
 
 #: Observed-wake event kinds subtracted from the habit prior when the
 #: history replay mask is built (an explicit waking report corrects the

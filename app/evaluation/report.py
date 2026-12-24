@@ -29,16 +29,17 @@ class ValidityGate:
     ``criteria`` booleans (all must hold for ``passed``):
 
     - ``hard_constraints``: zero overlap between candidate sleep blocks and
-      Duty / fixed Commitments (block-block overlap is rejected as input);
+      work-adjacent non-sleepable spans (Duty / flight / commute) plus fixed
+      Commitments (block-block overlap is rejected as input);
     - ``sol_hard_gate``: every block's predicted SOL <= 30 min (Ohayon 2017);
     - ``sol_eq18_min_duration``: zsab144 Eq 18 (SOL >= 15 min requires
       planned >= 1.0 h);
-    - ``main_sleep_eq17_spontaneous``: main-sleep blocks satisfy zsab144
-      Eq 17 (planned <= spontaneous duration plus one minute rounding tolerance);
-    - ``main_sleep_sleep_efficiency``: main-sleep blocks reach NSF adult
-      SE >= 85% with SOL deducted at most once;
-    - ``nap_inertia_buffer``: strategic naps keep the 15 min post-wake
-      inertia buffer before Duty / fixed Commitments (NASA Rosekind).
+    - ``main_sleep_eq17_spontaneous``: every Sleep Block satisfies zsab144
+      Eq 17 (planned <= spontaneous duration plus one minute rounding
+      tolerance); the legacy criterion key is retained for schema stability;
+    - ``main_sleep_sleep_efficiency`` / ``nap_inertia_buffer``: retained as
+      always-true diagnostic compatibility keys (single-track gate no longer
+      rejects on SE >= 85% or a 15 min post-wake sleep buffer).
     """
 
     passed: bool
@@ -54,12 +55,13 @@ class ValidityGate:
 class BlockDiagnostics:
     """Per-block physiological diagnostics for a closed repair loop.
 
-    ``track`` is duration-based: ``strategic_nap`` for planned windows of
-    at most 40 min (NASA controlled rest), ``main_sleep`` otherwise. A
-    strategic nap is never judged by the main-sleep Eq 17 / SE duration
-    rules nor by the short-nap cliff side (``cliff_margin`` is None there).
-    ``sleep_efficiency`` deducts SOL at most once:
-    ``realized_sleep_hours == max(0, min(planned - SOL, spontaneous))``.
+    ``track`` is duration-based diagnostics only: ``strategic_nap`` for
+    planned windows of at most 40 min (NASA controlled rest), ``main_sleep``
+    otherwise. ``cliff_margin`` remains ``None`` on the short-nap diagnostic
+    side. ``sleep_efficiency`` deducts SOL at most once:
+    ``realized_sleep_hours == max(0, min(planned - SOL, spontaneous))``, and
+    both ``sleep_efficiency`` and ``inertia_buffer_ok`` are pure diagnostic
+    fields, never single-track gate failures.
     """
 
     block_id: str

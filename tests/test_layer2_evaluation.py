@@ -264,11 +264,12 @@ def test_excessive_daytime_sleeping_reduces_w_eff_and_fails_gate():
     assert report.waking_quality.w_eff < habit.waking_quality.w_eff
     assert report.waking_quality.local_daytime_coverage_fraction \
         < habit.waking_quality.local_daytime_coverage_fraction
-    # The 4 h afternoon blocks cannot be filled by natural sleep: SE and
-    # Eq 17 fail while the plan-level gate rejects the whole candidate.
+    # Eq 17 still rejects the plan, while sleep efficiency is a pure
+    # diagnostic (single-track gate no longer hard-rejects on SE >= 85%).
     assert report.validity_gate.passed is False
     assert 'eq17_planned_exceeds_spontaneous' in failure_codes(report)
-    assert 'sleep_efficiency_below_85' in failure_codes(report)
+    assert 'sleep_efficiency_below_85' not in failure_codes(report)
+    assert report.validity_gate.criteria['main_sleep_sleep_efficiency'] is True
     # The first afternoon block (least accumulated wake) cannot be filled by
     # natural sleep; later blocks accumulate debt and may fill themselves.
     assert report.per_block_diagnostics[0].unfilled_plan_hours > 0.0
@@ -296,6 +297,32 @@ def test_hard_overlap_with_fixed_commitment_fails():
                                  reference_time_utc=iso(T0), horizon_hours=48.0)
     assert report.validity_gate.criteria['hard_constraints'] is False
     assert 'fixed_commitment_overlap' in failure_codes(report)
+
+
+def test_hard_overlap_with_commute_fails_and_commute_excluded_from_M():
+    commute = {'id': 'commute-1', 'kind': 'commute',
+               'start_utc': iso(T0 + timedelta(hours=16)),
+               'end_utc': iso(T0 + timedelta(hours=24)), 'timezone': 'UTC'}
+    overlap_report = evaluate_sleep_plan(
+        habit_snapshot(extra_events=[commute]), night_blocks(count=1),
+        reference_time_utc=iso(T0), horizon_hours=48.0)
+    assert overlap_report.validity_gate.criteria['hard_constraints'] is False
+    assert 'duty_overlap' in failure_codes(overlap_report)
+
+    day_commute = {'id': 'commute-day', 'kind': 'commute',
+                   'start_utc': iso(T0 + timedelta(hours=1)),
+                   'end_utc': iso(T0 + timedelta(hours=3)),
+                   'timezone': 'UTC'}
+    without = evaluate_sleep_plan(habit_snapshot(), [], reference_time_utc=iso(T0),
+                                  horizon_hours=48.0)
+    with_commute = evaluate_sleep_plan(habit_snapshot(extra_events=[day_commute]), [],
+                                       reference_time_utc=iso(T0), horizon_hours=48.0)
+    assert (without.waking_quality.non_duty_awake_hours
+            - with_commute.waking_quality.non_duty_awake_hours) == pytest.approx(2.0)
+    assert with_commute.waking_quality.w_eff < without.waking_quality.w_eff
+    for sample in with_commute.waking_quality.awake_rt_samples:
+        start, end = dt(sample.start_utc), dt(sample.end_utc)
+        assert not (start < T0 + timedelta(hours=3) and end > T0 + timedelta(hours=1))
 
 
 def test_flexible_commitment_never_fails_hard_constraints():
@@ -336,7 +363,11 @@ def test_eq18_requires_one_hour_plan_when_sol_is_resisted():
     block = report.per_block_diagnostics[0]
     assert block.track == 'strategic_nap'
     assert 15.0 <= block.sol_minutes <= 30.0
-    assert failure_codes(report) == ['sol_eq18_min_duration']
+    # Eq 18 fires for the sub-hour high-latency onset; the single-track Eq 17
+    # also applies to every block (natural spontaneous duration < 0.5 h here).
+    assert 'sol_eq18_min_duration' in failure_codes(report)
+    assert set(failure_codes(report)) <= {'sol_eq18_min_duration',
+                                          'eq17_planned_exceeds_spontaneous'}
 
 
 def test_valid_strategic_nap_passes_without_false_rejection():
@@ -382,9 +413,9 @@ def test_pre_dawn_strategic_nap_with_duty_passes():
     assert report.validity_gate.passed is True
 
 
-def test_nap_inertia_buffer_violation_fails():
-    """A 40 min nap ending 10 min before duty breaches the NASA 15 min
-    post-wake inertia buffer and fails exactly that criterion."""
+def test_nap_ending_just_before_duty_passes_with_zero_hard_buffer():
+    """Single-track gate enforces 0 min sleep hard buffer: a 40 min nap ending
+    10 min before duty passes, while the legacy buffer diagnostic reports False."""
     t0 = datetime(2027, 4, 6, 0, 0, tzinfo=UTC)
     events = [{'id': f'sleep-{i}', 'kind': 'sleep_actual', 'source': 'synthetic_observation',
                'start_utc': iso(datetime(2027, 4, 4 - i, 23, 0, tzinfo=UTC)),
@@ -403,8 +434,43 @@ def test_nap_inertia_buffer_violation_fails():
     block = report.per_block_diagnostics[0]
     assert block.track == 'strategic_nap'
     assert block.inertia_buffer_ok is False
-    assert failure_codes(report) == ['nap_inertia_buffer_violation']
-    assert report.validity_gate.criteria['nap_inertia_buffer'] is False
+    assert block.passed is True
+    assert failure_codes(report) == []
+    assert report.validity_gate.passed is True
+    assert report.validity_gate.criteria['nap_inertia_buffer'] is True
+
+
+def test_short_main_sleep_fragment_passes_with_zero_hard_buffer():
+    """A 1.4 h main-sleep fragment ending 10 min before duty passes the
+    single-track gate: no 15 min post-wake hard buffer and no SE rejection."""
+    t0 = T0
+    duty = {'id': 'duty-after-fragment', 'kind': 'duty',
+            'start_utc': iso(t0 + timedelta(hours=13, minutes=30)),
+            'end_utc': iso(t0 + timedelta(hours=17)), 'timezone': 'UTC'}
+    block = {'id': 'fragment', 'start_utc': iso(t0 + timedelta(hours=12)),
+             'end_utc': iso(t0 + timedelta(hours=13.4))}
+    report = evaluate_sleep_plan(habit_snapshot(extra_events=[duty]), [block],
+                                 reference_time_utc=iso(t0), horizon_hours=48.0)
+    diag = report.per_block_diagnostics[0]
+    assert diag.track == 'main_sleep'
+    assert diag.inertia_buffer_ok is False
+    assert report.validity_gate.passed is True
+    assert failure_codes(report) == []
+
+
+def test_short_main_sleep_fragment_eq17_fails_on_all_blocks():
+    """Eq 17 applies to every block on the single-track gate, even <= 40 min."""
+    recovery = [{'id': 'rec-sleep', 'kind': 'sleep_actual', 'source': 'synthetic_observation',
+                 'start_utc': iso(T0 - timedelta(hours=12)), 'end_utc': iso(T0),
+                 'timezone': 'UTC'}]
+    block = {'id': 'too-long-nap', 'start_utc': iso(T0 + timedelta(hours=6)),
+             'end_utc': iso(T0 + timedelta(hours=6.65))}
+    report = evaluate_sleep_plan(habit_snapshot(extra_events=recovery), [block],
+                                 reference_time_utc=iso(T0), horizon_hours=48.0)
+    diag = report.per_block_diagnostics[0]
+    assert diag.track == 'strategic_nap'
+    assert diag.planned_hours > diag.spontaneous_duration_hours
+    assert 'eq17_planned_exceeds_spontaneous' in failure_codes(report)
 
 
 def test_eq17_planned_exceeding_spontaneous_fails_main_sleep():
@@ -435,9 +501,9 @@ def test_eq17_rounding_tolerance_boundary():
         assert report.validity_gate.criteria['main_sleep_eq17_spontaneous'] is expected
 
 
-def test_sleep_efficiency_boundary_deducts_sol_exactly_once():
-    """A 1.4 h main sleep at 19:00 fails the efficiency criterion while
-    spontaneous duration is not binding, with SOL deducted exactly once."""
+def test_sleep_efficiency_diagnostic_deducts_sol_exactly_once():
+    """A 1.4 h main sleep at 19:00 passes the single-track gate even though
+    the pure sleep-efficiency diagnostic is below 85%, with SOL deducted once."""
     report = evaluate_sleep_plan(habit_snapshot(),
                                  [{'id': 'main', 'start_utc': iso(T0 + timedelta(hours=12)),
                                    'end_utc': iso(T0 + timedelta(hours=13.4))}],
@@ -451,7 +517,9 @@ def test_sleep_efficiency_boundary_deducts_sol_exactly_once():
     assert block.realized_sleep_hours == pytest.approx(realized, abs=1e-9)
     assert block.sleep_efficiency == pytest.approx(realized / block.planned_hours, abs=1e-9)
     assert block.sleep_efficiency < 0.85
-    assert failure_codes(report) == ['sleep_efficiency_below_85']
+    assert report.validity_gate.passed is True
+    assert failure_codes(report) == []
+    assert report.validity_gate.criteria['main_sleep_sleep_efficiency'] is True
 
 
 def test_input_validation_rejects_invalid_candidates():
@@ -733,26 +801,32 @@ def _fragmented_sleep_blocks(t0=T0, count=3):
              'role': 'main', 'timezone': 'UTC'} for i in range(count)]
 
 
-def test_sleep_inertia_flag_off_is_identical_to_default():
+def test_sleep_inertia_default_on_and_explicit_off_switch():
     blocks = _fragmented_sleep_blocks()
     args = (habit_snapshot(), blocks)
     kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': 72.0}
     default = evaluate_sleep_plan(*args, **kwargs)
-    explicit = evaluate_sleep_plan(*args, enable_sleep_inertia=False, **kwargs)
-    configured = evaluate_sleep_plan(
+    explicit_on = evaluate_sleep_plan(*args, enable_sleep_inertia=True, **kwargs)
+    configured_on = evaluate_sleep_plan(
+        *args, physiology_config={'enable_sleep_inertia': True}, **kwargs)
+    explicit_off = evaluate_sleep_plan(*args, enable_sleep_inertia=False, **kwargs)
+    configured_off = evaluate_sleep_plan(
         *args, physiology_config={'enable_sleep_inertia': False}, **kwargs)
-    assert explicit == default
-    assert configured == default
+    assert default == explicit_on == configured_on
+    assert explicit_off == configured_off
+    assert explicit_off != default
     with pytest.raises(ValueError, match='enable_sleep_inertia must be boolean'):
         evaluate_sleep_plan(*args, enable_sleep_inertia='yes', **kwargs)
+    with pytest.raises(ValueError, match='enable_sleep_inertia must be boolean'):
+        evaluate_sleep_plan(*args, physiology_config={'enable_sleep_inertia': 'yes'}, **kwargs)
 
 
 def test_sleep_inertia_overlay_penalizes_fragmented_waking_quality():
     blocks = _fragmented_sleep_blocks()
     args = (habit_snapshot(), blocks)
     kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': 72.0}
-    baseline = evaluate_sleep_plan(*args, **kwargs)
-    enabled = evaluate_sleep_plan(*args, enable_sleep_inertia=True, **kwargs)
+    baseline = evaluate_sleep_plan(*args, enable_sleep_inertia=False, **kwargs)
+    enabled = evaluate_sleep_plan(*args, **kwargs)
     configured = evaluate_sleep_plan(
         *args, physiology_config={'enable_sleep_inertia': True}, **kwargs)
     assert configured == enabled
@@ -780,8 +854,8 @@ def test_rested_habitual_schedule_has_no_ghost_inertia_exceedance():
     blocks = night_blocks()
     args = (habit_snapshot(), blocks)
     kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': HORIZON}
-    baseline = evaluate_sleep_plan(*args, **kwargs)
-    enabled = evaluate_sleep_plan(*args, enable_sleep_inertia=True, **kwargs)
+    baseline = evaluate_sleep_plan(*args, enable_sleep_inertia=False, **kwargs)
+    enabled = evaluate_sleep_plan(*args, **kwargs)
     base_quality = baseline.waking_quality
     enabled_quality = enabled.waking_quality
     # Eq (7)+(9) with p_f calibrated to the rested-cycle minimum leaves no
@@ -801,8 +875,8 @@ def test_reserve_score_is_strictly_independent_of_sleep_inertia():
     blocks = _fragmented_sleep_blocks()
     args = (habit_snapshot(), blocks)
     kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': 72.0}
-    baseline = evaluate_sleep_plan(*args, **kwargs)
-    enabled = evaluate_sleep_plan(*args, enable_sleep_inertia=True, **kwargs)
+    baseline = evaluate_sleep_plan(*args, enable_sleep_inertia=False, **kwargs)
+    enabled = evaluate_sleep_plan(*args, **kwargs)
     assert enabled.recovery_curve == baseline.recovery_curve
     assert enabled.recovery_curve.reserve_score == baseline.recovery_curve.reserve_score
     assert enabled.recovery_curve.d_bar_end == baseline.recovery_curve.d_bar_end

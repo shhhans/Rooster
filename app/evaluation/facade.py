@@ -61,7 +61,7 @@ def _sleep_inertia_track(result):
 def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
                         horizon_hours=120.0, grid_step_hours=GRID_STEP_HOURS,
                         physiology_config=None, realized_sensitivity=False,
-                        enable_sleep_inertia=False):
+                        enable_sleep_inertia=True):
     """Evaluate a candidate sleep plan on a Timeline snapshot (Layer 2).
 
     Consumes the candidate ``sleep_blocks`` together with the snapshot's
@@ -69,10 +69,10 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
     (``MODE_BPRIME``) and returns a :class:`SleepPlanReport` with:
 
     - ``validity_gate``: overall verdict + per-criterion flags + structured
-      failure reasons (zero hard-constraint overlap; SOL 30 min hard gate /
-      15 min optimal band; zsab144 Eq 18; main-sleep Eq 17 and NSF SE >= 85%
-      with SOL deducted at most once; strategic-nap track with the NASA
-      15 min inertia buffer);
+      failure reasons (single-track physical feasibility: zero hard-constraint
+      overlap against Duty / flight / commute / fixed Commitments; SOL 30 min
+      hard gate / 15 min optimal band; zsab144 Eq 18; Eq 17 for every Sleep
+      Block);
     - ``per_block_diagnostics``: per-block track, SOL, spontaneous duration,
       realized sleep / efficiency, unfilled-plan and truncation gaps,
       continuous ``cliff_margin`` for main sleeps (``None`` for strategic
@@ -95,13 +95,13 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
     phase track used for delta_phi, CPD and RT. Slow-debt replay uses the
     locked MODE_BPRIME UMP constants independently of this configuration.
 
-    ``enable_sleep_inertia`` (default ``False``; also honored through
-    ``physiology_config={'enable_sleep_inertia': True}``) opts into Layer 1's
+    ``enable_sleep_inertia`` (default ``True``) runs Layer 1's calibrated
     McCauley et al. (2024) dynamic sleep-inertia overlay: waking-quality RT
     samples become ``RT_eff = P + xi_h * h(t)``, lowering ``w_eff`` and raising
-    the supra-340 ms exceedance/AUC after fragmented sleep. ``ReserveScore``
-    stays strictly independent (slow-debt state only); flag-off output is
-    identical to the default evaluator.
+    the supra-340 ms exceedance/AUC after fragmented sleep. Pass ``False``
+    explicitly (or ``physiology_config={'enable_sleep_inertia': False}``) to
+    disable it. ``ReserveScore`` stays strictly independent (slow-debt state
+    only).
 
     - ``reference_time_utc`` (t0) must not precede the snapshot's knowledge
       cutoff; when it is later, the in-between gap follows the habit-prior
@@ -116,6 +116,16 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
     """
     if not isinstance(enable_sleep_inertia, bool):
         raise ValueError('enable_sleep_inertia must be boolean')
+    effective_config = physiology_config
+    if isinstance(physiology_config, dict) and 'enable_sleep_inertia' in physiology_config:
+        configured = physiology_config['enable_sleep_inertia']
+        if not isinstance(configured, bool):
+            raise ValueError('enable_sleep_inertia must be boolean')
+        if configured is False or enable_sleep_inertia is False:
+            enable_sleep_inertia = False
+            if configured is True:
+                effective_config = {key: value for key, value in physiology_config.items()
+                                    if key != 'enable_sleep_inertia'}
     if not isinstance(timeline_snapshot, dict):
         raise TypeError('timeline_snapshot must be a snapshot dict')
     if 'now_utc' not in timeline_snapshot:
@@ -131,7 +141,7 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
 
     core = api.compute(deepcopy(timeline_snapshot), deepcopy(blocks),
                        start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
-                       config=physiology_config, enable_sleep_inertia=enable_sleep_inertia)
+                       config=effective_config, enable_sleep_inertia=enable_sleep_inertia)
     snapshot = core['normalized']['snapshot']
     profile = snapshot['profile']
     home_timezone = profile.get('home_timezone', 'UTC')
@@ -172,7 +182,7 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
             current = replay_context.trajectory(realized_blocks)
             phase_core = api.compute(deepcopy(timeline_snapshot), deepcopy(realized_blocks),
                                      start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
-                                     config=physiology_config,
+                                     config=effective_config,
                                      enable_sleep_inertia=enable_sleep_inertia)
             phase = PhaseTrack(phase_core['trace'])
             clock = local_clock_hours(start, home_timezone=home_timezone)
@@ -198,7 +208,7 @@ def evaluate_sleep_plan(timeline_snapshot, sleep_blocks, *, reference_time_utc,
                 realized_end_utc=stamp(actual_end) if amount > 0 else None))
         realized_core = api.compute(deepcopy(timeline_snapshot), deepcopy(realized_blocks),
                                     start_utc=stamp(t0), end_utc=stamp(t_end), mode='forecast',
-                                    config=physiology_config,
+                                    config=effective_config,
                                     enable_sleep_inertia=enable_sleep_inertia)
         realized_phase = PhaseTrack(realized_core['trace'])
         realized_trajectory = replay_context.trajectory(realized_blocks)

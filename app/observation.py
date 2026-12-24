@@ -6,6 +6,8 @@ from app.contracts.time import dt, local_instant, stamp
 
 TRACKS = ('duty', 'activity', 'environment', 'intake', 'location')
 KINDS = {
+    # Commute is a work-adjacent non-sleepable duty-track span (same semantics
+    # as Duty for Layer 2/3 hard constraints and the off-duty awake set M).
     'duty': {'duty', 'flight', 'commute', 'preparation', 'protected_rest', 'commitment', 'crew_rest'},
     'activity': {'sleep_plan', 'sleep_actual', 'wake_actual', 'sleep', 'exercise', 'meal'},
     'environment': {'environment', 'light', 'sunglasses', 'temperature'},
@@ -37,7 +39,7 @@ def _event(item, track, zone, planned=False):
     if ending < beginning:
         raise ValueError('event end is before start: ' + str(item.get('id')))
     output = {'id': item.get('id') or item.get('event_id'), 'track': track,
-              'kind': item.get('kind', 'sleep_plan'),
+              'kind': item.get('kind') or item.get('title') or 'sleep_plan',
               **_times(beginning, ending if end else None, zone),
               'display_timezone': zone.key, 'event_timezone': item.get('timezone'),
               'role': item.get('role'),

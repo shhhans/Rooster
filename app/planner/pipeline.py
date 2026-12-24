@@ -60,6 +60,7 @@ def plan_sleep_schedules(
     refine_rounds: int = DEFAULT_REFINE_ROUNDS,
     max_evaluated_candidates: int = DEFAULT_MAX_EVALUATED_CANDIDATES,
     action_expanders: Sequence[WindowActionExpander] = (),
+    enable_sleep_inertia: bool = True,
 ) -> PlannerResult:
     """Plan main-sleep **Sleep Block**s and select Pareto policy points.
 
@@ -93,6 +94,10 @@ def plan_sleep_schedules(
     action_expanders:
         Extra Stage 1 window action expanders mounted alongside main sleep
         and the default joint causal **Strategic Nap** branch.
+    enable_sleep_inertia:
+        Whether Layer 2 verification enables the calibrated McCauley et al.
+        (2024) sleep-inertia overlay (default ``True``; pass ``False`` to
+        explicitly disable it).
     """
     if beam_width < 1:
         raise ValueError('beam_width must be at least 1')
@@ -102,6 +107,8 @@ def plan_sleep_schedules(
         raise ValueError('refine_rounds must be nonnegative')
     if max_evaluated_candidates < 1:
         raise ValueError('max_evaluated_candidates must be at least 1')
+    if not isinstance(enable_sleep_inertia, bool):
+        raise ValueError('enable_sleep_inertia must be boolean')
 
     context = PlannerContext(
         timeline_snapshot, reference_time_utc=reference_time_utc,
@@ -146,7 +153,8 @@ def plan_sleep_schedules(
             timeline_snapshot, [dict(block) for block in block_dicts],
             reference_time_utc=stamp_instant(context.reference_time),
             horizon_hours=context.horizon_hours,
-            physiology_config=physiology_config)
+            physiology_config=physiology_config,
+            enable_sleep_inertia=enable_sleep_inertia)
         if report.validity_gate.passed is not True:
             invalid += 1
             continue

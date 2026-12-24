@@ -14,14 +14,14 @@ Fidelity contract (locked by ``tests/test_fake_physics_parity.py``):
 
 - the fake ``evaluate_sleep_plan`` judges the gate's GEOMETRIC hard
   constraints exactly like the real Strict Validity Gate -- per sleep block
-  against duty spans, locked fixed commitments, and the strategic-nap
-  post-wake inertia buffer -- emitting the same failure codes
-  (``duty_overlap`` / ``fixed_commitment_overlap`` /
-  ``nap_inertia_buffer_violation``) and never hard-coding pass/fail by
-  sample index. The physiological criteria (SOL, Eq 17/18, sleep
-  efficiency) are NOT modeled: the fake reports them as satisfied, which
-  the parity test pins against the real gate on the mock provider's sample
-  classes (pass / duty_overlap failure / alternate pass);
+  against work-adjacent spans (Duty / flight / commute) and locked fixed
+  commitments -- emitting the same failure codes
+  (``duty_overlap`` / ``fixed_commitment_overlap``) and never hard-coding
+  pass/fail by sample index. The legacy 15 min inertia-buffer flag is a pure
+  diagnostic (single-track gate buffer is 0 min). The physiological criteria
+  (SOL, Eq 17/18, sleep efficiency) are NOT modeled: the fake reports them as
+  satisfied, which the parity test pins against the real gate on the mock
+  provider's sample classes (pass / duty_overlap failure / alternate pass);
 - the fake returns real ``SleepPlanReport`` / ``InstinctiveScheduleResult``
   dataclasses, so every consumer field (``validity_gate``,
   ``per_block_diagnostics``, ``waking_quality``, ``recovery_curve``,
@@ -60,7 +60,7 @@ EVALUATOR_KERNEL = 'fake-physics-evaluator-v1 (#36 mechanism tests)'
 #: Failure codes the fake gate models (pure geometry, identical to the real
 #: gate's hard-constraint codes). Physiological codes are declared out of
 #: scope and pinned by the parity test instead of emulated here.
-FAKE_GATE_CODES = ('duty_overlap', 'fixed_commitment_overlap', 'nap_inertia_buffer_violation')
+FAKE_GATE_CODES = ('duty_overlap', 'fixed_commitment_overlap')
 
 #: Constant metric stand-ins (mechanism tests never assert physical values;
 #: see Issue #36 A1). ``awake_rt_samples`` stays empty so pairwise
@@ -130,11 +130,12 @@ def _overlaps(span_a, span_b):
 def _fake_gate(blocks, events):
     """Geometric hard-constraint gate: the real gate's spatial rules only.
 
-    Per block: duty overlap and locked fixed-commitment overlap are hard
-    failures on both tracks; the 15 min post-wake inertia buffer is enforced
-    as a failure on the strategic-nap track (never on main sleep), matching
-    ``app/evaluation/gate.py``. Physiological criteria are reported as
-    satisfied -- the fake models zero SOL, so every duration rule passes.
+    Per block: Duty / flight / commute overlap and locked fixed-commitment
+    overlap are hard failures on every block; the legacy 15 min post-wake
+    buffer flag is a pure diagnostic (single-track gate enforces 0 min sleep
+    buffer), matching ``app/evaluation/gate.py``. Physiological criteria are
+    reported as satisfied -- the fake models zero SOL, so every duration rule
+    passes.
     """
     duty, fixed = _hard_spans(events)
     diagnostics = []
@@ -154,10 +155,6 @@ def _fake_gate(blocks, events):
                                            detail=f'overlaps fixed commitment {stamp(span[0])}..{stamp(span[1])}'))
         buffer_end = end + timedelta(hours=INERTIA_BUFFER_HOURS)
         inertia_ok = not any(_overlaps((end, buffer_end), span) for span in duty + fixed)
-        if track == 'strategic_nap' and not inertia_ok:
-            reasons.append(GateFailure(code='nap_inertia_buffer_violation', block_id=block.get('id'),
-                                       detail=f'post-wake {INERTIA_BUFFER_HOURS * 60:g} min inertia buffer '
-                                              f'reaches {stamp(buffer_end)} inside duty/fixed commitments'))
         diagnostics.append(BlockDiagnostics(
             block_id=str(block.get('id')), start_utc=stamp(start), end_utc=stamp(end),
             track=track, planned_hours=planned_hours, sol_minutes=0.0, sol_optimal=True,
@@ -173,7 +170,7 @@ def _fake_gate(blocks, events):
     criteria = {'hard_constraints': criterion('duty_overlap') and criterion('fixed_commitment_overlap'),
                 'sol_hard_gate': True, 'sol_eq18_min_duration': True,
                 'main_sleep_eq17_spontaneous': True, 'main_sleep_sleep_efficiency': True,
-                'nap_inertia_buffer': criterion('nap_inertia_buffer_violation')}
+                'nap_inertia_buffer': True}
     return ValidityGate(passed=all(criteria.values()), criteria=criteria,
                         failure_reasons=all_reasons), diagnostics
 
@@ -281,7 +278,7 @@ def _free_spans(t0, t_end, events):
 
 def fake_simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
                                        horizon_hours=120.0, sol_trigger_minutes=30.0,
-                                       seed=None):
+                                       seed=None, enable_sleep_inertia=True):
     """Deterministic ms-level stand-in for the Instinctive Sleeper simulation.
 
     Places 1-2 non-overlapping sleep blocks inside the window's free
@@ -347,7 +344,7 @@ def fake_plan_sleep_schedules(timeline_snapshot, *, reference_time_utc,
                               horizon_hours=120.0, physiology_config=None,
                               beam_width=6, scan_step_minutes=30.0, refine_top_k=3,
                               refine_rounds=2, max_evaluated_candidates=8,
-                              action_expanders=()):
+                              action_expanders=(), enable_sleep_inertia=True):
     """Deterministic ms-level stand-in for ``app.planner.plan_sleep_schedules``.
 
     Returns a real ``PlannerResult`` whose ``balanced`` pick is a pair of

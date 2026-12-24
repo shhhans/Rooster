@@ -115,7 +115,8 @@ class EventSearchConfig:
     parents_per_round: int = 2
     max_blocks: int = 8
     nap_minutes: tuple[float, ...] = (30.0, 40.0)
-    post_nap_buffer_minutes: float = 15.0
+    #: Single-track sleep buffer is 0 min; kept configurable for legacy callers.
+    post_nap_buffer_minutes: float = 0.0
 
     def __post_init__(self):
         if self.max_evaluations < 1:
@@ -126,6 +127,8 @@ class EventSearchConfig:
             raise ValueError('max_blocks must be at least 1')
         if self.merge_gap_minutes < 0:
             raise ValueError('merge_gap_minutes must be nonnegative')
+        if self.post_nap_buffer_minutes < 0:
+            raise ValueError('post_nap_buffer_minutes must be nonnegative')
 
 
 @dataclass(frozen=True)
@@ -223,6 +226,8 @@ def _subtract_spans(spans: Iterable[tuple[int, int]],
 
 
 def _free_spans(kernel: FastKernel) -> list[tuple[int, int]]:
+    # Work-adjacent Duty / flight / commute and locked fixed Commitments are
+    # non-sleepable hard spans.
     busy = list(kernel.duty_us) + list(kernel.fixed_us)
     return _subtract_spans([(0, kernel.horizon_us)], busy)
 
@@ -404,7 +409,7 @@ def _operator_neighbors(plan: tuple[tuple[int, int], ...],
     for gap_start, gap_end in gaps:
         gap_length = gap_end - gap_start
         # Controlled-rest naps at gap start and just before the next fixed
-        # duty/commitment (respecting the 15 min post-nap inertia buffer).
+        # duty/commitment (single-track sleep buffer is 0 min).
         for nap_minutes in config.nap_minutes:
             nap_us = int(round(nap_minutes * _US_PER_MINUTE))
             if nap_us > gap_length:

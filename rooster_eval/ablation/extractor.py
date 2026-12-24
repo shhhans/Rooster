@@ -24,6 +24,7 @@ Source of truth: the static backup ``.timeline_kens/evaluation-initial-2026-11.d
 
 Recent missing sleep history is synthesized by the deterministic baseline.
 """
+import copy
 import hashlib
 import json
 import sqlite3
@@ -288,6 +289,85 @@ def _fixture_for_anchor(anchor, profile, rows, db_sha256):
             synthetic_pre_t0_count=count,
             synthesized_from_utc=max(event['end_utc'] for event in real_history))
     return fixture
+
+
+def extract_commutes(db_path, *, expected_sha256=None, user_id='Eva'):
+    """Read active ``title='commute'`` schedule rows from a private backup.
+
+    Opens the source via a read-only SQLite URI, applies the same effective
+    event filter as scenario extraction and returns sorted schedule events
+    (``kind == 'commute'``) with full spans. Never mutates ``db_path``.
+    """
+    actual_sha256 = None
+    if expected_sha256 is not None:
+        raw = Path(db_path).read_bytes()
+        actual_sha256 = hashlib.sha256(raw).hexdigest()
+        if actual_sha256 != expected_sha256:
+            raise ValueError(
+                'source database SHA256 mismatch: expected '
+                f'{expected_sha256}, got {actual_sha256}; refusing to extract commute rows')
+    conn = open_read_only(db_path)
+    try:
+        if actual_sha256 is None:
+            actual_sha256 = hashlib.sha256(Path(db_path).read_bytes()).hexdigest()
+        rows = _effective_events(conn, user_id)
+    finally:
+        conn.close()
+    commutes = []
+    for row in rows:
+        if row['track'] == 'schedule' and row['title'] == 'commute':
+            event = _schedule_event(row)
+            if event is not None:
+                commutes.append(event)
+    return sorted(commutes, key=lambda event: (event['start_utc'], event['id']))
+
+
+def _commutes_in_window(commutes, window_start, window_end):
+    selected = []
+    for event in commutes:
+        if event.get('kind') != 'commute':
+            continue
+        start = _parse_instant(event['start_utc'])
+        end = _parse_instant(event['end_utc'])
+        if start < window_end and end > window_start:
+            selected.append(copy.deepcopy(event))
+    return selected
+
+
+def inject_commutes(fixture, commutes, *, source_sha256=None):
+    """Return a copy of ``fixture`` with commute rows injected by window.
+
+    Existing history (including synthesis) and duties are preserved; commute
+    events overlapping the 120 h planning window go into ``duties`` and those
+    overlapping the 24 h tail window go into ``tail_window.duties`` (a commute
+    crossing the horizon can appear in both, mirroring duty extraction). The
+    fixture fingerprint is recomputed.
+    """
+    updated = copy.deepcopy(fixture)
+    t0 = _parse_instant(updated['reference_time_utc'])
+    horizon_end = t0 + timedelta(hours=float(updated['horizon_hours']))
+    tail_start = horizon_end
+    tail_end = _parse_instant(updated['tail_window']['end_utc'])
+    existing_duties = {event['id']: event for event in updated.get('duties', [])}
+    for event in _commutes_in_window(commutes, t0, horizon_end):
+        existing_duties.setdefault(event['id'], event)
+    updated['duties'] = sorted(existing_duties.values(),
+                               key=lambda event: (event['start_utc'], event['id']))
+    tail = updated.setdefault('tail_window', {})
+    existing_tail = {event['id']: event for event in tail.get('duties', [])}
+    for event in _commutes_in_window(commutes, tail_start, tail_end):
+        existing_tail.setdefault(event['id'], event)
+    tail['duties'] = sorted(existing_tail.values(),
+                            key=lambda event: (event['start_utc'], event['id']))
+    provenance = updated.setdefault('provenance', {})
+    provenance['commute_event_count'] = sum(
+        1 for event in updated['duties'] if event.get('kind') == 'commute')
+    provenance['commute_tail_count'] = sum(
+        1 for event in tail['duties'] if event.get('kind') == 'commute')
+    if source_sha256 is not None:
+        provenance['commute_source_db_sha256'] = source_sha256
+    updated['fixture_sha256'] = fixture_fingerprint(updated)
+    return updated
 
 
 def extract_fixtures(db_path, *, output_dir, expected_sha256=DEFAULT_SOURCE_SHA256,

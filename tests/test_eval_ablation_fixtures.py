@@ -36,6 +36,59 @@ def test_route_families_cover_all_three_sequence_families(scenarios):
     assert moments == {'A', 'B', 'C', 'D', 'E', 'F'}
 
 
+def test_commutes_are_injected_into_matching_scenario_windows(scenarios):
+    by_id = {scenario.scenario_id: scenario for scenario in scenarios}
+
+    def commute_ids(events):
+        return [event['id'] for event in events if event['kind'] == 'commute']
+
+    expected_horizon = {
+        'eva-a-lhr-outbound-20261112T1300Z': {
+            '20a3f9ac-a702-4862-9dec-2ae33da1e44a',
+            'c3db5136-83a1-4503-9c68-f1ff48380736',
+            '544dfb80-d4ff-4eff-975d-2fc22a24a11e',
+            'b020d429-7c05-4c8b-8341-72bdd1fcce5e'},
+        'eva-b-lhr-return-prep-20261114T1200Z': {
+            '544dfb80-d4ff-4eff-975d-2fc22a24a11e',
+            'b020d429-7c05-4c8b-8341-72bdd1fcce5e',
+            '58a48255-63ee-488d-b84e-f07251b6c9fc',
+            '0c333d94-6300-4dab-908c-81d6e2f6d30a'},
+        'eva-c-syd-outbound-20261118T0400Z': {
+            '58a48255-63ee-488d-b84e-f07251b6c9fc',
+            '0c333d94-6300-4dab-908c-81d6e2f6d30a',
+            '7ea5b899-8b8c-48ac-8eca-85ddcbe4dcfa',
+            'a3fec59a-a747-43c7-8e95-4cd1ec4e4c02'},
+        'eva-d-syd-arrival-20261119T1100Z': {
+            '0c333d94-6300-4dab-908c-81d6e2f6d30a',
+            '7ea5b899-8b8c-48ac-8eca-85ddcbe4dcfa',
+            'a3fec59a-a747-43c7-8e95-4cd1ec4e4c02'},
+        'eva-e-syd-return-recovery-20261120T1200Z': {
+            'a3fec59a-a747-43c7-8e95-4cd1ec4e4c02'},
+        'eva-f-pek-short-turn-20261130T0500Z': {
+            'c659cdb5-f739-4b73-b4bc-6202678bb60a'},
+    }
+    for scenario_id, expected in expected_horizon.items():
+        scenario = by_id[scenario_id]
+        ids = commute_ids(scenario.duties)
+        assert set(ids) == expected, scenario_id
+        assert len(ids) == len(expected)
+        assert scenario.fixture['provenance']['commute_event_count'] == len(expected)
+        for event in scenario.duties:
+            if event['kind'] == 'commute':
+                assert event['source'] == 'system'
+                assert event['start_utc'].endswith('Z') and event['end_utc'].endswith('Z')
+    # Scenario B's 24 h tail carries the next day's commute and the crossing one.
+    tail_ids = commute_ids(by_id['eva-b-lhr-return-prep-20261114T1200Z'].tail_duties)
+    assert tail_ids == ['0c333d94-6300-4dab-908c-81d6e2f6d30a',
+                        '7ea5b899-8b8c-48ac-8eca-85ddcbe4dcfa']
+    # The archived history/source fingerprint stays the initial DB; commute
+    # archive provenance is recorded without rolling back synthetic history.
+    for scenario in scenarios:
+        assert scenario.fixture['source']['db_sha256'] == DEFAULT_SOURCE_SHA256
+        assert scenario.fixture['provenance']['commute_source_db_sha256'] == (
+            '8da1dd140ca17186244b7aa1f0ae0ac045b685fbd621ecb78937ef0d669a9efa')
+
+
 def test_visibility_contract_holds_for_every_committed_fixture(scenarios):
     for scenario in scenarios:
         t0 = datetime.fromisoformat(scenario.reference_time_utc.replace('Z', '+00:00'))
