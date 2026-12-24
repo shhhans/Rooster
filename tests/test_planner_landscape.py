@@ -1,0 +1,551 @@
+"""Contract and reprojection tests for the frozen SchedulingLandscape v1.
+
+Covers:
+
+- frozen contract validation (bands, attendance, reserved phase/change,
+  extra fields, non-finite/out-of-range values);
+- empty-landscape reproduction of the original raw 3D frontier and metrics;
+- raw-view invariance under arbitrary legal landscapes, including malicious
+  zero-density bands over difficult periods;
+- night Band(density_pct=200) across 23:00 overriding the default 0% outside
+  local 07:00-23:00, with zero-weight night fatigue still counted;
+- the 甲/乙 dinner counterexample where the raw frontier eliminates 乙 but the
+  intent view recovers and promotes 乙;
+- the empty ``F ∩ C`` diagnostic path with per-condition excess vectors and
+  mutually non-dominated relaxation suggestions.
+"""
+from copy import deepcopy
+
+import pytest
+
+from app.evaluation import simulate_instinctive_schedule
+from app.planner.event_search import EventSearchConfig, run_event_search
+from app.planner.fast_kernel import FastKernel
+from app.planner.landscape import (
+    Attendance,
+    Band,
+    CandidateObservation,
+    ChangeLimit,
+    GeometryEvent,
+    LandscapeGeometry,
+    PhaseAt,
+    SchedulingLandscape,
+    WakingSample,
+    geometry_from_kernel,
+    observation_from_report,
+    observations_from_event_search_pool,
+    reproject_dual_views,
+    validate_landscape,
+)
+from app.planner.pareto import NEW_3D_POLICY, extract_frontier
+
+from tests.helpers.scenario_fixtures import (
+    STEADY_DAY,
+    load_scenario_fixture,
+    planner_view,
+)
+
+
+HOUR_US = 3_600_000_000
+MINUTE_US = 60_000_000
+HORIZON_HOURS = 24
+HORIZON_US = HORIZON_HOURS * HOUR_US
+
+
+def _h(hours):
+    return int(round(hours * HOUR_US))
+
+
+def _m(minutes):
+    return int(round(minutes * MINUTE_US))
+
+
+def _geom(*, horizon_us=HORIZON_US, daytime=((_h(7), _h(23)),),
+          duty=(), fixed=(), events=(), snapshot_id='test-snapshot'):
+    return LandscapeGeometry(
+        horizon_us=horizon_us,
+        daytime_spans_us=tuple(daytime),
+        duty_spans_us=tuple(duty),
+        fixed_spans_us=tuple(fixed),
+        events=tuple(events),
+        snapshot_id=snapshot_id,
+    )
+
+
+def _obs(candidate_id, *, plan=((_h(1), _h(2)),), w_eff=5.0,
+         exceedance=0.0, reserve=85.0, samples=(), gate_passed=True):
+    return CandidateObservation(
+        candidate_id=candidate_id,
+        plan=tuple(plan),
+        gate_passed=gate_passed,
+        w_eff=w_eff,
+        exceedance_hours=exceedance,
+        reserve_score_end=reserve,
+        samples=tuple(samples),
+        source='test',
+    )
+
+
+@pytest.fixture(scope='module')
+def real_pool():
+    fixture = load_scenario_fixture(STEADY_DAY)
+    snapshot = planner_view(fixture)
+    t0 = snapshot['now_utc']
+    horizon = float(fixture['horizon_hours'])
+    instinctive = simulate_instinctive_schedule(
+        deepcopy(snapshot), reference_time_utc=t0, horizon_hours=horizon)
+    baseline = [dict(block) for block in instinctive.sleep_blocks]
+    kernel = FastKernel(
+        deepcopy(snapshot), reference_time_utc=t0, horizon_hours=horizon,
+        enable_sleep_inertia=True)
+    result = run_event_search(
+        kernel, initial_blocks=[baseline],
+        config=EventSearchConfig(max_evaluations=48))
+    assert result.valid_pool
+    geometry = geometry_from_kernel(kernel)
+    observations = observations_from_event_search_pool(
+        kernel, result.valid_pool)
+    return {
+        'snapshot': snapshot,
+        'kernel': kernel,
+        'result': result,
+        'geometry': geometry,
+        'observations': observations,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Frozen contract validation
+# ---------------------------------------------------------------------------
+def test_empty_landscape_reproduces_original_3d_frontier_and_metrics(real_pool):
+    geometry = real_pool['geometry']
+    observations = real_pool['observations']
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id)
+    projected = reproject_dual_views(observations, landscape, geometry)
+
+    pool = list(real_pool['result'].valid_pool)
+    expected = extract_frontier(pool, NEW_3D_POLICY)
+    expected_plans = tuple(sorted(candidate.plan for candidate in expected))
+    result_plans = tuple(sorted(item.plan for item in projected.raw_frontier))
+    assert result_plans == expected_plans
+    assert result_plans
+    assert projected.raw_frontier_ids == projected.intent_frontier_ids
+
+    expected_metrics = {
+        candidate.signature: tuple(float(value) for value in
+                                   candidate.metrics.objective[:3])
+        for candidate in expected
+    }
+    for observation in projected.raw_frontier:
+        assert observation.plan in expected_metrics
+    for entry in projected.entries:
+        observation = next(
+            item for item in observations
+            if item.candidate_id == entry.candidate_id)
+        assert entry.gate_passed is True
+        assert entry.raw_objective == (
+            observation.w_eff, -observation.exceedance_hours,
+            observation.reserve_score_end)
+        assert entry.intent_objective == entry.raw_objective
+
+    for plan, metrics in expected_metrics.items():
+        candidate = next(item for item in pool if item.plan == plan)
+        assert tuple(float(value) for value in
+                     NEW_3D_POLICY.project(candidate.metrics)) == pytest.approx(
+            metrics, abs=0.0)
+
+
+def test_raw_view_is_strictly_invariant_under_malicious_landscape(real_pool):
+    geometry = real_pool['geometry']
+    observations = real_pool['observations']
+    horizon = geometry.horizon_us
+    empty = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id)
+    baseline = reproject_dual_views(observations, empty, geometry)
+
+    # Zero out the whole local daytime window across both 48 h days and push
+    # the night to 200%: a hostile intent landscape.
+    malicious = SchedulingLandscape(
+        version=1,
+        snapshot_id=geometry.snapshot_id,
+        bands=(
+            Band(0, _h(16), 0, 'zero-day-1'),
+            Band(_h(16), _h(24), 200, 'night-1'),
+            Band(_h(24), _h(40), 0, 'zero-day-2'),
+            Band(_h(40), min(_h(48), horizon), 200, 'night-2'),
+        ),
+    )
+    validate_landscape(malicious, geometry)
+    hostile = reproject_dual_views(observations, malicious, geometry)
+
+    assert hostile.raw_frontier_ids == baseline.raw_frontier_ids
+    baseline_by_id = {entry.candidate_id: entry for entry in baseline.entries}
+    hostile_by_id = {entry.candidate_id: entry for entry in hostile.entries}
+    assert set(hostile_by_id) == set(baseline_by_id)
+    for candidate_id, baseline_entry in baseline_by_id.items():
+        assert hostile_by_id[candidate_id].raw_objective == \
+            baseline_entry.raw_objective
+        assert hostile_by_id[candidate_id].gate_passed == \
+            baseline_entry.gate_passed
+
+
+def test_band_contract_rejects_overlap_illegal_density_and_extra_fields():
+    with pytest.raises(ValueError):
+        Band(0, 10, 75, 'e')
+    with pytest.raises(ValueError):
+        Band(0, 10, 50.0, 'e')
+    with pytest.raises(ValueError):
+        Band(0, 10, True, 'e')
+    with pytest.raises(ValueError):
+        Band(0, 10, 100, '   ')
+    with pytest.raises(ValueError):
+        Band(10, 10, 100, 'e')
+    with pytest.raises(ValueError):
+        Band(-1, 10, 100, 'e')
+    with pytest.raises(TypeError):
+        Band(start_us=0, end_us=10, density_pct=100, evidence_id='e',
+             extra_field=1)
+
+    with pytest.raises(ValueError):
+        SchedulingLandscape(
+            version=1, snapshot_id='s',
+            bands=(Band(0, _h(10), 100, 'a'), Band(_h(5), _h(15), 50, 'b')))
+    # Adjacent half-open bands do not overlap and are canonicalized by start.
+    adjacent = SchedulingLandscape(
+        version=1, snapshot_id='s',
+        bands=(Band(_h(10), _h(20), 50, 'b'), Band(0, _h(10), 100, 'a')))
+    assert adjacent.bands == (
+        Band(0, _h(10), 100, 'a'), Band(_h(10), _h(20), 50, 'b'))
+
+    too_many = tuple(
+        Band(i * HOUR_US, (i + 1) * HOUR_US, 100, f'e{i}') for i in range(17))
+    with pytest.raises(ValueError):
+        SchedulingLandscape(version=1, snapshot_id='s', bands=too_many)
+
+    with pytest.raises(ValueError):
+        SchedulingLandscape(version=1, snapshot_id='')  # blank snapshot id
+    with pytest.raises(ValueError):
+        SchedulingLandscape(version=2, snapshot_id='s')  # unsupported version
+    with pytest.raises(TypeError):
+        SchedulingLandscape(version=1, snapshot_id='s', extra_field=1)
+
+    geometry = _geom()
+    over_horizon = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        bands=(Band(0, HORIZON_US + 1, 100, 'e'),))
+    with pytest.raises(ValueError):
+        validate_landscape(over_horizon, geometry)
+
+
+def test_attendance_contract_validation_and_exact_intersection():
+    event = GeometryEvent('dinner', 'commitment', False, _h(10), _h(12))
+    fixed = GeometryEvent('locked', 'commitment', True, _h(12), _h(13))
+    duty = GeometryEvent('duty', 'duty', True, _h(13), _h(14))
+    geometry = _geom(events=(event, fixed, duty))
+
+    valid = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        attendance=(Attendance('dinner', 120, 'e1'),))
+    assert validate_landscape(valid, geometry) is valid
+
+    with pytest.raises(ValueError):
+        validate_landscape(SchedulingLandscape(
+            version=1, snapshot_id=geometry.snapshot_id,
+            attendance=(Attendance('missing', 10, 'e'),)), geometry)
+    with pytest.raises(ValueError):
+        validate_landscape(SchedulingLandscape(
+            version=1, snapshot_id=geometry.snapshot_id,
+            attendance=(Attendance('locked', 0, 'e'),)), geometry)
+    with pytest.raises(ValueError):
+        validate_landscape(SchedulingLandscape(
+            version=1, snapshot_id=geometry.snapshot_id,
+            attendance=(Attendance('duty', 0, 'e'),)), geometry)
+    with pytest.raises(ValueError):
+        validate_landscape(SchedulingLandscape(
+            version=1, snapshot_id=geometry.snapshot_id,
+            attendance=(Attendance('dinner', 121, 'e'),)), geometry)
+    with pytest.raises(ValueError):
+        Attendance('dinner', -1, 'e')
+    with pytest.raises(ValueError):
+        Attendance('dinner', 10, '')
+    with pytest.raises(ValueError):
+        SchedulingLandscape(
+            version=1, snapshot_id=geometry.snapshot_id,
+            attendance=(Attendance('dinner', 10, 'e1'),
+                        Attendance('dinner', 20, 'e2')))
+
+    # One microsecond of overlap exceeds max_missed_min=0 exactly: no rounding
+    # to whole minutes may relax the condition.
+    exact_geometry = _geom(events=(
+        GeometryEvent('dinner', 'commitment', False, _h(10), _h(11)),))
+    exact = SchedulingLandscape(
+        version=1, snapshot_id=exact_geometry.snapshot_id,
+        attendance=(Attendance('dinner', 0, 'e'),))
+    observation = _obs(
+        'one-us', plan=((_h(10), _h(10) + 1),), w_eff=1.0)
+    projected = reproject_dual_views([observation], exact, exact_geometry)
+    assert projected.intent_eligible_ids == ()
+    status = projected.entries[0].attendance[0]
+    assert status.missed_us == 1
+    assert status.excess_us == 1
+    assert status.satisfied is False
+
+
+def test_reserved_phase_and_change_are_explicitly_unsupported():
+    geometry = _geom()
+    phased = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        phase=(PhaseAt(0, 0, 60, 'e'),))
+    with pytest.raises(NotImplementedError, match='phase'):
+        validate_landscape(phased, geometry)
+    with pytest.raises(NotImplementedError, match='phase'):
+        reproject_dual_views([], phased, geometry)
+
+    changed = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        change=ChangeLimit('accepted-plan', 30, 'e'))
+    with pytest.raises(NotImplementedError, match='change'):
+        validate_landscape(changed, geometry)
+    with pytest.raises(NotImplementedError, match='change'):
+        reproject_dual_views([], changed, geometry)
+
+    with pytest.raises(ValueError):
+        PhaseAt(0, 20, 10, 'e')  # low > high
+    with pytest.raises(ValueError):
+        PhaseAt(0, 0, 1440, 'e')  # width not < 1440
+    with pytest.raises(ValueError):
+        ChangeLimit('', 10, 'e')
+    with pytest.raises(ValueError):
+        ChangeLimit('plan', -1, 'e')
+
+
+def test_observation_and_sample_reject_nonfinite_and_out_of_range():
+    with pytest.raises(ValueError):
+        WakingSample(0, HOUR_US, float('nan'))
+    with pytest.raises(ValueError):
+        WakingSample(0, HOUR_US, float('inf'))
+    with pytest.raises(ValueError):
+        WakingSample(0, HOUR_US, -1.0)
+    with pytest.raises(ValueError):
+        _obs('bad', w_eff=float('nan'))
+    with pytest.raises(ValueError):
+        _obs('bad', exceedance=float('inf'))
+    with pytest.raises(ValueError):
+        _obs('bad', reserve=100.1)
+    with pytest.raises(ValueError):
+        _obs('bad', reserve=-0.1)
+    geometry = _geom()
+    with pytest.raises(ValueError):
+        reproject_dual_views([_obs('out', plan=((_h(23), _h(25)),))],
+                             SchedulingLandscape(1, geometry.snapshot_id),
+                             geometry)
+
+
+# ---------------------------------------------------------------------------
+# Preference-weighted intent projection
+# ---------------------------------------------------------------------------
+def test_night_dinner_band_overrides_default_zero_and_fatigue_stays_counted():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        bands=(Band(_h(23), _h(24), 200, 'late-dinner'),))
+    # 22:00-23:00 is default daytime 100%; 23:00-24:00 is overridden to 200%.
+    late = _obs(
+        'late', w_eff=1.0, exceedance=0.5, reserve=80.0,
+        samples=(WakingSample(_h(22), _h(24), 250.0),))
+    # A fresh sample interval spans 22:30-23:30 crossing the 23:00 boundary.
+    crossing = _obs(
+        'crossing', w_eff=0.5, exceedance=0.25, reserve=75.0,
+        samples=(WakingSample(_h(22) + _m(30), _h(24) - _m(30), 250.0),))
+    # Severe fatigue during a zero-weight night window is still counted from
+    # the objective raw exceedance, not dropped with the zero density.
+    night_fatigue = _obs(
+        'night-fatigue', w_eff=0.0, exceedance=0.75, reserve=90.0,
+        samples=(WakingSample(_h(1), _h(2), 420.0),))
+    projected = reproject_dual_views(
+        [late, crossing, night_fatigue], landscape, geometry)
+    entries = {entry.candidate_id: entry for entry in projected.entries}
+
+    assert entries['late'].raw_objective == (1.0, -0.5, 80.0)
+    assert entries['late'].intent_objective == pytest.approx(
+        (1.0 * 1.0 + 1.0 * 2.0, -0.5, 80.0))
+    assert entries['crossing'].intent_objective == pytest.approx(
+        (0.5 * 1.0 + 0.5 * 2.0, -0.25, 75.0))
+    assert entries['night-fatigue'].intent_objective == pytest.approx(
+        (0.0, -0.75, 90.0))
+    assert entries['night-fatigue'].raw_objective == (0.0, -0.75, 90.0)
+    assert set(projected.intent_frontier_ids) == {
+        'late', 'crossing', 'night-fatigue'}
+
+
+def test_dinner_counterexample_recovers_yi_only_in_intent_view():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        bands=(
+            Band(_h(7), _h(18), 50, 'ordinary-50'),
+            Band(_h(18), _h(21), 200, 'dinner-200'),
+        ))
+    jia = _obs(
+        '甲', w_eff=5.0, exceedance=20.0 / 60.0, reserve=85.0,
+        samples=(WakingSample(_h(8), _h(13), 250.0),))
+    yi = _obs(
+        '乙', w_eff=4.0, exceedance=20.0 / 60.0, reserve=85.0,
+        samples=(WakingSample(_h(8), _h(11), 250.0),
+                 WakingSample(_h(19), _h(20), 250.0)))
+    projected = reproject_dual_views([jia, yi], landscape, geometry)
+    entries = {entry.candidate_id: entry for entry in projected.entries}
+
+    # Raw view: 甲 (5, -1/3, 85) dominates 乙 (4, -1/3, 85).
+    assert entries['甲'].raw_objective == (5.0, -20.0 / 60.0, 85.0)
+    assert entries['乙'].raw_objective == (4.0, -20.0 / 60.0, 85.0)
+    assert projected.raw_frontier_ids == ('甲',)
+
+    # Intent view: 甲 = 5*0.5 = 2.5; 乙 = 3*0.5 + 1*2 = 3.5 -> 乙 wins.
+    assert entries['甲'].intent_objective == pytest.approx(
+        (2.5, -20.0 / 60.0, 85.0))
+    assert entries['乙'].intent_objective == pytest.approx(
+        (3.5, -20.0 / 60.0, 85.0))
+    assert projected.intent_frontier_ids == ('乙',)
+    assert projected.intent_frontier[0].candidate_id == '乙'
+
+
+def test_zero_opportunity_window_disables_first_dimension_with_warning():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        bands=(Band(0, HORIZON_US, 0, 'blackout'),))
+    first = _obs(
+        'first', w_eff=5.0, exceedance=0.2, reserve=80.0,
+        samples=(WakingSample(_h(8), _h(13), 250.0),))
+    second = _obs(
+        'second', w_eff=9.0, exceedance=0.2, reserve=80.0,
+        samples=(WakingSample(_h(8), _h(13), 250.0),))
+    projected = reproject_dual_views([first, second], landscape, geometry)
+
+    assert projected.zero_opportunity_window is True
+    assert projected.first_dimension_disabled is True
+    assert projected.warnings
+    assert 'zero opportunity window' in projected.warnings[0]
+    entries = {entry.candidate_id: entry for entry in projected.entries}
+    assert entries['first'].intent_objective[0] == 0.0
+    assert entries['second'].intent_objective[0] == 0.0
+    # Raw metrics and raw selection remain untouched.
+    assert entries['first'].raw_objective == (5.0, -0.2, 80.0)
+    assert entries['second'].raw_objective == (9.0, -0.2, 80.0)
+    assert projected.raw_frontier_ids == ('second',)
+    # With the first dimension explicitly disabled, the tie on the remaining
+    # dimensions leaves both candidates undominated instead of claiming a
+    # preference-weighted winner.
+    assert set(projected.intent_frontier_ids) == {'first', 'second'}
+
+
+def test_attendance_filters_intent_candidates_before_dominance():
+    geometry = _geom(events=(
+        GeometryEvent('dinner', 'commitment', False, _h(10), _h(11)),))
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        attendance=(Attendance('dinner', 20, 'must-attend'),))
+    satisfies = _obs(
+        'satisfies', plan=((_h(10), _h(10) + _m(15)),),
+        w_eff=3.0, exceedance=0.1, reserve=80.0)
+    fails = _obs(
+        'fails', plan=((_h(10), _h(10) + _m(25)),),
+        w_eff=9.0, exceedance=0.1, reserve=80.0)
+    projected = reproject_dual_views([satisfies, fails], landscape, geometry)
+
+    assert projected.raw_frontier_ids == ('fails',)
+    assert projected.intent_eligible_ids == ('satisfies',)
+    assert projected.intent_frontier_ids == ('satisfies',)
+    entries = {entry.candidate_id: entry for entry in projected.entries}
+    assert entries['fails'].satisfies_attendance is False
+    assert entries['fails'].intent_eligible is False
+    assert entries['fails'].intent_objective is not None
+
+
+def test_empty_intent_feasible_set_returns_excess_vectors_and_suggestions():
+    geometry = _geom(events=(
+        GeometryEvent('lunch', 'commitment', False, _h(10), _h(11)),
+        GeometryEvent('dinner', 'commitment', False, _h(12), _h(13)),
+    ))
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        attendance=(
+            Attendance('lunch', 20, 'e-lunch'),
+            Attendance('dinner', 20, 'e-dinner'),
+        ))
+    lunch_over = _obs(
+        'lunch-over', plan=((_h(10), _h(10) + _m(25)),),
+        w_eff=5.0, exceedance=0.1, reserve=90.0)
+    dinner_over = _obs(
+        'dinner-over', plan=((_h(12), _h(12) + _m(25)),),
+        w_eff=4.0, exceedance=0.1, reserve=90.0)
+    both_worse = _obs(
+        'both-worse', plan=((_h(10), _h(10) + _m(40)),
+                            (_h(12), _h(12) + _m(40))),
+        w_eff=8.0, exceedance=0.1, reserve=90.0)
+    projected = reproject_dual_views(
+        [lunch_over, dinner_over, both_worse], landscape, geometry)
+
+    assert projected.intent_eligible_ids == ()
+    assert projected.intent_frontier == ()
+    assert projected.intent_frontier_ids == ()
+    assert projected.intent_failure_reason == \
+        'no_attendance_satisfying_physically_valid_candidates'
+    # No silent downgrade: raw view is still reported independently.
+    assert projected.raw_frontier_ids == ('both-worse',)
+
+    entries = {entry.candidate_id: entry for entry in projected.entries}
+    assert entries['lunch-over'].raw_objective == (5.0, -0.1, 90.0)
+    assert tuple(status.missed_minutes for status in
+                 entries['lunch-over'].attendance) == pytest.approx((25.0, 0.0))
+    assert tuple(status.excess_minutes for status in
+                 entries['lunch-over'].attendance) == pytest.approx((5.0, 0.0))
+    assert tuple(status.excess_minutes for status in
+                 entries['dinner-over'].attendance) == pytest.approx((0.0, 5.0))
+    assert tuple(status.excess_minutes for status in
+                 entries['both-worse'].attendance) == pytest.approx((20.0, 20.0))
+
+    suggestions = projected.relaxation_suggestions
+    assert {item.candidate_id for item in suggestions} == {
+        'lunch-over', 'dinner-over'}
+    by_id = {item.candidate_id: item for item in suggestions}
+    assert by_id['lunch-over'].excess_minutes == pytest.approx((5.0, 0.0))
+    assert by_id['lunch-over'].required_max_missed_min == (25, 0)
+    assert by_id['dinner-over'].excess_minutes == pytest.approx((0.0, 5.0))
+    assert by_id['dinner-over'].required_max_missed_min == (0, 25)
+
+
+def test_report_adapter_preserves_raw_metrics_and_samples():
+    from types import SimpleNamespace
+
+    sample = SimpleNamespace(
+        start_utc='2026-01-01T01:00:00Z',
+        end_utc='2026-01-01T01:15:00Z',
+        rt_ms=290.0,
+    )
+    report = SimpleNamespace(
+        validity_gate=SimpleNamespace(passed=True),
+        waking_quality=SimpleNamespace(
+            w_eff=1.5,
+            supra_exceedance_hours=0.25,
+            awake_rt_samples=(sample,),
+        ),
+        recovery_curve=SimpleNamespace(reserve_score=[50.0, 88.0]),
+    )
+    observation = observation_from_report(
+        report,
+        candidate_id='report-plan',
+        blocks=({
+            'id': 'b', 'start_utc': '2026-01-01T00:00:00Z',
+            'end_utc': '2026-01-01T01:00:00Z',
+        },),
+        reference_time_utc='2026-01-01T00:00:00Z',
+    )
+    assert observation.w_eff == 1.5
+    assert observation.exceedance_hours == 0.25
+    assert observation.reserve_score_end == 88.0
+    assert observation.plan == ((0, HOUR_US),)
+    assert observation.samples == (
+        WakingSample(HOUR_US, HOUR_US + 15 * MINUTE_US, 290.0),)
