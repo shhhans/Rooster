@@ -124,6 +124,7 @@ def test_cli_run_live_without_key_fails_cleanly(tmp_path, monkeypatch):
 # Full-fidelity Mock/Dry-Run e2e: all 3 arms x all Eva fixtures x n = 3
 # ---------------------------------------------------------------------------
 
+@pytest.mark.e2e_full
 @pytest.mark.slow
 def test_end_to_end_mock_full_suite(tmp_path):
     out = tmp_path / 'full'
