@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Nightly full-fidelity 54-trajectory e2e_full ablation E2E:
+  # 02:00 UTC = 10:00 Beijing time.
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
 
 # Least-privilege: jobs only need to read the repository.
 permissions:
@@ -42,10 +47,13 @@ jobs:
         run: ruff check .
 
   # Branch-protection aggregate check name is fixed: "test" (pytest).
-  # Single lane (Issue #36): the whole suite runs in one parallel pytest-xdist
-  # job. Mechanism tests run on the fake-physics seam
-  # (tests/helpers/fake_physics.py), so the few remaining @pytest.mark.slow
-  # scientific/E2E regressions fit inside the same run without a lane split.
+  # C2-A (Hans decision):
+  #   - pull_request: fast lane with all 811 non-e2e_full tests (mechanism +
+  #     scientific regressions), target <=45-60s. Mechanism/orchestration
+  #     tests run on the fake-physics seam (tests/helpers/fake_physics.py).
+  #   - push to main + nightly schedule + workflow_dispatch: full suite
+  #     including the 54-trajectory full-fidelity e2e_full E2E smoke, keeping
+  #     complete real-physics coverage.
   test:
     name: test
     runs-on: ubuntu-latest
@@ -65,8 +73,16 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run tests (pytest-xdist, worksteal, single lane)
+      - name: Run tests (pull_request: all except e2e_full)
+        if: github.event_name == 'pull_request'
         env:
           ROOSTER_IMPORT_PATH: app.invocation
           ROOSTER_RESET_FN: app.invocation.reset_isolated_db
-        run: python -m pytest tests -n auto --dist worksteal --tb=short -q --durations=10
+        run: python -m pytest tests -n auto --dist worksteal -m 'not e2e_full' --tb=short -q --durations=10
+
+      - name: Run full suite including e2e_full (main push / nightly / dispatch)
+        if: github.event_name != 'pull_request'
+        env:
+          ROOSTER_IMPORT_PATH: app.invocation
+          ROOSTER_RESET_FN: app.invocation.reset_isolated_db
+        run: python -m pytest tests -n auto --dist worksteal --tb=short -q --durations=15
