@@ -7,7 +7,7 @@ thresholds cannot drift from their source.
 """
 from __future__ import annotations
 
-from app.evaluation import INERTIA_BUFFER_HOURS, NAP_MAX_HOURS
+from app.evaluation import NAP_MAX_HOURS
 from app.sleep_model.literature import BIFURCATION_LONG_HOURS
 
 #: Layer 1 Eq (3) long-sleep side boundary (``BIFURCATION_LONG_HOURS`` = 6 h):
@@ -48,10 +48,9 @@ NAP_MIN_DURATION_MINUTES = 30.0
 NAP_MAX_DURATION_MINUTES = NAP_MAX_HOURS * 60.0
 NAP_DURATION_GRID_MINUTES = 5.0
 
-#: Minimum free-window length that can hold a Strategic Nap plus the mandatory
-#: post-wake inertia buffer before the next Duty / fixed Commitment.
-NAP_MIN_WINDOW_HOURS = (NAP_MIN_DURATION_MINUTES / 60.0
-                        + INERTIA_BUFFER_HOURS)
+#: Minimum free-window length that can hold a Strategic Nap (0 min post-wake
+#: sleep buffer in the single-track gate).
+NAP_MIN_WINDOW_HOURS = NAP_MIN_DURATION_MINUTES / 60.0
 
 #: Pre-Duty prophylactic nap trigger: elevated continuous wakefulness before
 #: an early/overnight Duty (home-local start hour in [21:00, 24:00) or

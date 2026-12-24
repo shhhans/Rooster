@@ -51,11 +51,9 @@ from app.evaluation.constants import (
     EQ18_MIN_PLAN_HOURS,
     EQ18_SOL_MINUTES,
     GRID_STEP_HOURS,
-    INERTIA_BUFFER_HOURS,
     NAP_MAX_HOURS,
     PVT_IMPAIRMENT_RT_MS,
     RT_RESTED_MS,
-    SLEEP_EFFICIENCY_MIN,
     SOL_HARD_GATE_MINUTES,
 )
 from app.evaluation.gate import (
@@ -368,7 +366,19 @@ class FastKernel:
             raise TypeError('timeline_snapshot must be a snapshot dict')
         if 'now_utc' not in timeline_snapshot:
             raise ValueError('timeline_snapshot missing required field: now_utc')
-        physio = physiological_configuration(physiology_config)
+        if not isinstance(enable_sleep_inertia, bool):
+            raise ValueError('enable_sleep_inertia must be boolean')
+        effective_config = physiology_config
+        if isinstance(physiology_config, dict) and 'enable_sleep_inertia' in physiology_config:
+            configured = physiology_config['enable_sleep_inertia']
+            if not isinstance(configured, bool):
+                raise ValueError('enable_sleep_inertia must be boolean')
+            if configured is False or enable_sleep_inertia is False:
+                enable_sleep_inertia = False
+                if configured is True:
+                    effective_config = {key: value for key, value in physiology_config.items()
+                                        if key != 'enable_sleep_inertia'}
+        physio = physiological_configuration(effective_config)
         if enable_sleep_inertia:
             physio['enable_sleep_inertia'] = True
         self.config = compatibility_configuration(physio)
@@ -1202,6 +1212,8 @@ class FastKernel:
             'sol_hard_gate': True,
             'sol_eq18_min_duration': True,
             'main_sleep_eq17_spontaneous': True,
+            # Backward-compatible diagnostic keys: single-track gate no longer
+            # rejects on SE >= 85% or a 15 min post-wake sleep buffer.
             'main_sleep_sleep_efficiency': True,
             'nap_inertia_buffer': True,
         }
@@ -1279,27 +1291,10 @@ class FastKernel:
                 if sol_minutes >= EQ18_SOL_MINUTES and planned_hours < EQ18_MIN_PLAN_HOURS:
                     codes.append('sol_eq18_min_duration')
                     criteria['sol_eq18_min_duration'] = False
-                realized = max(0.0, planned_hours - sol_minutes / 60.0)
-                if natural is not None:
-                    realized = min(realized, natural)
-                efficiency = realized / planned_hours if planned_hours > 0 else 0.0
-                if track == 'main_sleep':
-                    if (natural is not None
-                            and planned_hours > natural + EQ17_ROUNDING_TOLERANCE_HOURS):
-                        codes.append('eq17_planned_exceeds_spontaneous')
-                        criteria['main_sleep_eq17_spontaneous'] = False
-                    if efficiency < SLEEP_EFFICIENCY_MIN:
-                        codes.append('sleep_efficiency_below_85')
-                        criteria['main_sleep_sleep_efficiency'] = False
-                buffer_end = b_us + int(round(INERTIA_BUFFER_HOURS * _US_PER_HOUR))
-                inertia_ok = True
-                for a, b in self.fixed_duty_and_commitment:
-                    if max(b_us, a) < min(buffer_end, b):
-                        inertia_ok = False
-                        if track == 'strategic_nap':
-                            codes.append('nap_inertia_buffer_violation')
-                            criteria['nap_inertia_buffer'] = False
-                        break
+                if (natural is not None
+                        and planned_hours > natural + EQ17_ROUNDING_TOLERANCE_HOURS):
+                    codes.append('eq17_planned_exceeds_spontaneous')
+                    criteria['main_sleep_eq17_spontaneous'] = False
                 failure_codes.append(tuple(dict.fromkeys(codes)))
         passed = all(criteria.values())
         return passed, criteria, failure_codes, sol_list, natural_list, planned_list, tracks

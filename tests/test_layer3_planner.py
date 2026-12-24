@@ -170,7 +170,7 @@ def test_every_returned_candidate_passes_validity_gate(scenario, solved):
     assert solved.stats.refinement_accepted > 0
 
     hard_spans = [parse_interval(event) for event in scenario['events']
-                  if event['kind'] in ('duty', 'flight')
+                  if event['kind'] in ('duty', 'flight', 'commute')
                   or (event['kind'] == 'commitment' and event.get('locked', True))]
     horizon_start = T0
     horizon_end = T0 + timedelta(hours=MODULE_HORIZON)
@@ -192,6 +192,25 @@ def test_every_returned_candidate_passes_validity_gate(scenario, solved):
 # ---------------------------------------------------------------------------
 # 2. Strict 4D Pareto frontier, Utopia Knee Point and named policy picks
 # ---------------------------------------------------------------------------
+
+def test_commute_is_hard_non_sleepable_for_planner():
+    commute = {'id': 'commute-block', 'kind': 'commute',
+               'start_utc': iso(T0 + timedelta(hours=12)),
+               'end_utc': iso(T0 + timedelta(hours=14)),
+               'timezone': 'UTC'}
+    snapshot = make_snapshot(horizon=24.0,
+                             extra_events=(duty('duty-1', 2, 10), commute))
+    result = plan_sleep_schedules(
+        snapshot, reference_time_utc=iso(T0), horizon_hours=24.0,
+        beam_width=2, refine_top_k=1, refine_rounds=0,
+        max_evaluated_candidates=2)
+    assert result.candidates
+    commute_span = parse_interval(commute)
+    for candidate in result.candidates:
+        assert candidate.report.validity_gate.passed is True
+        for block in candidate.blocks:
+            assert not overlaps(parse_interval(block), commute_span)
+
 
 def test_frontier_is_strictly_nondominated_and_matches_manual_policy_picks(solved):
     candidates = solved.candidates
@@ -452,7 +471,8 @@ def pre_duty_nap_solved(pre_duty_nap_scenario):
 
 @pytest.fixture(scope='module')
 def tight_gap_nap_scenario():
-    # Overnight Duty ends 08:00, next Duty starts 08:50: a 50 min gap.
+    # Overnight Duty ends 08:00, next Duty starts 08:50: a 50 min gap with a
+    # 0 min single-track post-wake sleep buffer.
     return _nap_snapshot(duties=(
         _nap_duty('nap-duty-night', 0, 8 * 60),
         _nap_duty('nap-duty-follow', 8 * 60 + 50, 14 * 60),
@@ -468,7 +488,7 @@ def tight_gap_nap_solved(tight_gap_nap_scenario):
 
 def _assert_strategic_nap_contract(scenario, result):
     hard_spans = [parse_interval(event) for event in scenario['events']
-                  if event['kind'] in ('duty', 'flight')
+                  if event['kind'] in ('duty', 'flight', 'commute')
                   or (event['kind'] == 'commitment'
                       and event.get('locked', True))]
     t0 = datetime.fromisoformat(scenario['now_utc'].replace('Z', '+00:00'))
@@ -498,12 +518,7 @@ def _assert_strategic_nap_contract(scenario, result):
                 diag = diagnostics[block['id']]
                 assert diag.track == 'strategic_nap'
                 assert diag.sol_minutes <= 30.0
-                assert diag.sleep_efficiency >= 0.85
-                assert diag.inertia_buffer_ok is True
                 assert diag.passed is True
-                buffer_end = end + timedelta(minutes=15)
-                for hard in hard_spans:
-                    assert not overlaps((end, buffer_end), hard)
             elif block['role'] == 'main':
                 nap_since_main = 0
             else:
@@ -547,7 +562,7 @@ def test_strategic_nap_branches_reach_valid_nap_and_subsequent_main_sleep(
         assert all(diag.passed for diag in main_diagnostics)
 
 
-def test_tight_inter_duty_gap_nap_respects_buffer_and_anti_fragmentation(
+def test_tight_inter_duty_gap_nap_respects_zero_buffer_and_anti_fragmentation(
         tight_gap_nap_scenario, tight_gap_nap_solved):
     result = tight_gap_nap_solved
     assert result.stats.invalid_candidates == 0
@@ -563,7 +578,7 @@ def test_tight_inter_duty_gap_nap_respects_buffer_and_anti_fragmentation(
     assert tight_gap_naps
     for block in tight_gap_naps:
         end = parse_interval(block)[1]
-        assert end + timedelta(minutes=15) <= gap_span[1]
+        assert end <= gap_span[1]
 
 
 def _short_sleep_snapshot(*, t0, history_end, sleep_hours, duties):
@@ -636,7 +651,7 @@ def test_observed_wake_before_reference_unlocks_pre_duty_nap(
 @pytest.fixture(scope='module')
 def short_wake_tight_gap_solved():
     # Sleep ends exactly at t0, so only 4 h of continuous wakefulness at the
-    # 04:00-04:50 tight gap (which also ends before 09:00, i.e. pre-Duty).
+    # 04:00-04:50 tight gap (0 min sleep buffer).
     t0 = NAP_T0
     snapshot = _short_sleep_snapshot(
         t0=t0, history_end=t0, sleep_hours=4.0,
@@ -673,7 +688,7 @@ def test_tight_gap_nap_has_no_six_hour_wake_precondition(
 @pytest.fixture(scope='module')
 def long_tight_gap_solved():
     # 90 min inter-Duty gap (12:00-13:30) that cannot host a main-sleep
-    # placement at this state, but can host a 30-40 min nap plus 15 min buffer.
+    # placement at this state, but can host a 30-40 min nap (0 min buffer).
     t0 = NAP_T0 + timedelta(hours=7)
     snapshot = _short_sleep_snapshot(
         t0=t0, history_end=t0, sleep_hours=4.0,

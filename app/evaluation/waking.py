@@ -1,7 +1,7 @@
 """Off-duty waking quality over the non-duty awake set M (Layer 2, ADR-0002).
 
-M is the subset of ``[t0, t0 + horizon)`` outside Duty spans and planned
-sleep. Four raw primary-source metric groups are reported (off-duty awake
+M is the subset of ``[t0, t0 + horizon)`` outside work-adjacent
+non-sleepable spans (Duty / flight / commute) and planned sleep. Four raw primary-source metric groups are reported (off-duty awake
 hours; supra-340 ms 0.06%-BAC exceedance hours and AUC; PVT mean/P95/peak
 RT and the Basner & Dinges 2011 response speed 1000/RT; life
 compatibility), alongside the display wrapper
@@ -131,11 +131,13 @@ def waking_quality(trajectory, phase_track, *, start, end, home_timezone, events
                    step_hours=15.0 / 60.0, sleep_inertia_track=None):
     """Compute the raw primary-source metrics and the display wrapper over M.
 
-    ``sleep_inertia_track`` (optional) carries Layer 1's dynamic sleep-inertia
-    ``h(t)``; when supplied every RT sample is the effective ``RT_eff = P +
-    xi_h * h``, so post-wake recovery lowers ``w_eff`` and raises the
-    supra-340 ms duration/AUC. Slow-debt recovery and ReserveScore never read
-    this track.
+    ``duty`` carries the work-adjacent non-sleepable spans (Duty / flight /
+    commute from ``gate.duty_spans``), so commute time is excluded from M and
+    never contributes to ``W_eff``. ``sleep_inertia_track`` (optional) carries
+    Layer 1's dynamic sleep-inertia ``h(t)``; when supplied every RT sample is
+    the effective ``RT_eff = P + xi_h * h``, so post-wake recovery lowers
+    ``w_eff`` and raises the supra-340 ms duration/AUC. Slow-debt recovery and
+    ReserveScore never read this track.
     """
     sleep_spans = merge(interval(block) for block in sleep_blocks)
     busy = merge(duty + sleep_spans)

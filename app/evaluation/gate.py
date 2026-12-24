@@ -1,19 +1,23 @@
 """Strict Validity Gate with per-block diagnostics (Layer 2, ADR-0002).
 
-Primary-source rules, all evaluated through the locked Layer 1 kernel:
+Single-track physical feasibility, all evaluated through the locked Layer 1
+kernel:
 
-- hard constraints: zero overlap between candidate sleep blocks and Duty /
-  fixed Commitments (zsab144's operational separability premise);
+- hard constraints: zero overlap between candidate sleep blocks and the
+  work-adjacent non-sleepable spans -- Duty / flight / commute -- or fixed
+  Commitments (zsab144's operational separability premise);
 - SOL hard gate 30 min / optimal band 15 min (Ohayon et al. 2017 NSF) and
   zsab144 Eq 18 (SOL >= 15 min requires planned >= 1.0 h);
-- main-sleep track (planned > 40 min): zsab144 Eq 17 (planned <= predicted
-  spontaneous duration) and NSF adult SE >= 85% with SOL deducted at most
-  once;
-- strategic-nap track (planned <= 40 min, Rosekind NASA controlled rest):
-  hard non-overlap, SOL hard gate, Eq 18, and the 15 min post-wake inertia
-  buffer before Duty / fixed Commitments -- never the main-sleep duration
-  rules nor the short-nap cliff side, so valid prophylactic naps cannot be
-  falsely rejected.
+- zsab144 Eq 17 (planned <= predicted spontaneous duration plus the one-minute
+  rounding tolerance) for every Sleep Block.
+
+The former 40 min hard track split, the NSF SE >= 85% hard rejection and the
+15 min post-wake inertia buffer are gone from the gate: ``track``, duration
+split, sleep efficiency and inertia-buffer flags remain in
+:class:`BlockDiagnostics` as backward-compatible pure diagnostics. Post-wake
+sleep inertia is Layer 1's continuous McCauley et al. (2024) dynamics, while
+pre-duty preparation/commute buffer belongs to fixed Commitments on the
+Timeline (ADR-0001 / ADR-0002).
 
 Every block is evaluated in the profile's home frame against Layer 1's
 entrained baseline (the frame of the evaluator's ``delta_phi`` track), so
@@ -30,7 +34,7 @@ from app.sleep_model.literature import (MODE_BPRIME, cliff_analysis,
 from .constants import (DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS,
                         EQ18_MIN_PLAN_HOURS, EQ18_SOL_MINUTES, INERTIA_BUFFER_HOURS,
                         NAP_MAX_HOURS, natural_search_hours, SOL_HARD_GATE_MINUTES,
-                        SOL_OPTIMAL_BAND_MINUTES, SLEEP_EFFICIENCY_MIN)
+                        SOL_OPTIMAL_BAND_MINUTES)
 from .report import BlockDiagnostics, GateFailure, ValidityGate
 from .sleep_math import realized_sleep_hours
 
@@ -39,7 +43,11 @@ TRACK_STRATEGIC_NAP = 'strategic_nap'
 
 
 def track_for(planned_hours):
-    """Duration-based track split at the NASA 40 min controlled-rest bound."""
+    """Diagnostics-only duration label split at the NASA 40 min rest bound.
+
+    Never a hard gate split: every Sleep Block is judged by the same
+    single-track physical feasibility rules.
+    """
     return TRACK_STRATEGIC_NAP if planned_hours <= NAP_MAX_HOURS else TRACK_MAIN_SLEEP
 
 
@@ -58,7 +66,7 @@ def flexible_commitment_spans(events):
 
 
 def duty_spans(events):
-    """Duty intervals (flights included as duty elements)."""
+    """Work-adjacent non-sleepable spans: Duty, flight and commute."""
     return [interval(event) for event in events
             if event.get('kind') in DUTY_EVENT_KINDS]
 
@@ -69,7 +77,7 @@ def _failure(code, block_id, detail):
 
 def assess_block(block, onset_state, onset_clock, phase_offset, *, wake_state, wake_clock, elapsed_wake,
                  duty, fixed_commitments):
-    """One block's diagnostics: Layer 1 expectation + track-specific gate."""
+    """One block's diagnostics: Layer 1 expectation + single-track gate."""
     start, end = interval(block)
     planned_hours = (end - start).total_seconds() / 3600.0
     track = track_for(planned_hours)
@@ -100,7 +108,7 @@ def assess_block(block, onset_state, onset_clock, phase_offset, *, wake_state, w
                                phase_offset_hours=phase_offset, mode=MODE_BPRIME)
         cliff_margin = cliff['cliff_margin_hours']
 
-    # Hard constraints: duty and fixed commitments (flights are duty elements).
+    # Hard constraints: work-adjacent spans and fixed commitments.
     for a, b in duty:
         if overlap((start, end), (a, b)):
             reasons.append(_failure('duty_overlap', block.get('id'),
@@ -110,7 +118,7 @@ def assess_block(block, onset_state, onset_clock, phase_offset, *, wake_state, w
             reasons.append(_failure('fixed_commitment_overlap', block.get('id'),
                                     f'overlaps fixed commitment {stamp(a)}..{stamp(b)}'))
 
-    # SOL rules (both tracks).
+    # Single-track SOL and duration rules for every Sleep Block.
     if sol_minutes > SOL_HARD_GATE_MINUTES:
         reasons.append(_failure('sol_above_hard_gate', block.get('id'),
                                 f'SOL {sol_minutes:.1f} min exceeds the {SOL_HARD_GATE_MINUTES:g} min gate '
@@ -119,36 +127,21 @@ def assess_block(block, onset_state, onset_clock, phase_offset, *, wake_state, w
         reasons.append(_failure('sol_eq18_min_duration', block.get('id'),
                                 f'SOL {sol_minutes:.1f} min >= {EQ18_SOL_MINUTES:g} min requires '
                                 f'planned >= {EQ18_MIN_PLAN_HOURS:g} h (zsab144 Eq 18)'))
+    if natural is not None and planned_hours > natural + EQ17_ROUNDING_TOLERANCE_HOURS:
+        reasons.append(_failure('eq17_planned_exceeds_spontaneous', block.get('id'),
+                                f'planned {planned_hours:.2f} h exceeds predicted spontaneous '
+                                f'duration {natural:.2f} h (zsab144 Eq 17)'))
 
-    # Main-sleep-only duration rules: Eq 17 and NSF sleep efficiency with SOL
-    # deducted at most once. Strategic naps are never judged by these, so a
-    # short planned nap on the bifurcation's short-nap side cannot be falsely
-    # rejected through Eq 17.
-    if track == TRACK_MAIN_SLEEP:
-        if natural is not None and planned_hours > natural + EQ17_ROUNDING_TOLERANCE_HOURS:
-            reasons.append(_failure('eq17_planned_exceeds_spontaneous', block.get('id'),
-                                    f'planned {planned_hours:.2f} h exceeds predicted spontaneous '
-                                    f'duration {natural:.2f} h (zsab144 Eq 17)'))
-        if efficiency < SLEEP_EFFICIENCY_MIN:
-            reasons.append(_failure('sleep_efficiency_below_85', block.get('id'),
-                                    f'sleep efficiency {efficiency * 100:.1f}% < '
-                                    f'{SLEEP_EFFICIENCY_MIN * 100:g}% (SOL deducted once)'))
-
-    # Post-wake inertia buffer (enforced on the strategic-nap track; reported
-    # for every block as diagnostics).
+    # Legacy post-wake buffer flag kept as pure diagnostics (single-track gate
+    # enforces no hard sleep buffer; 0 min).
     buffer_end = end + timedelta(hours=INERTIA_BUFFER_HOURS)
     inertia_ok = True
     for a, b in duty + fixed_commitments:
         if overlap((end, buffer_end), (a, b)):
             inertia_ok = False
-            if track == TRACK_STRATEGIC_NAP:
-                reasons.append(_failure('nap_inertia_buffer_violation', block.get('id'),
-                                        f'post-wake {INERTIA_BUFFER_HOURS * 60:g} min inertia buffer '
-                                        f'reaches {stamp(buffer_end)}, inside {stamp(a)}..{stamp(b)} '
-                                        '(NASA controlled rest)'))
+            break
     return BlockDiagnostics(
-        block_id=str(block.get('id')),
-        start_utc=stamp(start), end_utc=stamp(end), track=track,
+        block_id=str(block.get('id')), start_utc=stamp(start), end_utc=stamp(end), track=track,
         planned_hours=planned_hours, sol_minutes=sol_minutes, sol_optimal=sol_optimal,
         spontaneous_duration_hours=natural, realized_sleep_hours=realized,
         sleep_efficiency=efficiency, unfilled_plan_hours=unfilled,
@@ -192,8 +185,10 @@ def assess_validity(blocks, trajectories, phase_track, home_timezone, *, duty,
         'sol_hard_gate': criterion('sol_above_hard_gate'),
         'sol_eq18_min_duration': criterion('sol_eq18_min_duration'),
         'main_sleep_eq17_spontaneous': criterion('eq17_planned_exceeds_spontaneous'),
-        'main_sleep_sleep_efficiency': criterion('sleep_efficiency_below_85'),
-        'nap_inertia_buffer': criterion('nap_inertia_buffer_violation'),
+        # Backward-compatible diagnostic criterion keys: the single-track gate
+        # no longer hard-rejects on SE >= 85% or the 15 min nap buffer.
+        'main_sleep_sleep_efficiency': True,
+        'nap_inertia_buffer': True,
     }
     return ValidityGate(passed=all(criteria.values()), criteria=criteria,
                         failure_reasons=all_reasons), diagnostics

@@ -17,8 +17,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from rooster_eval.ablation.extractor import (DEFAULT_SOURCE_SHA256, SCENARIO_SCHEMA_VERSION,
-                                             canonical_bytes, extract_fixtures,
-                                             fixture_fingerprint)
+                                             canonical_bytes, extract_commutes,
+                                             extract_fixtures, fixture_fingerprint,
+                                             inject_commutes)
 
 UTC = timezone.utc
 
@@ -136,6 +137,11 @@ def build_source_db(path):
     insert_event(conn, event_id='commute-window', track='schedule', title='commute',
                  start=T0 + timedelta(hours=40),
                  payload={'label': 'hotel to base', 'end_utc': iso(T0 + timedelta(hours=41))})
+    # Retracted commute row must never be extracted as an active commute.
+    insert_event(conn, event_id='commute-retracted', track='schedule', title='commute',
+                 start=T0 + timedelta(hours=42),
+                 payload={'label': 'old commute', 'end_utc': iso(T0 + timedelta(hours=43))},
+                 retracted=1)
     # Commitment inside the tail window.
     insert_event(conn, event_id='commitment-tail', track='schedule', title='commitment',
                  start=T0 + timedelta(hours=125),
@@ -245,6 +251,62 @@ def test_extractor_fingerprint_detects_tampering(source_db, tmp_path):
     fixture = load(paths[0])
     fixture['duties'][0]['start_utc'] = iso(T0 + timedelta(hours=99))
     assert fixture_fingerprint(fixture) != fixture['fixture_sha256']
+
+
+def test_extract_commutes_read_only_and_verified(source_db):
+    before = db_sha(source_db)
+    commutes = extract_commutes(source_db, expected_sha256=before)
+    assert [event['id'] for event in commutes] == ['commute-window']
+    assert commutes[0]['kind'] == 'commute'
+    assert (commutes[0]['start_utc'], commutes[0]['end_utc']) == (
+        iso(T0 + timedelta(hours=40)), iso(T0 + timedelta(hours=41)))
+    assert db_sha(source_db) == before
+    with pytest.raises(ValueError, match='SHA256'):
+        extract_commutes(source_db, expected_sha256='0' * 64)
+
+
+def test_inject_commutes_by_horizon_and_tail_window():
+    base = {
+        'scenario_id': 'synthetic-window',
+        'reference_time_utc': iso(T0),
+        'horizon_hours': 120.0,
+        'history': [{'id': 'history-keep', 'kind': 'sleep_actual',
+                     'start_utc': iso(T0 - timedelta(hours=8)),
+                     'end_utc': iso(T0 - timedelta(hours=1))}],
+        'duties': [{'id': 'duty-keep', 'kind': 'duty',
+                    'start_utc': iso(T0 + timedelta(hours=10)),
+                    'end_utc': iso(T0 + timedelta(hours=11))}],
+        'tail_window': {'start_utc': iso(T0 + timedelta(hours=120)),
+                        'end_utc': iso(T0 + timedelta(hours=144)), 'duties': []},
+        'provenance': {},
+    }
+    commutes = [
+        {'id': 'commute-horizon', 'kind': 'commute',
+         'start_utc': iso(T0 + timedelta(hours=20)),
+         'end_utc': iso(T0 + timedelta(hours=21)), 'timezone': 'UTC'},
+        {'id': 'commute-crossing', 'kind': 'commute',
+         'start_utc': iso(T0 + timedelta(hours=119)),
+         'end_utc': iso(T0 + timedelta(hours=121)), 'timezone': 'UTC'},
+        {'id': 'commute-tail', 'kind': 'commute',
+         'start_utc': iso(T0 + timedelta(hours=125)),
+         'end_utc': iso(T0 + timedelta(hours=126)), 'timezone': 'UTC'},
+        {'id': 'commute-outside', 'kind': 'commute',
+         'start_utc': iso(T0 + timedelta(hours=150)),
+         'end_utc': iso(T0 + timedelta(hours=151)), 'timezone': 'UTC'},
+    ]
+    updated = inject_commutes(base, commutes, source_sha256='abc123')
+    assert [event['id'] for event in updated['duties']] == [
+        'duty-keep', 'commute-horizon', 'commute-crossing']
+    assert [event['id'] for event in updated['tail_window']['duties']] == [
+        'commute-crossing', 'commute-tail']
+    assert updated['history'] == base['history']
+    assert updated['provenance']['commute_event_count'] == 2
+    assert updated['provenance']['commute_tail_count'] == 2
+    assert updated['provenance']['commute_source_db_sha256'] == 'abc123'
+    assert updated['fixture_sha256'] == fixture_fingerprint(updated)
+    # Deterministic canonical serialization.
+    again = inject_commutes(base, commutes, source_sha256='abc123')
+    assert canonical_bytes(updated) == canonical_bytes(again)
 
 
 def test_default_source_sha256_is_pinned():

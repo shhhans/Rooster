@@ -11,13 +11,12 @@ from app.sleep_model import api
 from app.sleep_model.literature import (BIFURCATION_LONG_HOURS, MODE_BPRIME, local_clock_hours, sleep_latency_minutes,
                                         spontaneous_sleep_duration_hours)
 
-from .constants import (EQ18_MIN_PLAN_HOURS, GRID_STEP_HOURS, INSTINCTIVE_JITTER_MINUTES,
-                        INSTINCTIVE_STEP_MINUTES, natural_search_hours,
-                        SLEEP_EFFICIENCY_MIN, SOL_HARD_GATE_MINUTES)
+from .constants import (EQ18_MIN_PLAN_HOURS, EQ18_SOL_MINUTES, GRID_STEP_HOURS,
+                        INSTINCTIVE_JITTER_MINUTES, INSTINCTIVE_STEP_MINUTES,
+                        natural_search_hours, SOL_HARD_GATE_MINUTES)
 from .facade import evaluate_sleep_plan
 from .gate import duty_spans, fixed_commitment_spans
 from .replay_context import ReplayContext, validate_horizon
-from .sleep_math import realized_sleep_hours
 from .trajectory import PhaseTrack, subtract_spans
 
 
@@ -60,20 +59,30 @@ class InstinctiveScheduleResult:
 
 def simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
                                  horizon_hours=120.0, sol_trigger_minutes=SOL_HARD_GATE_MINUTES,
-                                 seed=None):
-    """Generate a schedule on a five-minute decision grid; jitter is at most five minutes."""
+                                 seed=None, enable_sleep_inertia=True):
+    """Generate a schedule on a five-minute decision grid; jitter is at most five minutes.
+
+    ``enable_sleep_inertia`` defaults to ``True`` (calibrated McCauley et al.
+    2024 overlay) and can be set explicitly to ``False`` to disable it.
+    Work-adjacent non-sleepable spans (Duty / flight / commute) and locked
+    fixed Commitments are subtracted from the free windows; generated blocks
+    are judged by the single-track Layer 2 gate with zero sleep buffer.
+    """
     validate_horizon(horizon_hours, GRID_STEP_HOURS)
     if not isinstance(sol_trigger_minutes, (int, float)) or isinstance(sol_trigger_minutes, bool) \
             or not math.isfinite(sol_trigger_minutes) or sol_trigger_minutes <= 0:
         raise ValueError('sol_trigger_minutes must be positive and finite')
     if seed is not None and (not isinstance(seed, int) or isinstance(seed, bool)):
         raise ValueError('seed must be an integer or None')
+    if not isinstance(enable_sleep_inertia, bool):
+        raise ValueError('enable_sleep_inertia must be boolean')
     t0 = dt(reference_time_utc)
     if t0 < dt(timeline_snapshot['now_utc']):
         raise ValueError('reference_time_utc precedes the snapshot knowledge cutoff')
     end = t0 + timedelta(hours=horizon_hours)
     core = api.compute(deepcopy(timeline_snapshot), [], start_utc=stamp(t0),
-                       end_utc=stamp(end), mode='forecast')
+                       end_utc=stamp(end), mode='forecast',
+                       enable_sleep_inertia=enable_sleep_inertia)
     snapshot = core['normalized']['snapshot']
     profile = snapshot['profile']
     zone = profile.get('home_timezone', 'UTC')
@@ -110,17 +119,20 @@ def simulate_instinctive_schedule(timeline_snapshot, *, reference_time_utc,
             if rng:
                 wake -= timedelta(minutes=rng.uniform(0, INSTINCTIVE_JITTER_MINUTES))
             duration = (wake - onset).total_seconds() / 3600
-            if duration < EQ18_MIN_PLAN_HOURS or realized_sleep_hours(duration, sol, natural) < duration * SLEEP_EFFICIENCY_MIN:
+            # Single-track physical feasibility: Eq 18 only binds at SOL >= 15 min.
+            if sol >= EQ18_SOL_MINUTES and duration < EQ18_MIN_PLAN_HOURS:
                 cursor += step
                 continue
             blocks.append({'id': f'instinctive-{len(blocks)}', 'start_utc': stamp(onset),
                            'end_utc': stamp(wake), 'timezone': zone})
             core = api.compute(deepcopy(timeline_snapshot), deepcopy(blocks), start_utc=stamp(t0),
-                               end_utc=stamp(end), mode='forecast')
+                               end_utc=stamp(end), mode='forecast',
+                               enable_sleep_inertia=enable_sleep_inertia)
             phase = PhaseTrack(core['trace'])
             cursor = wake + step
     report = evaluate_sleep_plan(timeline_snapshot, blocks, reference_time_utc=stamp(t0),
-                                 horizon_hours=horizon_hours)
+                                 horizon_hours=horizon_hours,
+                                 enable_sleep_inertia=enable_sleep_inertia)
     reasons = list(dict.fromkeys(reason.code for reason in report.validity_gate.failure_reasons))
     if not blocks:
         kind = FailureKind.NO_VALID_SLEEP_PLACEMENT

@@ -11,7 +11,7 @@ alongside main sleep and skip without post-hoc insertion.
 from datetime import datetime, timedelta
 from typing import List, Protocol, Sequence, Tuple
 
-from app.evaluation import INERTIA_BUFFER_HOURS, NAP_MAX_HOURS, SOL_HARD_GATE_MINUTES
+from app.evaluation import NAP_MAX_HOURS, SOL_HARD_GATE_MINUTES
 from app.sleep_model import api as sleep_api
 
 from .constants import (BOUNDARY_EPSILON_HOURS, EQ3_LONG_SLEEP_SIDE_HOURS,
@@ -41,15 +41,14 @@ def _main_sleep_placements(context: PlannerContext,
                            phase_track: PhaseTrack):
     """Yield deterministic Stage 1 main-sleep placements in one free window."""
     window_start, window_end = window
-    window_hours = (window_end - window_start).total_seconds() / 3600.0
-    if window_hours <= NAP_MAX_HOURS + BOUNDARY_EPSILON_HOURS:
+    if window_end <= window_start:
         return
     step = timedelta(minutes=context.scan_step_minutes)
     offset = timedelta(0)
     while window_start + offset < window_end:
         onset = window_start + offset
         remaining = (window_end - onset).total_seconds() / 3600.0
-        if remaining < NAP_MAX_HOURS + BOUNDARY_EPSILON_HOURS:
+        if remaining <= 0.0:
             break
         elapsed_hours = offset.total_seconds() / 3600.0
         state_onset = context.advance_awake(state_at_window_start, elapsed_hours)
@@ -87,8 +86,8 @@ class MainSleepActionExpander:
 
     Scans onsets on the shared step grid, prunes with ``SOL <= 30 min`` and
     the Eq 3 long-sleep side (``spontaneous > 6 h`` or open-ended), computes
-    the largest gate-feasible planned duration (Eq 17 cap, Eq 18 minimum,
-    NSF sleep efficiency, NASA main-sleep track bound), and advances the
+    the largest single-track-feasible planned duration (Eq 17 cap, Eq 18
+    minimum; no hard 40 min track split or 85% SE admission), and advances the
     real UMP state through sleep and the remainder of the window.
     """
 
@@ -127,14 +126,12 @@ class StrategicNapActionExpander:
       (``>= PRE_DUTY_NAP_MIN_WAKE_HOURS``);
     - **tight inter-Duty gap**: a horizon-interior gap between two Duties
       where no main-sleep placement is feasible and the gap is long enough
-      for a 30-40 min nap plus the mandatory 15 min post-wake inertia
-      buffer.
+      for a 30-40 min nap (0 min post-wake sleep buffer in the single-track
+      gate).
 
-    Every emitted nap satisfies the Layer 2 strategic-nap track rules
-    (``<= 40 min``, SOL hard gate, Eq 18, 15 min inertia buffer) and, as a
-    planner-side stricter admission constraint required by Issue #59, the
-    NSF 85% efficiency bound (Layer 2's strategic-nap track itself does not
-    gate on Eq 17 / efficiency). Each nap advances the real post-nap
+    Every emitted nap satisfies the single-track Layer 2 Sleep Block rules
+    (``<= 40 min`` action role, SOL hard gate, Eq 18, Eq 17; no 15 min buffer
+    and no extra SE admission). Each nap advances the real post-nap
     ``(S, d)`` state through the remainder of the window so downstream
     windows plan main sleep causally. At most one nap is allowed between
     consecutive main-sleep blocks.
@@ -207,9 +204,9 @@ class StrategicNapActionExpander:
             return []
         requires_elevated_wake = pre_duty and not tight_gap
         wake_since = context.continuous_wake_since(prior_blocks)
-        # Trigger windows end at a hard Duty boundary; every nap must leave
-        # the mandatory post-wake inertia buffer before that boundary.
-        end_limit = window_end - timedelta(hours=INERTIA_BUFFER_HOURS)
+        # Trigger windows end at a hard Duty boundary; single-track sleep
+        # buffer is 0 min, so a nap may wake right up to that boundary.
+        end_limit = window_end
         actions: List[WindowAction] = []
         seen = set()
         for duration_hours in self._durations_hours():

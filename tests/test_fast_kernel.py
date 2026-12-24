@@ -213,7 +213,7 @@ def test_baseline_metrics_trace_and_gate_align_with_official_evaluation(steady_c
 
 @pytest.mark.parametrize('plan_name, expected_passed, expected_codes', [
     ('empty', True, []),
-    ('duty-nap-buffer', False, [('duty_overlap', 'nap_inertia_buffer_violation')]),
+    ('duty-nap-buffer', False, [('duty_overlap',)]),
 ])
 def test_gate_verdict_and_failure_codes_align_for_boundary_plans(
         steady_case, plan_name, expected_passed, expected_codes):
@@ -223,9 +223,9 @@ def test_gate_verdict_and_failure_codes_align_for_boundary_plans(
     if plan_name == 'empty':
         blocks = []
     else:
-        # 11:00-11:30 UTC on day 1 overlaps the canonical 09:00-17:00 Duty and
-        # ends inside the 1 h post-nap buffer before that Duty's end; the
-        # 30 min block is a strategic nap, so both geometric codes fire.
+        # 11:00-11:30 UTC on day 1 overlaps the canonical 09:00-17:00 Duty;
+        # the block is a strategic-nap diagnostic track, and the single-track
+        # gate emits only the geometric duty_overlap (no inertia buffer).
         blocks = [{
             'id': 'steady-nap',
             'start_utc': '2026-06-01T11:00:00Z',
@@ -243,6 +243,23 @@ def test_gate_verdict_and_failure_codes_align_for_boundary_plans(
     assert fast.gate_criteria == official.validity_gate.criteria
     assert _fast_failure_codes(fast) == expected_codes
     assert _official_failure_codes(official) == expected_codes
+
+
+def test_fast_kernel_defaults_to_enabled_sleep_inertia(steady_case):
+    kernel = FastKernel(deepcopy(steady_case['snapshot']),
+                        reference_time_utc=steady_case['t0'],
+                        horizon_hours=steady_case['horizon'])
+    assert kernel.enable_sleep_inertia is True
+    disabled = FastKernel(deepcopy(steady_case['snapshot']),
+                          reference_time_utc=steady_case['t0'],
+                          horizon_hours=steady_case['horizon'],
+                          enable_sleep_inertia=False)
+    assert disabled.enable_sleep_inertia is False
+    configured_off = FastKernel(
+        deepcopy(steady_case['snapshot']), reference_time_utc=steady_case['t0'],
+        horizon_hours=steady_case['horizon'],
+        physiology_config={'enable_sleep_inertia': False})
+    assert configured_off.enable_sleep_inertia is False
 
 
 def test_evaluate_rejects_invalid_block_inputs(steady_case):

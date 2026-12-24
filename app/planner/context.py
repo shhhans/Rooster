@@ -17,8 +17,7 @@ from zoneinfo import ZoneInfo
 
 from app.evaluation import (DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS,
                             EQ18_MIN_PLAN_HOURS, EQ18_SOL_MINUTES,
-                            INERTIA_BUFFER_HOURS, NAP_MAX_HOURS,
-                            SLEEP_EFFICIENCY_MIN, SOL_HARD_GATE_MINUTES)
+                            NAP_MAX_HOURS, SOL_HARD_GATE_MINUTES)
 from app.sleep_model import api as sleep_api
 
 from .constants import (BOUNDARY_EPSILON_HOURS, EQ3_LONG_SLEEP_SIDE_HOURS,
@@ -264,15 +263,15 @@ class PlannerContext:
         return self.reference_time if latest is None else latest
 
     def hard_constraint_spans(self) -> Tuple[Tuple[datetime, datetime], ...]:
-        """All Duty and fixed-Commitment intervals in the snapshot."""
+        """All Duty / flight / commute and fixed-Commitment intervals."""
         return tuple(sorted(self.duty_spans + self.fixed_commitment_spans))
 
     def inertia_buffer_clear(self, wake: datetime) -> bool:
-        """True when no Duty / fixed Commitment overlaps the post-wake buffer."""
-        buffer_end = wake + timedelta(hours=INERTIA_BUFFER_HOURS)
-        for hard_start, hard_end in self.hard_constraint_spans():
-            if wake < hard_end and hard_start < buffer_end:
-                return False
+        """Single-track sleep buffer is 0 min, so no post-wake buffer remains.
+
+        Kept as a backward-compatible helper; the old 15 min nap-only buffer
+        is gone, and hard non-overlap is handled by the free windows.
+        """
         return True
 
     def duty_starts_at(self, instant: datetime) -> bool:
@@ -410,22 +409,20 @@ class PlannerContext:
     def main_sleep_bounds(self, onset: datetime, window_end: datetime,
                           sol_minutes: float,
                           natural_hours: Optional[float]) -> Optional[float]:
-        """Largest gate-feasible main-sleep duration in hours, or None.
+        """Largest single-track-feasible main-sleep duration in hours, or None.
 
         The duration is laid on the 15 min local-refinement grid below the
         natural Eq 3 cap (leaving deterministic boundary-adjustment slack),
-        while respecting Eq 17, Eq 18, NSF sleep efficiency and the main-sleep
-        track bound.
+        while respecting Eq 17 and Eq 18. The main-sleep action keeps its
+        diagnostic ``> 40 min`` role floor (the Strategic Nap action owns the
+        controlled-rest band), but the former NSF 85% efficiency admission is
+        removed so planner feasibility mirrors the single-track gate.
         """
         remaining = (window_end - onset).total_seconds() / 3600.0
         cap = remaining if natural_hours is None else min(remaining, natural_hours)
         cap = min(cap, remaining, natural_hours + EQ17_ROUNDING_TOLERANCE_HOURS
                   - BOUNDARY_EPSILON_HOURS) if natural_hours is not None else cap
-        sol_hours = sol_minutes / 60.0
-        lower = max(
-            NAP_MAX_HOURS + BOUNDARY_EPSILON_HOURS,
-            sol_hours / (1.0 - SLEEP_EFFICIENCY_MIN) + BOUNDARY_EPSILON_HOURS,
-        )
+        lower = NAP_MAX_HOURS + BOUNDARY_EPSILON_HOURS
         if sol_minutes >= EQ18_SOL_MINUTES:
             lower = max(lower, EQ18_MIN_PLAN_HOURS + BOUNDARY_EPSILON_HOURS)
         quantum_hours = MAIN_SLEEP_GRID_MINUTES / 60.0
@@ -438,65 +435,48 @@ class PlannerContext:
             return None
         return planned
 
+    def _single_track_feasible(self, state: Tuple[float, float], start: datetime,
+                               end: datetime, phase_track: PhaseTrack) -> bool:
+        planned_hours = (end - start).total_seconds() / 3600.0
+        if planned_hours <= 0.0:
+            return False
+        info = self._block_physiology(state, start, phase_track)
+        sol_minutes = info['sol_minutes']
+        natural = info['natural_hours']
+        if sol_minutes > SOL_HARD_GATE_MINUTES:
+            return False
+        if sol_minutes >= EQ18_SOL_MINUTES and planned_hours < EQ18_MIN_PLAN_HOURS:
+            return False
+        if natural is not None and planned_hours > natural + EQ17_ROUNDING_TOLERANCE_HOURS:
+            return False
+        return True
+
     def is_strategic_nap_feasible(self, state: Tuple[float, float], start: datetime,
                                   end: datetime, phase_track: PhaseTrack) -> bool:
-        """Planner-side Strategic Nap admission screen.
+        """Planner-side Strategic Nap admission screen (single-track gate).
 
-        Must satisfy the Layer 2 strategic-nap track rules: the ``<= 40 min``
-        controlled-rest bound, the SOL hard gate, Eq 18 (a nap is shorter
-        than 1 h, so its operative SOL bound is ``< 15 min``) and the
-        mandatory 15 min post-wake inertia buffer before any Duty / fixed
-        Commitment. On top of the Layer 2 track, Issue #59 requires every
-        generated Strategic Nap to reach the NSF 85% efficiency bound (SOL
-        deducted once), which Layer 2 deliberately does not gate on its
-        strategic-nap track; this stricter admission constraint belongs to
-        the planner only.
+        The nap action stays within the ``<= 40 min`` controlled-rest action
+        bound; its feasibility uses the same single-track physical rules as
+        every Layer 2 Sleep Block (SOL hard gate, Eq 18, Eq 17) with a 0 min
+        post-wake sleep buffer. The former stricter planner-only 85% SE
+        admission is removed to align with the single-track gate.
         """
         planned_hours = (end - start).total_seconds() / 3600.0
         if planned_hours <= 0.0:
             return False
         if planned_hours > NAP_MAX_HOURS + BOUNDARY_EPSILON_HOURS:
             return False
-        if not self.inertia_buffer_clear(end):
-            return False
-        info = self._block_physiology(state, start, phase_track)
-        sol_minutes = info['sol_minutes']
-        natural = info['natural_hours']
-        if sol_minutes > SOL_HARD_GATE_MINUTES:
-            return False
-        if sol_minutes >= EQ18_SOL_MINUTES and planned_hours < EQ18_MIN_PLAN_HOURS:
-            return False
-        available = max(0.0, planned_hours - sol_minutes / 60.0)
-        realized = min(available, natural) if natural is not None else available
-        efficiency = realized / planned_hours
-        return efficiency >= SLEEP_EFFICIENCY_MIN
+        return self._single_track_feasible(state, start, end, phase_track)
 
     def is_block_gate_feasible(self, state: Tuple[float, float], start: datetime,
                                end: datetime, phase_track: PhaseTrack,
                                role: str = MAIN_SLEEP_ROLE) -> bool:
-        """Cheap Layer 1 mirror of the Layer 2 block validity rules."""
+        """Cheap Layer 1 mirror of the single-track Layer 2 block rules."""
         if role == STRATEGIC_NAP_ROLE:
             return self.is_strategic_nap_feasible(state, start, end, phase_track)
         if role != MAIN_SLEEP_ROLE:
             return False
-        planned_hours = (end - start).total_seconds() / 3600.0
-        if planned_hours <= NAP_MAX_HOURS:
-            return False
-        info = self._block_physiology(state, start, phase_track)
-        sol_minutes = info['sol_minutes']
-        natural = info['natural_hours']
-        if sol_minutes > SOL_HARD_GATE_MINUTES:
-            return False
-        if sol_minutes >= EQ18_SOL_MINUTES and planned_hours < EQ18_MIN_PLAN_HOURS:
-            return False
-        if natural is not None and not natural > EQ3_LONG_SLEEP_SIDE_HOURS:
-            return False
-        if natural is not None and planned_hours > natural + EQ17_ROUNDING_TOLERANCE_HOURS:
-            return False
-        available = max(0.0, planned_hours - sol_minutes / 60.0)
-        realized = min(available, natural) if natural is not None else available
-        efficiency = realized / planned_hours if planned_hours > 0 else 0.0
-        return efficiency >= SLEEP_EFFICIENCY_MIN
+        return self._single_track_feasible(state, start, end, phase_track)
 
     def plan_is_feasible(self, blocks: Sequence[PlacedSleep]) -> bool:
         """Full main-sleep / nap gate screen using the plan's real phase track."""
