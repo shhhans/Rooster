@@ -396,6 +396,39 @@ def test_explicit_statuses_are_distinct_and_audited(steady):
     assert confirmation.required_authorizations
 
 
+def test_certificate_infeasible_is_distinct_from_bounded_queue_exhaustion(steady):
+    # Certificate path: every legal free window is shorter than the required
+    # continuous main sleep, proved before any candidate evaluation.
+    certificate_seed = WarmStartSeed(
+        'certificate', 'user_accepted', steady['snapshot']['snapshot_id'],
+        steady['blocks'], min_continuous_main_minutes=30 * 60.0)
+    certificate = repair_warm_start_seed(
+        steady['kernel'], certificate_seed, budget=10)
+    assert certificate.status == 'proven_infeasible'
+    assert certificate.evaluations == 0
+    assert 'no legal free window' in certificate.reason
+    assert certificate.recommended_plan is None
+
+    # Bounded-queue exhaustion path: the 14 h requirement fits the longest
+    # 16 h legal free window (so no geometry certificate exists), all edits are
+    # authorized (no blocked authority path), and the evaluation budget 300 is
+    # never exhausted; the finite (depth/proposal-capped) queue simply runs out.
+    queue_seed = WarmStartSeed(
+        'queue', 'user_accepted', steady['snapshot']['snapshot_id'],
+        steady['blocks'], allow_shift=True, allow_resize=True,
+        min_continuous_main_minutes=14 * 60.0)
+    exhausted = repair_warm_start_seed(
+        steady['kernel'], queue_seed, budget=300)
+    assert exhausted.status == 'budget_exhausted'
+    assert exhausted.status != 'proven_infeasible'
+    assert 'bounded deterministic repair queue exhausted' in exhausted.reason
+    assert exhausted.evaluations < exhausted.budget
+    assert exhausted.evaluations == len(exhausted.attempts)
+    assert exhausted.diagnosis.valid_structure is True
+    assert exhausted.blocked_alternatives == ()
+    assert exhausted.recommended_plan is None
+
+
 def test_budget_accounting_protects_cold_from_invalid_and_duplicate_seeds(steady):
     assert BUDGET_REFLOW_ORDER == ('cold', 'hot_neighborhood', 'repair')
     with pytest.raises(ValueError):

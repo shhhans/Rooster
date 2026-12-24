@@ -1511,7 +1511,9 @@ def _repair_warm_start_seed_impl(
             evaluations=evaluated_count, budget=budget)
 
     # Queue exhausted under the bounded neighborhood and no unauthorized path
-    # was found. Locked conflicts explicitly require user confirmation.
+    # was found. Without a structural infeasibility certificate this is only
+    # "not found in this bounded deterministic pass", never proof of
+    # infeasibility, so report budget_exhausted rather than proven_infeasible.
     if diagnosis.locked_conflicts:
         required = tuple(
             f'locked_block_conflict:{index}'
@@ -1532,9 +1534,9 @@ def _repair_warm_start_seed_impl(
             required_authorizations=required,
             evaluations=evaluated_count, budget=budget)
     return WarmStartRepairResult(
-        status='proven_infeasible',
-        reason='no authorized repair in the bounded finite queue satisfies '
-               'the physiology gate and commitments',
+        status='budget_exhausted',
+        reason='bounded deterministic repair queue exhausted without a '
+               'qualifying plan (no structural infeasibility certificate)',
         seed=seed, diagnosis=diagnosis,
         original_plan=original_plan,
         repaired_plan=None, repaired_roles=None,
