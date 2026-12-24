@@ -270,6 +270,16 @@ class RoosterFullArm:
                                     'balanced_found': balanced is not None,
                                     'candidate_count': len(result.candidates),
                                     'balanced_blocks': balanced_blocks or [],
+                                    'policy_selection': result.metadata.get(
+                                        'policy_selection'),
+                                    'search_backend': result.metadata.get(
+                                        'search_backend'),
+                                    'more_daytime_found':
+                                        result.more_daytime is not None,
+                                    'less_fatigue_found':
+                                        result.less_fatigue is not None,
+                                    'reserve_first_found':
+                                        result.reserve_first is not None,
                                     'stats': stats}}],
             usage=None, latency_ms=None, model=None)
         if balanced_blocks is None:

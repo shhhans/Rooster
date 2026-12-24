@@ -20,7 +20,7 @@ Policies are explicit versioned specs:
 """
 from dataclasses import dataclass
 import math
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 from .models import PlannerMetrics
 
@@ -104,6 +104,9 @@ class PolicySpec:
         }
 
 
+#: LEGACY ARCHIVE (ADR-0005 comparison only): explicit 4D policy orientation.
+#: New code defaults to ``NEW_3D_POLICY`` and selects the old 4D policy only
+#: through an explicit ``policy_version='old_4d'`` legacy experiment.
 OLD_4D_POLICY = PolicySpec(
     version='adr0005_4d',
     label='旧 4D 政策 (ADR-0005)',
@@ -161,6 +164,8 @@ NEW_3D_POLICY = PolicySpec(
     ),
 )
 
+#: LEGACY ARCHIVE: event-search prototype archive orientation retained only
+#: for compatibility with the standalone event-search result contracts.
 EVENT_SEARCH_LEGACY_4D_POLICY = PolicySpec(
     version='event_search_legacy_4d',
     label='Event search legacy 4D archive',
@@ -313,7 +318,7 @@ def _coerce_raw(value: Any) -> RawMetrics:
 
 
 def project_raw_metrics(raw: RawMetrics | PlannerMetrics,
-                        policy: PolicySpec = OLD_4D_POLICY) -> Tuple[float, ...]:
+                        policy: PolicySpec = NEW_3D_POLICY) -> Tuple[float, ...]:
     """Project one raw/legacy metrics record into a named oriented tuple."""
     return policy.project(_coerce_raw(raw))
 
@@ -329,7 +334,7 @@ def _candidate_raw(candidate: Any) -> RawMetrics:
 
 
 def project_candidate(candidate: Any,
-                      policy: PolicySpec = OLD_4D_POLICY) -> Tuple[float, ...]:
+                      policy: PolicySpec = NEW_3D_POLICY) -> Tuple[float, ...]:
     """Project any evaluated/candidate record into the policy objective vector."""
     return policy.project(_candidate_raw(candidate))
 
@@ -377,7 +382,7 @@ def dominates(a: Sequence[float], b: Sequence[float]) -> bool:
 
 
 def extract_frontier(evaluated: Sequence[EvaluatedPlan],
-                     policy: PolicySpec = OLD_4D_POLICY) -> List[EvaluatedPlan]:
+                     policy: PolicySpec = NEW_3D_POLICY) -> List[EvaluatedPlan]:
     """Strict Pareto non-dominated frontier under ``policy`` (oriented higher-is-better)."""
     vectors = [project_candidate(candidate, policy) for candidate in evaluated]
     frontier = []
@@ -451,7 +456,7 @@ def select_policy_picks(
 
 def select_policy_picks_for(
     frontier: Sequence[Any],
-    policy: PolicySpec = OLD_4D_POLICY,
+    policy: PolicySpec = NEW_3D_POLICY,
 ) -> Tuple[Dict[str, int], List[Tuple[float, ...]], List[Tuple[float, ...]], List[float]]:
     """Deterministically select named picks on a frontier under ``policy``.
 
@@ -491,11 +496,11 @@ def select_policy_picks_for(
         distances[index],) + tuple(-value for value in objectives[index])
         + (signature(index),))
     picks: Dict[str, int] = {'balanced': balanced}
-    if policy is OLD_4D_POLICY:
+    if policy.version == OLD_4D_POLICY.version:
         picks['waking_first'] = extreme(0)
         picks['recovery_first'] = extreme(1)
         picks['habit_aligned'] = extreme(3)
-    elif policy is NEW_3D_POLICY:
+    elif policy.version == NEW_3D_POLICY.version:
         # 3D oriented vector is (W_eff, -exceedance_hours, reserve_score).
         picks['more_daytime'] = min(range(len(frontier)), key=lambda index: (
             -objectives[index][0], -objectives[index][1], -objectives[index][2],

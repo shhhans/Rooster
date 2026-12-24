@@ -5,19 +5,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 @dataclass(frozen=True)
 class PlannerMetrics:
-    """The four legacy objective dimensions plus retained raw Layer 2 metrics.
+    """Legacy four fields plus retained raw Layer 2 metrics and 3D default.
 
-    Legacy 4D (ADR-0005) objective directions: ``off_duty_waking_quality``
-    (``W_eff``), ``reserve_score`` (endpoint **ReserveScore** of the causal
-    **Slow-Debt Recovery Curve**) and ``habit_commitment_alignment`` (negative
-    **Habit** deviation minus flexible **Commitment** overlap) are maximized;
-    ``cpd_mean_hours`` (internal-phase **Composite Phase Deviation**) is
-    minimized.
-
-    Extended raw metrics keep the individual Layer 2 components available
-    for the explicit 3D policy (``supra_exceedance_hours`` in hours of severe
-    fatigue above 340 ms, endpoint ``reserve_score`` and ``W_eff``) without
-    redefining any legacy field.
+    The production default policy (ADR-0006) is the explicit 3D frontier:
+    ``off_duty_waking_quality`` (``W_eff``), severe-fatigue
+    ``supra_exceedance_hours`` (``> 340 ms`` non-duty awake, minimized), and
+    endpoint ``reserve_score`` of the causal **Slow-Debt Recovery Curve**
+    (maximized). The legacy ADR-0005 4D fields (``cpd_mean_hours`` and
+    ``habit_commitment_alignment``) remain available for explicit historical
+    comparison without redefining any legacy field value.
     """
 
     off_duty_waking_quality: float
@@ -37,7 +33,7 @@ class PlannerMetrics:
 
     @property
     def objective_vector(self) -> Tuple[float, float, float, float]:
-        """Legacy four dimensions oriented so higher is better."""
+        """Legacy four dimensions (ADR-0005 comparison) oriented higher-is-better."""
         return (self.off_duty_waking_quality, self.reserve_score,
                 -self.cpd_mean_hours, self.habit_commitment_alignment)
 

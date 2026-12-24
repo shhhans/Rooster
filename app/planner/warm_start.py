@@ -28,16 +28,14 @@ Only the six explicit outcomes are returned by repair:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 import math
 import time
-from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
+from typing import Any, Literal, Mapping, Sequence
 
 from app.contracts.time import dt, stamp
 from app.evaluation.constants import (
-    EQ17_ROUNDING_TOLERANCE_HOURS,
     EQ18_MIN_PLAN_HOURS,
-    EQ18_SOL_MINUTES,
     NAP_MAX_HOURS,
 )
 
@@ -2032,7 +2030,7 @@ def preference_weighted_waking_hours(
     if landscape is None:
         return float(evaluation.w_eff)
     from .landscape import (
-        CandidateObservation, WakingSample, _preference_weighted_hours,
+        CandidateObservation, WakingSample, _preference_weighted_hours_for_landscape,
         geometry_from_kernel, validate_landscape,
     )
     geometry = geometry_from_kernel(kernel)
@@ -2051,8 +2049,8 @@ def preference_weighted_waking_hours(
         reserve_score_end=float(evaluation.reserve_score[-1]),
         samples=samples,
         source='cooperative-refinement')
-    return float(_preference_weighted_hours(
-        observation, landscape.bands, geometry.daytime_spans_us))
+    return float(_preference_weighted_hours_for_landscape(
+        observation, landscape, geometry))
 
 
 def _free_spans_for_blocks(kernel: FastKernel,

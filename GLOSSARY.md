@@ -23,8 +23,12 @@ An individual work obligation parsed from a **Roster** (such as a flight, traini
 _Avoid_: Shift event, work block
 
 **Commitment**:
-A user's non-**Duty** life arrangement (such as commuting or personal plans), classified as either fixed (immovable) or flexible (negotiable), representing part of living well off-duty.
-_Avoid_: Hard event, soft event, generic event
+A user's non-**Duty** personal-life arrangement (such as personal plans or family time), classified as either fixed (immovable) or flexible (negotiable), representing part of living well off-duty.
+_Avoid_: Hard event, soft event, generic event, commute
+
+**Commute**:
+A work-adjacent travel interval to or from **Duty** that is an immovable, non-sleepable hard boundary like **Duty** itself, but is not counted as personal-life awake time or living-well time.
+_Avoid_: Commitment, personal time, duty
 
 **Habit**:
 A user's recurring sleep-wake routine and behavioral inertia (such as typical bedtime and wake window) that a **Sleep Plan** should respect unless recovery needs justify deviating.
@@ -41,7 +45,7 @@ The user's unadjusted default routine sleep pattern -- the recurring sleep-wake 
 _Avoid_: Baseline, default plan, routine schedule
 
 **Sleep Plan**:
-A user's active, forward-looking set of **Sleep Block**s maintained within the feasible space left by **Duty** and fixed **Commitment**s.
+A user's active, forward-looking set of **Sleep Block**s maintained within the feasible space left by **Duty**, **Commute**, and fixed **Commitment**s.
 _Avoid_: Sleep event, suggested sleep
 
 **Sleep Block**:
@@ -49,7 +53,7 @@ A single planned sleep interval within a **Sleep Plan** that a user can follow (
 _Avoid_: Sleep slot, sleep item
 
 **Strategic Nap**:
-A short planned sleep of at most 40 min -- the NASA controlled-rest bound (Rosekind et al. 1994/1995) -- evaluated on its own track with the 15 min post-wake sleep-inertia buffer before **Duty** or fixed **Commitment**s, and never judged by the main-sleep duration rules or the short-nap bifurcation cliff side, so valid prophylactic naps are not falsely rejected.
+A short planned sleep of at most 40 min -- the NASA controlled-rest bound (Rosekind et al. 1994/1995) -- admitted under the same single-track physical-feasibility rules as every **Sleep Block**: zero intrusion into **Duty**, **Commute**, or fixed **Commitment**s, a 0 min hard post-wake buffer, and post-wake sleep inertia carried directly in the continuous alertness trajectory. The legacy 15 min hard buffer, 40 min dual-track hard split, and 85% sleep-efficiency hard gate are retired; prophylactic naps are not rejected by obsolete track-split or efficiency cliffs.
 _Avoid_: Power nap, long nap
 
 **Proposal**:
@@ -98,16 +102,16 @@ _Avoid_: Lookahead, forecast window
 Whether a user can physiologically fall asleep and stay asleep during a **Sleep Block** under ideal sleep-environment conditions (quiet, dark, comfortable temperature), determined solely by history-driven sleep pressure, circadian phase, and relevant enabled-**Track** intake (such as melatonin).
 _Avoid_: Sleepability, sleep pressure check
 
-**Validity**:
-Whether a **Sleep Plan** passes the strict validity gate: zero intrusion into **Duty** or fixed **Commitment**s, plus the literature-anchored physiological limits (SOL hard gate and optimal band, Vital-Lopez 2021b Eqs 17-18, NSF adult sleep efficiency, **Strategic Nap** track rules with the post-wake inertia buffer).
-_Avoid_: Correctness, legality
+**Physical Feasibility**:
+Whether a **Sleep Plan** passes the strict single-track physical gate: zero intrusion into **Duty**, **Commute**, or fixed **Commitment**s, plus the literature-anchored physiological limits (the sleep-onset-latency hard gate and informational optimal band, the spontaneous-duration and minimum-plan bounds, and the **Sleep Block** role rules). Post-wake sleep inertia is accounted for directly in the continuous alertness trajectory rather than as a hard post-wake buffer, and sleep efficiency is diagnostic rather than a hard gate. Replaces the older Validity vocabulary.
+_Avoid_: Validity, correctness, legality
 
 **Baseline**:
 Reserved exclusively for offline evaluation control groups: a reference plan that a candidate **Sleep Plan** is compared against pairwise (such as a deterministic no-proactive-planning schedule or a deferred **Proposal**), never the user's routine pattern (the **Habitual Schedule**).
 _Avoid_: Habitual Schedule, default plan, routine schedule
 
 **Instinctive Sleeper**:
-A threshold-driven offline **Baseline** and fallback that schedules physiologically sustainable sleep in time free of **Duty** and fixed **Commitment**s, with an explicit failure result if it cannot produce a valid plan.
+A threshold-driven offline **Baseline** and fallback that schedules physiologically sustainable sleep in time free of **Duty**, **Commute**, and fixed **Commitment**s, with an explicit failure result if it cannot produce a physically feasible plan.
 _Avoid_: Habitual Schedule, observed sleep
 
 **Slow-Debt Recovery Curve**:
@@ -131,9 +135,41 @@ The internal-phase circadian misalignment summary (Fischer et al. 2016, CPD) com
 _Avoid_: Jet lag score, social jetlag
 
 **Off-Duty Waking Quality**:
-The objective measurement of waking life outside **Duty** and planned sleep: primary-source metrics (non-duty awake hours; supra-340 ms 0.06% BAC exceedance hours and AUC; PVT mean/P95/peak RT with the Basner & Dinges 2011 response speed `1000/RT`; and flexible **Commitment** / **Habit** / local-daytime compatibility) plus the `W_eff` display integral anchored to the 340 ms threshold and a pre-fixed local daytime window, never body CBT.
+The objective measurement of waking life outside **Duty**, **Commute**, and planned sleep: primary-source metrics (non-duty awake hours; supra-340 ms 0.06% BAC exceedance hours and AUC; PVT mean/P95/peak RT with the Basner & Dinges 2011 response speed `1000/RT`; and flexible **Commitment** / **Habit** / local-daytime compatibility) plus the `W_eff` display integral anchored to the 340 ms threshold and a pre-fixed local daytime window, never body CBT.
 _Avoid_: Alertness score, duty performance
 
+**Waking Landscape**:
+The continuous waking-value terrain over the planning horizon that rewrites only the first dimension of the intent view: a smooth circadian baseline that switches with rhythm intent, plus convexly composed smooth pull peaks and valleys whose width and slope are independent parameters. One vocabulary expresses raising a peak, digging a valley, night activity, a flexible-schedule gentle peak, and a wide peak inferred from vague phrasing; inferred wide peaks carry explicit inference provenance. The terrain never changes physical feasibility, the raw objective dimensions, or the independent objective judgment.
+_Avoid_: Objective function, utility score, hard constraint
+
+**Cold Start**:
+The planning action that searches forward from deterministic fresh seeds derived from the scenario's free windows and habits, evaluating candidates on the Layer 1 physics and Layer 2 gate without seeding the passive **Instinctive Sleeper** baseline into the candidate pool.
+_Avoid_: Default plan, baseline seeding
+
+**Warm Start**:
+The planning action that starts from an explicitly supplied existing plan with recorded provenance (user-accepted or model-draft), replays it onto a fresh snapshot by absolute time, and keeps edits within the seed's explicitly granted authority and pinned blocks.
+_Avoid_: Baseline, cached plan
+
+**Bounded Repair**:
+The finite deterministic planning action that diagnoses a **Warm Start** plan, proposes authority-respecting fixes in a bounded queue, re-evaluates every node on the full trajectory, and returns a distinct outcome such as accepted as-is, repaired within authority, requires confirmation, proven infeasible, budget exhausted, or stale snapshot.
+_Avoid_: Auto-fix, unbounded retry
+
+**Continuous Polish**:
+The fixed-topology deterministic local refinement action that adjusts free block boundaries by finite-difference cooperative steps under physical/gate guardrails and cliff backtracking, leaving pinned blocks untouched.
+_Avoid_: Local search, gradient descent
+
+**More Daytime (白天多些时间)**:
+The deterministic 3D lifestyle pick that first maximizes off-duty waking quality (effective daytime waking), then minimizes severe-fatigue exceedance, then maximizes **ReserveScore**.
+_Avoid_: Waking-first, duty alertness pick
+
+**Less Fatigue (少些疲惫)**:
+The deterministic 3D lifestyle pick that first minimizes severe-fatigue exceedance duration, then maximizes off-duty waking quality, then maximizes **ReserveScore**.
+_Avoid_: Recovery-first, safety score pick
+
+**Reserve First (留足后劲)**:
+The deterministic 3D lifestyle pick that first maximizes endpoint **ReserveScore**, then minimizes severe-fatigue exceedance, then maximizes off-duty waking quality.
+_Avoid_: Sleep-bank pick, readiness max
+
 **Efficacy**:
-The demonstrable improvement of a **Sleep Plan** over a **Baseline** across the decoupled Layer 2 dimensions -- strict **Validity** gate passage, the causal **Slow-Debt Recovery Curve** and **ReserveScore**, internal-phase **Composite Phase Deviation**, and **Off-Duty Waking Quality** -- reported as transparent per-dimension deltas rather than a single duty-coupled scalar utility.
+The demonstrable improvement of a **Sleep Plan** over a **Baseline** across the decoupled Layer 2 dimensions -- strict **Physical Feasibility** gate passage, the causal **Slow-Debt Recovery Curve** and **ReserveScore**, internal-phase **Composite Phase Deviation**, and **Off-Duty Waking Quality** -- reported as transparent per-dimension deltas rather than a single duty-coupled scalar utility.
 _Avoid_: Optimality, duty alertness score, single utility score

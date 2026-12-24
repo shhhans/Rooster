@@ -20,7 +20,7 @@ from app.evaluation import (DUTY_EVENT_KINDS, EQ17_ROUNDING_TOLERANCE_HOURS,
                             NAP_MAX_HOURS, SOL_HARD_GATE_MINUTES)
 from app.sleep_model import api as sleep_api
 
-from .constants import (BOUNDARY_EPSILON_HOURS, EQ3_LONG_SLEEP_SIDE_HOURS,
+from .constants import (BOUNDARY_EPSILON_HOURS,
                         EQ3_SEARCH_HOURS, MAIN_SLEEP_GRID_MINUTES,
                         MAIN_SLEEP_ROLE, STRATEGIC_NAP_ROLE)
 

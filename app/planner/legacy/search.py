@@ -5,7 +5,7 @@ from typing import Dict, List, Sequence, Tuple
 
 from .actions import WindowActionExpander
 from .context import PlacedSleep, PlannerContext
-from .pareto import dominates, min_max_normalize
+from ..pareto import dominates, min_max_normalize
 
 
 @dataclass(frozen=True)

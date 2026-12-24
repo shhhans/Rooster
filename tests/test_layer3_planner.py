@@ -5,10 +5,22 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.planner import PlannerResult, plan_sleep_schedules
+from app.planner import PlannerResult, plan_sleep_schedules as _plan_sleep_schedules
+from app.planner.pipeline import PlannerExperimentConfig
 
 UTC = timezone.utc
 T0 = datetime(2027, 4, 6, 7, 0, tzinfo=UTC)
+
+#: The behavioural contracts below target the explicitly archived ADR-0005
+#: beam + legacy 4D comparison path; the production default is covered by the
+#: default 3D integration test at the end of this module.
+LEGACY_EXPERIMENT = PlannerExperimentConfig(search_backend='beam',
+                                            policy_version='old_4d')
+
+
+def _plan_legacy(timeline_snapshot, **kwargs):
+    return _plan_sleep_schedules(timeline_snapshot,
+                                 experiment=LEGACY_EXPERIMENT, **kwargs)
 
 
 def iso(value):
@@ -133,7 +145,7 @@ def scenario():
 
 @pytest.fixture(scope='module')
 def solved(scenario):
-    return plan_sleep_schedules(
+    return _plan_legacy(
         scenario, reference_time_utc=iso(T0), horizon_hours=MODULE_HORIZON,
         **MODULE_KWARGS)
 
@@ -200,7 +212,7 @@ def test_commute_is_hard_non_sleepable_for_planner():
                'timezone': 'UTC'}
     snapshot = make_snapshot(horizon=24.0,
                              extra_events=(duty('duty-1', 2, 10), commute))
-    result = plan_sleep_schedules(
+    result = _plan_legacy(
         snapshot, reference_time_utc=iso(T0), horizon_hours=24.0,
         beam_width=2, refine_top_k=1, refine_rounds=0,
         max_evaluated_candidates=2)
@@ -268,7 +280,7 @@ def test_frontier_is_strictly_nondominated_and_matches_manual_policy_picks(solve
 # ---------------------------------------------------------------------------
 
 def test_identical_inputs_produce_identical_plans_and_picks(scenario, solved):
-    second = plan_sleep_schedules(
+    second = _plan_legacy(
         scenario, reference_time_utc=iso(T0), horizon_hours=MODULE_HORIZON,
         **MODULE_KWARGS)
     assert second.stats == solved.stats
@@ -290,7 +302,7 @@ def test_identical_inputs_produce_identical_plans_and_picks(scenario, solved):
 
 def test_single_point_frontier_normalizes_degenerate_dimensions_to_one():
     snapshot = make_snapshot(horizon=24.0, extra_events=(duty('duty-1', 2, 10),))
-    result = plan_sleep_schedules(
+    result = _plan_legacy(
         snapshot, reference_time_utc=iso(T0), horizon_hours=24.0,
         beam_width=1, refine_top_k=1, refine_rounds=0, max_evaluated_candidates=1)
     assert len(result.candidates) == 1
@@ -306,7 +318,7 @@ def test_single_point_frontier_normalizes_degenerate_dimensions_to_one():
 
 def test_infeasible_input_returns_clear_empty_frontier():
     snapshot = make_snapshot(horizon=24.0, extra_events=(duty('duty-all-day', 0, 24),))
-    result = plan_sleep_schedules(
+    result = _plan_legacy(
         snapshot, reference_time_utc=iso(T0), horizon_hours=24.0)
     assert result.stats.free_window_count == 0
     assert result.stats.evaluated_candidates == 0
@@ -329,7 +341,7 @@ def test_solver_reaches_legitimate_shifted_main_sleep():
     snapshot = make_snapshot(
         horizon=24.0,
         extra_events=(duty('duty-day', 2, 10), duty('duty-pre-dawn', 22, 24)))
-    result = plan_sleep_schedules(
+    result = _plan_legacy(
         snapshot, reference_time_utc=iso(T0), horizon_hours=24.0,
         beam_width=2, refine_top_k=2, max_evaluated_candidates=4)
     assert result.candidates
@@ -354,7 +366,7 @@ def test_solver_reaches_legitimate_shifted_main_sleep():
 
 
 def test_refine_top_k_zero_keeps_deduplicated_stage1_terminals(scenario):
-    result = plan_sleep_schedules(
+    result = _plan_legacy(
         scenario, reference_time_utc=iso(T0), horizon_hours=MODULE_HORIZON,
         beam_width=4, refine_top_k=0, refine_rounds=2,
         max_evaluated_candidates=4)
@@ -380,7 +392,7 @@ def test_refine_top_k_zero_keeps_deduplicated_stage1_terminals(scenario):
 def test_multiday_transmeridian_candidates_pass_phase_aligned_validation():
     horizon = 72.0
     snapshot, travel_t0 = make_travel_snapshot(horizon=horizon)
-    result = plan_sleep_schedules(
+    result = _plan_legacy(
         snapshot, reference_time_utc=iso(travel_t0), horizon_hours=horizon,
         beam_width=3, refine_top_k=2, refine_rounds=1,
         max_evaluated_candidates=4)
@@ -464,7 +476,7 @@ def pre_duty_nap_scenario():
 
 @pytest.fixture(scope='module')
 def pre_duty_nap_solved(pre_duty_nap_scenario):
-    return plan_sleep_schedules(
+    return _plan_legacy(
         pre_duty_nap_scenario, reference_time_utc=iso(NAP_T0),
         horizon_hours=NAP_HORIZON, **NAP_SOLVE_KWARGS)
 
@@ -481,7 +493,7 @@ def tight_gap_nap_scenario():
 
 @pytest.fixture(scope='module')
 def tight_gap_nap_solved(tight_gap_nap_scenario):
-    return plan_sleep_schedules(
+    return _plan_legacy(
         tight_gap_nap_scenario, reference_time_utc=iso(NAP_T0),
         horizon_hours=NAP_HORIZON, **NAP_SOLVE_KWARGS)
 
@@ -628,7 +640,7 @@ def observed_wake_before_ref_solved():
         t0=NAP_T0, history_end=NAP_T0 - timedelta(hours=17),
         sleep_hours=4.0,
         duties=(_nap_duty('short-duty-early', 6 * 60, 10 * 60),))
-    return snapshot, plan_sleep_schedules(
+    return snapshot, _plan_legacy(
         snapshot, reference_time_utc=iso(NAP_T0), horizon_hours=24.0,
         **NAP_SOLVE_KWARGS)
 
@@ -664,7 +676,7 @@ def short_wake_tight_gap_solved():
              'end_utc': iso(t0 + timedelta(hours=8, minutes=50)),
              'timezone': 'UTC'},
         ))
-    return snapshot, plan_sleep_schedules(
+    return snapshot, _plan_legacy(
         snapshot, reference_time_utc=iso(t0), horizon_hours=24.0,
         **NAP_SOLVE_KWARGS)
 
@@ -696,7 +708,7 @@ def long_tight_gap_solved():
             _nap_duty('long-gap-duty-1', 9 * 60, 12 * 60),
             _nap_duty('long-gap-duty-2', 13 * 60 + 30, 16 * 60 + 30),
         ))
-    return snapshot, plan_sleep_schedules(
+    return snapshot, _plan_legacy(
         snapshot, reference_time_utc=iso(t0), horizon_hours=24.0,
         **NAP_SOLVE_KWARGS)
 
@@ -716,3 +728,53 @@ def test_tight_gap_beyond_sixty_minutes_triggers_nap_when_main_sleep_infeasible(
         <= gap_end
     ]
     assert gap_naps
+
+
+# ---------------------------------------------------------------------------
+# 8. Production default: enhanced event_search + explicit 3D frontier
+# ---------------------------------------------------------------------------
+def test_default_solver_is_enhanced_event_search_with_3d_lifestyle_picks(scenario):
+    from app.planner.pipeline import DEFAULT_EVENT_SEARCH_CONFIG
+    assert DEFAULT_EVENT_SEARCH_CONFIG.max_evaluations == 240
+    assert DEFAULT_EVENT_SEARCH_CONFIG.window_anchored_seeds is True
+    assert DEFAULT_EVENT_SEARCH_CONFIG.window_reanchor_moves is True
+    assert DEFAULT_EVENT_SEARCH_CONFIG.clip_to_spontaneous is True
+    assert DEFAULT_EVENT_SEARCH_CONFIG.max_proposals_per_parent == 20
+    assert PlannerExperimentConfig().search_backend == 'event_search'
+    assert PlannerExperimentConfig().policy_version == 'new_3d'
+
+    result = _plan_sleep_schedules(
+        scenario, reference_time_utc=iso(T0), horizon_hours=MODULE_HORIZON,
+        max_evaluated_candidates=4)
+    assert result.metadata['search_backend'] == 'event_search'
+    assert result.metadata['event_search_max_evaluations'] == 240
+    assert result.metadata['event_search_switches'] == {
+        'window_anchored_seeds': True,
+        'window_reanchor_moves': True,
+        'max_proposals_per_parent': 20,
+        'clip_to_spontaneous': True,
+    }
+    assert result.metadata['policy_version'] == 'astra_3d'
+    assert result.metadata['policy_selection'] == '3d_minmax_utopia_knee'
+    assert result.more_daytime is not None
+    assert result.less_fatigue is not None
+    assert result.reserve_first is not None
+    assert result.balanced is not None
+    assert result.waking_first is None
+    assert result.recovery_first is None
+    assert result.habit_aligned is None
+    assert result.candidates
+    for candidate in result.candidates:
+        assert candidate.report.validity_gate.passed is True
+        assert len(candidate.normalized_metrics) == 3
+        assert 0.0 <= candidate.utopia_distance <= math.sqrt(3.0)
+    vectors = [
+        (candidate.metrics.off_duty_waking_quality,
+         -candidate.metrics.supra_exceedance_hours,
+         candidate.metrics.reserve_score)
+        for candidate in result.candidates]
+    for index, first in enumerate(vectors):
+        for other_index, second in enumerate(vectors):
+            if index != other_index:
+                assert not (all(a >= b for a, b in zip(first, second))
+                            and any(a > b for a, b in zip(first, second)))
