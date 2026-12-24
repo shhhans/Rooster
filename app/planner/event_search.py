@@ -149,10 +149,31 @@ class EventSearchConfig:
     #: Eq 17 planned-vs-spontaneous duration rule, clip each offending block to
     #: its reported spontaneous duration and re-evaluate it in budget.
     clip_to_spontaneous: bool = False
+    #: Stage B2 reserved deterministic budgets (all default 0 = legacy path).
+    #: ``cold_reserved_evaluations == 0`` derives the cold share from the
+    #: remaining total after the hot/repair reservations. Unused reservations
+    #: reflow in the fixed order ``cold -> hot_neighborhood -> repair``.
+    cold_reserved_evaluations: int = 0
+    hot_neighborhood_reserved_evaluations: int = 0
+    repair_reserved_evaluations: int = 0
+    max_warm_seeds: int = 8
+    max_invalid_repair_proposals: int = 64
 
     def __post_init__(self):
         if self.max_proposals_per_parent < 0:
             raise ValueError('max_proposals_per_parent must be nonnegative')
+        for name in ('cold_reserved_evaluations',
+                     'hot_neighborhood_reserved_evaluations',
+                     'repair_reserved_evaluations',
+                     'max_warm_seeds',
+                     'max_invalid_repair_proposals'):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f'{name} must be a nonnegative integer')
+        if (self.cold_reserved_evaluations
+                + self.hot_neighborhood_reserved_evaluations
+                + self.repair_reserved_evaluations > self.max_evaluations):
+            raise ValueError('reserved evaluations must not exceed max_evaluations')
         if self.max_evaluations < 1:
             raise ValueError('max_evaluations must be at least 1')
         if self.parents_per_round < 1:
@@ -199,6 +220,10 @@ class EventSearchResult:
     valid_pool: tuple[EventCandidate, ...] = ()
     #: Count of deterministic free windows scanned by the search.
     free_window_count: int = 0
+    #: Stage B2 warm-start audit fields (empty/default for legacy searches).
+    warm_start_results: tuple = ()
+    budget_accounting: tuple = ()
+    invalid_warm_proposals: int = 0
 
 
 class ParetoArchive:
@@ -298,6 +323,50 @@ def _plan_from_blocks(blocks: Sequence[Mapping], t0: datetime) -> tuple[tuple[in
         end = _relative_us(dt(block['end_utc']), t0)
         plan.append((start, end))
     return tuple(sorted(plan))
+
+
+def _metrics_from_evaluation(evaluation) -> EventSearchMetrics:
+    return EventSearchMetrics(
+        w_eff=float(evaluation.w_eff),
+        exceedance_hours=float(evaluation.supra_exceedance_hours),
+        reserve_score_end=float(evaluation.reserve_score[-1]),
+        cpd_mean_hours=float(evaluation.mean_cpd_hours),
+        habit_deviation_hours=float(evaluation.habit_deviation_hours),
+        flexible_commitment_overlap_hours=float(
+            evaluation.flexible_commitment_overlap_hours),
+        supra_auc_ms_hours=float(evaluation.supra_auc_ms_hours),
+        d_bar_end=float(evaluation.d_bar_end),
+        non_duty_awake_hours=float(evaluation.non_duty_awake_hours),
+        max_cpd_hours=float(evaluation.max_cpd_hours),
+        cpd_x_hours=tuple(float(value) for value in evaluation.cpd_x_hours),
+        cpd_y_hours=tuple(float(value) for value in evaluation.cpd_y_hours),
+        cpd_day_values_hours=tuple(float(value) for value in evaluation.cpd_hours),
+    )
+
+
+def _record_from_evaluation(plan: tuple[tuple[int, int], ...],
+                            blocks: tuple[dict, ...],
+                            source: str,
+                            evaluation=None,
+                            *, error: str | None = None
+                            ) -> _EvaluationRecord:
+    if error is not None or evaluation is None:
+        return _EvaluationRecord(
+            signature=plan, gate_passed=False,
+            failure_codes=(f'invalid_plan: {error}',), metrics=None,
+            blocks=blocks, source=source)
+    if evaluation.gate_passed:
+        return _EvaluationRecord(
+            signature=plan, gate_passed=True,
+            failure_codes=(), metrics=_metrics_from_evaluation(evaluation),
+            blocks=blocks, source=source)
+    codes = tuple(sorted({
+        code for block_codes in evaluation.block_failure_codes
+        for code in block_codes
+    }))
+    return _EvaluationRecord(
+        signature=plan, gate_passed=False, failure_codes=codes,
+        metrics=None, blocks=blocks, source=source)
 
 
 def _is_valid_plan(plan: Sequence[tuple[int, int]],
@@ -873,8 +942,15 @@ def run_event_search(
     *,
     initial_blocks: Sequence[Sequence[Mapping]] = (),
     config: EventSearchConfig | None = None,
+    warm_seeds: Sequence[object] = (),
+    landscape: object | None = None,
 ) -> EventSearchResult:
     """Run one deterministic, evaluation-budgeted event search on ``kernel``."""
+    if warm_seeds:
+        from .warm_start import run_warm_start_search
+        return run_warm_start_search(
+            kernel, initial_blocks=initial_blocks, config=config,
+            warm_seeds=warm_seeds, landscape=landscape)
     config = config or EventSearchConfig()
     started = time.perf_counter()
     free_spans = _free_spans(kernel)
