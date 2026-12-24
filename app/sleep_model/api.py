@@ -268,8 +268,10 @@ def compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=None, mode='
     ``config={'enable_sleep_inertia': True}``) opts into the McCauley et al.
     (2024) dynamic sleep-inertia overlay ``h(t)`` on the default UMP kernel.
     When enabled every trace row gains ``ump_sleep_inertia_h`` (ms, PVT
-    millisecond scale; equilibrium ``gamma*(p - p_f)/(1 + gamma*xi_h)``) and
-    ``ump_RT_eff_ms = P + xi_h*h`` (ms), and the result gains a
+    millisecond scale; sleep evolution is Eq (7)+(9)
+    ``dh/dt = -nu*(h - gamma*max(0, p_tilde - p_f))`` on the base UMP alertness
+    ``p_tilde``, with ``p_f`` calibrated to the rested 24 h minimum UMP
+    alertness) and ``ump_RT_eff_ms = P + xi_h*h`` (ms), and the result gains a
     ``sleep_inertia`` parameter/units/initialization block; when off (default)
     no field changes and all outputs remain byte-identical to the pre-overlay
     model. The UMP kernel is unchanged; Layer 2 metric wiring is a separate

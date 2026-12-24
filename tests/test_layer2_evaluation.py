@@ -776,6 +776,27 @@ def test_sleep_inertia_overlay_penalizes_fragmented_waking_quality():
     assert enabled.circadian_alignment == baseline.circadian_alignment
 
 
+def test_rested_habitual_schedule_has_no_ghost_inertia_exceedance():
+    blocks = night_blocks()
+    args = (habit_snapshot(), blocks)
+    kwargs = {'reference_time_utc': iso(T0), 'horizon_hours': HORIZON}
+    baseline = evaluate_sleep_plan(*args, **kwargs)
+    enabled = evaluate_sleep_plan(*args, enable_sleep_inertia=True, **kwargs)
+    base_quality = baseline.waking_quality
+    enabled_quality = enabled.waking_quality
+    # Eq (7)+(9) with p_f calibrated to the rested-cycle minimum leaves no
+    # phantom >340 ms excursion on a fully rested 23:00-07:00 habit schedule.
+    assert base_quality.supra_exceedance_hours == 0.0
+    assert enabled_quality.supra_exceedance_hours == 0.0
+    assert enabled_quality.supra_auc_ms_hours == 0.0
+    assert enabled_quality.pvt_max_rt_ms < PVT_IMPAIRMENT_RT_MS
+    # The overlay is still active: mild inertia raises mean RT modestly.
+    assert enabled_quality.pvt_mean_rt_ms > base_quality.pvt_mean_rt_ms
+    assert enabled_quality.w_eff < base_quality.w_eff
+    assert enabled.validity_gate == baseline.validity_gate
+    assert enabled.recovery_curve == baseline.recovery_curve
+
+
 def test_reserve_score_is_strictly_independent_of_sleep_inertia():
     blocks = _fragmented_sleep_blocks()
     args = (habit_snapshot(), blocks)

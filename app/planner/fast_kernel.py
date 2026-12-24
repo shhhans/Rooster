@@ -21,7 +21,8 @@ State propagated along events:
   both propagated; they have different documented initial anchors in the
   original evaluator.
 - ``h``: McCauley et al. (2024) dynamic sleep inertia, seeded at 0 on the first
-  trace row, driven by the left-edge row alertness during sleep.
+  trace row, driven during sleep by the left-edge base UMP alertness through
+  Eq (7)+(9) ``dh/dt = -nu*(h - gamma*max(0, p_tilde - p_f))``.
 
 One-time initialization (``build_state``, entrained baseline, ``ReplayContext``
 mask/initial state, fixed event/light segments, local daytime spans, recovery
@@ -113,8 +114,6 @@ _NU = float(MCCAULEY2024_SLEEP_INERTIA_PARAMETERS['nu'])
 _GAMMA = float(MCCAULEY2024_SLEEP_INERTIA_PARAMETERS['gamma'])
 _XI_H = float(MCCAULEY2024_SLEEP_INERTIA_PARAMETERS['xi_h'])
 _P_F = float(MCCAULEY2024_SLEEP_INERTIA_PARAMETERS['p_f'])
-_INERTIA_DENOM = 1.0 + _GAMMA * _XI_H
-_INERTIA_RATE = _NU * _INERTIA_DENOM
 
 # Forger99 parameters (verbatim from app.sleep_model.circadian)
 _PI12 = math.pi / 12.0
@@ -310,8 +309,8 @@ def _advance_sleep_inertia_scalar(h, hours, asleep, alertness_ms):
         return h
     if not asleep:
         return h * math.exp(-_NU * hours)
-    equilibrium = _GAMMA * (alertness_ms - _P_F) / _INERTIA_DENOM
-    return equilibrium + (h - equilibrium) * math.exp(-_INERTIA_RATE * hours)
+    equilibrium = _GAMMA * max(0.0, alertness_ms - _P_F)
+    return equilibrium + (h - equilibrium) * math.exp(-_NU * hours)
 
 
 def _circadian_c_raw(tc):
@@ -1045,8 +1044,7 @@ class FastKernel:
                     prev_asleep[1:] != prev_asleep[:-1]) + 1
                 run_starts = [0] + changes.tolist() + [n_rows - 1]
                 alert_list = alertness_trace.tolist()
-                exp_sleep_unit = math.exp(-_INERTIA_RATE / 60.0)
-                eq_coeff = _GAMMA / _INERTIA_DENOM
+                exp_sleep_unit = math.exp(-_NU / 60.0)
                 for run_a, run_b in zip(run_starts, run_starts[1:]):
                     if run_b <= run_a:
                         continue
@@ -1063,8 +1061,8 @@ class FastKernel:
                                 decay = exp_sleep_unit
                             else:
                                 decay = math.exp(
-                                    -_INERTIA_RATE * (dt_us_val / 1_000_000.0 / 3600.0))
-                            equilibrium = eq_coeff * (alert_list[i] - _P_F)
+                                    -_NU * (dt_us_val / 1_000_000.0 / 3600.0))
+                            equilibrium = _GAMMA * max(0.0, alert_list[i] - _P_F)
                             h_prev = equilibrium + (h_prev - equilibrium) * decay
                             h_arr[i + 1] = h_prev
             h_trace = h_arr

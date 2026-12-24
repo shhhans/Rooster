@@ -2,10 +2,11 @@
 
 The overlay is a default-off Layer 1 feature flag (``enable_sleep_inertia``).
 Tests target the canonical ``app.sleep_model.api`` seam only: flag-off
-backwards compatibility, exponential awake decay, duration-dependent sleep
-build-up (peak after ~1.2-1.3 h vs a short nap), and the exposed
-``RT_eff = P + xi_h * h`` output when enabled. No scientific effectiveness or
-Layer 2 metric assertions live here.
+backwards compatibility, exponential awake decay, the exact Eq (7)+(9) sleep
+ODE with the model-derived ``p_f`` floor and its non-negative drive clamp,
+duration-dependent sleep build-up, no ghost >340 ms exceedance after a rested
+23:00-07:00 night, a sleep-deprived/trough-onset inertia hump with long-sleep
+recovery, and the exposed ``RT_eff = P + xi_h * h`` output when enabled.
 """
 from datetime import datetime, timedelta, timezone
 import math
@@ -16,6 +17,7 @@ from app.sleep_model import api
 
 UTC = timezone.utc
 NOW = datetime(2027, 1, 5, 12, tzinfo=UTC)
+RESTED_NOW = datetime(2027, 1, 5, 7, tzinfo=UTC)
 
 
 def _iso(value):
@@ -35,11 +37,47 @@ def _snapshot():
     }
 
 
+def _habit_night_snapshot(now=RESTED_NOW, horizon_hours=48):
+    """Habitual 23:00-07:00 sleeper whose observed nights reach ``now``."""
+    events = []
+    for index in range(6):
+        end = now - timedelta(hours=24 * index)
+        start = end - timedelta(hours=8)
+        events.append({'id': f'night-{index}', 'kind': 'sleep_actual',
+                       'source': 'synthetic_observation',
+                       'start_utc': _iso(start), 'end_utc': _iso(end),
+                       'timezone': 'UTC'})
+    events.append({'id': 'env-home', 'kind': 'environment', 'location': 'home',
+                   'timezone': 'UTC', 'availability': 'available', 'confirmed': True,
+                   'start_utc': _iso(now - timedelta(days=6)),
+                   'end_utc': _iso(now + timedelta(hours=horizon_hours))})
+    return {
+        'snapshot_id': 'sleep-inertia-rested-fixed-point',
+        'revision': 1,
+        'now_utc': _iso(now),
+        'horizon_end_utc': _iso(now + timedelta(hours=horizon_hours)),
+        'profile': {'home_timezone': 'UTC', 'habit_bed_local': '23:00',
+                    'habit_wake_local': '07:00', 'sleep_need_hours': 8},
+        'initial_state': {},
+        'events': events,
+    }
+
+
 def _block(start_hours, end_hours):
     return {
         'id': 'sleep-block',
         'start_utc': _iso(NOW + timedelta(hours=start_hours)),
         'end_utc': _iso(NOW + timedelta(hours=end_hours)),
+        'timezone': 'UTC',
+        'role': 'main',
+    }
+
+
+def _block_at(now, start_hours, end_hours):
+    return {
+        'id': 'sleep-block',
+        'start_utc': _iso(now + timedelta(hours=start_hours)),
+        'end_utc': _iso(now + timedelta(hours=end_hours)),
         'timezone': 'UTC',
         'role': 'main',
     }
@@ -87,6 +125,9 @@ def test_awake_h_decays_exponentially_with_literature_half_life():
     assert parameters['nu'] == pytest.approx(1.37)
     assert parameters['gamma'] == pytest.approx(0.71)
     assert parameters['xi_h'] == pytest.approx(1.09)
+    # p_f is calibrated to the rested MODE_BPRIME 16w/8s 24 h minimum alertness.
+    assert parameters['p_f'] == pytest.approx(223.75, abs=0.01)
+    assert parameters['p_f'] > 0.0
     half_life = math.log(2.0) / parameters['nu']
     assert half_life == pytest.approx(0.51, abs=0.01)
     assert api.advance_sleep_inertia(1.0, half_life, asleep=False) == pytest.approx(0.5, abs=1e-12)
@@ -99,7 +140,38 @@ def test_awake_h_decays_exponentially_with_literature_half_life():
         api.advance_sleep_inertia(1.0, 1.0, asleep=True)
 
 
-def test_sleep_h_accumulates_and_peaks_near_1_3_hours():
+def test_sleep_ode_is_eq7_plus_9_with_nonnegative_drive():
+    parameters = api.MCCAULEY2024_SLEEP_INERTIA_PARAMETERS
+    nu = parameters['nu']
+    gamma = parameters['gamma']
+    p_f = parameters['p_f']
+    h0 = 10.0
+    alertness = p_f + 80.0
+    hours = 0.8
+    equilibrium = gamma * (alertness - p_f)
+    expected = equilibrium + (h0 - equilibrium) * math.exp(-nu * hours)
+    assert api.advance_sleep_inertia(
+        h0, hours, asleep=True, alertness_ms=alertness) == pytest.approx(
+            expected, rel=1e-12, abs=1e-12)
+    # Exact ODE composition: two half steps equal one whole step.
+    half = api.advance_sleep_inertia(
+        h0, hours / 2.0, asleep=True, alertness_ms=alertness)
+    assert api.advance_sleep_inertia(
+        half, hours / 2.0, asleep=True, alertness_ms=alertness) == pytest.approx(
+            expected, rel=1e-12, abs=1e-12)
+    # p_tilde < p_f clamps the drive to zero: pure decay toward 0, never negative.
+    below = api.advance_sleep_inertia(
+        h0, 1.0, asleep=True, alertness_ms=p_f - 40.0)
+    assert below == pytest.approx(h0 * math.exp(-nu), rel=1e-12, abs=1e-12)
+    assert below >= 0.0
+    assert api.advance_sleep_inertia(
+        0.0, 3.0, asleep=True, alertness_ms=p_f - 1.0) == 0.0
+    # Awake decay (Eq 3a) is unchanged.
+    assert api.advance_sleep_inertia(
+        h0, 1.0, asleep=False) == pytest.approx(h0 * math.exp(-nu), rel=1e-12)
+
+
+def test_sleep_h_accumulates_and_peaks_during_long_sleep():
     snapshot = _snapshot()
     end = _iso(NOW + timedelta(hours=6))
     long_sleep = api.compute(snapshot, [_block(1.0, 5.0)], end_utc=end,
@@ -112,12 +184,79 @@ def test_sleep_h_accumulates_and_peaks_near_1_3_hours():
     early = by_elapsed[0.25]
     peak_row = max(sleep_rows, key=lambda row: row['ump_sleep_inertia_h'])
     peak_elapsed = (_instant(peak_row) - (NOW + timedelta(hours=1))).total_seconds() / 3600.0
-    assert 1.0 <= peak_elapsed <= 1.6
+    assert 1.2 <= peak_elapsed <= 1.9
     assert peak_row['ump_sleep_inertia_h'] > 1.5 * early['ump_sleep_inertia_h']
     assert peak_row['ump_sleep_inertia_h'] > sleep_rows[-1]['ump_sleep_inertia_h']
     assert by_elapsed[1.25]['ump_sleep_inertia_h'] > 1.5 * by_elapsed[0.25]['ump_sleep_inertia_h']
     nap_h = max(row['ump_sleep_inertia_h'] for row in _rows_between(short_nap, 1.0, 1.4))
     assert peak_row['ump_sleep_inertia_h'] > 1.3 * nap_h
+
+
+def _row_at(result, instant):
+    return min(result['trace'], key=lambda row: abs(
+        (_instant(row) - instant).total_seconds()))
+
+
+def test_fully_rested_night_has_no_ghost_exceedance():
+    parameters = api.MCCAULEY2024_SLEEP_INERTIA_PARAMETERS
+    p_f = parameters['p_f']
+    snapshot = _habit_night_snapshot()
+    wake_time = RESTED_NOW + timedelta(hours=24)
+    result = api.compute(
+        snapshot, [_block_at(RESTED_NOW, 16.0, 24.0)],
+        end_utc=_iso(RESTED_NOW + timedelta(hours=30)),
+        enable_sleep_inertia=True)
+    wake = _row_at(result, wake_time)
+    assert wake['asleep'] is False
+    assert wake['ump_alertness_ms'] == pytest.approx(250.78, abs=0.5)
+    assert wake['ump_sleep_inertia_h'] > 0.0
+    assert wake['ump_RT_eff_ms'] == pytest.approx(276.18, abs=0.5)
+    assert wake['ump_RT_eff_ms'] < 340.0
+    # No point in the rested 30 h window may cross 340 ms (no ghost exceedance).
+    assert max(row['ump_RT_eff_ms'] for row in result['trace']) < 340.0
+    night_rows = [row for row in result['trace']
+                  if row['asleep'] and _instant(row) >= RESTED_NOW + timedelta(hours=16)
+                  and _instant(row) <= wake_time]
+    assert night_rows
+    assert min(row['ump_alertness_ms'] for row in night_rows) == pytest.approx(
+        p_f, abs=0.05)
+    # Mild early rested-night inertia peak, well below the 340 ms threshold.
+    night_peak = max(row['ump_RT_eff_ms'] for row in night_rows)
+    assert 240.0 < night_peak < 300.0
+
+
+def test_sleep_deprived_trough_onset_builds_hump_and_long_sleep_recovers():
+    parameters = api.MCCAULEY2024_SLEEP_INERTIA_PARAMETERS
+    xi_h = parameters['xi_h']
+    snapshot = _habit_night_snapshot()
+    rested = api.compute(
+        snapshot, [_block_at(RESTED_NOW, 16.0, 24.0)],
+        end_utc=_iso(RESTED_NOW + timedelta(hours=30)),
+        enable_sleep_inertia=True)
+    rested_peak_effect = max(
+        row['ump_RT_eff_ms'] - row['ump_alertness_ms'] for row in rested['trace'])
+    # 20 h awake from the 07:00 fixed point to the 03:00 circadian trough.
+    onset = RESTED_NOW + timedelta(hours=20)
+    deprived = api.compute(
+        snapshot, [_block_at(RESTED_NOW, 20.0, 28.0)],
+        end_utc=_iso(RESTED_NOW + timedelta(hours=30)),
+        enable_sleep_inertia=True)
+    sleep_rows = [row for row in deprived['trace']
+                  if onset <= _instant(row) <= onset + timedelta(hours=8)]
+    peak_row = max(sleep_rows, key=lambda row: row['ump_sleep_inertia_h'])
+    peak_elapsed = (_instant(peak_row) - onset).total_seconds() / 3600.0
+    assert 1.5 <= peak_elapsed <= 2.5
+    peak_effect = peak_row['ump_RT_eff_ms'] - peak_row['ump_alertness_ms']
+    assert peak_effect == pytest.approx(
+        xi_h * peak_row['ump_sleep_inertia_h'], abs=1e-9)
+    assert peak_effect > 80.0
+    assert peak_effect > 2.5 * rested_peak_effect
+    end_row = _row_at(deprived, onset + timedelta(hours=8))
+    end_effect = end_row['ump_RT_eff_ms'] - end_row['ump_alertness_ms']
+    assert end_row['asleep'] is False
+    assert end_effect < 0.35 * peak_effect
+    assert end_row['ump_RT_eff_ms'] < peak_row['ump_RT_eff_ms']
+    assert peak_row['ump_RT_eff_ms'] > 400.0
 
 
 def test_enabled_flag_exposes_rt_eff_at_api_seam(short_sleep_run):

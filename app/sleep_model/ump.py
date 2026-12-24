@@ -114,18 +114,16 @@ VL2021_SOL_PARAMETERS = {'A_sl_minutes': 272.4, 'k_sl_per_ms': 0.012}
 VL2021_DURATION_PARAMETERS = {'A_sd_ms': 211.6, 'kappa_sd_ms': 41.2, 'phi_sd_hours': 2.0}
 
 #: McCauley et al. (2024), J Theor Biol 590:111851 (``mccauley2024biomathematical``)
-#: Table 2 sleep-inertia parameters for the PVT scale: decay rate constant
+#: Table 2 sleep-inertia parameters for the PVT scale are defined together with
+#: the model-derived ``p_f`` calibration in
+#: :data:`MCCAULEY2024_SLEEP_INERTIA_PARAMETERS` below: decay rate constant
 #: ``nu = 1.37 h^-1`` (time constant ``tau = 0.73 h``, half-life
 #: ``t_0.5 = 0.51 h``), dynamic asymptote scaling ``gamma = 0.71``, additive
-#: scaling ``xi_h = 1.09`` (PVT) and metric floor ``p_f = 0``. The overlay is
-#: opt-in (``enable_sleep_inertia`` flag, default off) and does not retune any
-#: UMP homeostat parameter.
-MCCAULEY2024_SLEEP_INERTIA_PARAMETERS = {
-    'nu': 1.37,       # h^-1, decay rate constant (nu_w = nu_s)
-    'gamma': 0.71,    # scaling factor for the dynamic sleep asymptote (Eq 3b)
-    'xi_h': 1.09,     # PVT scaling factor in P_eff = P + xi_h * h (Eq 10)
-    'p_f': 0.0,       # PVT metric-scale floor (Table 2)
-}
+#: scaling ``xi_h = 1.09`` (PVT), and metric floor ``p_f`` calibrated to the
+#: rested UMP cycle's 24 h minimum alertness (see
+#: :func:`_rested_cycle_minimum_alertness_ms`). The overlay is opt-in
+#: (``enable_sleep_inertia`` flag, default off) and does not retune any UMP
+#: homeostat parameter.
 
 #: Well-rested initial sleep debt, Eq (S4)/(S5): d0 = L0 / U = 140 / 497.
 #: Ramakrishnan et al. (2016b), Table 3, reports S0 = 176 ms and L0 = 140 ms;
@@ -563,6 +561,141 @@ def _sleep_branch(S, d, asymptote, t):
     return S_t, d_t
 
 
+# ---------------------------------------------------------------------------
+# McCauley et al. (2024) sleep inertia (Eq 7 + 9) and p_f calibration
+# ---------------------------------------------------------------------------
+# The overlay input is the base UMP alertness ``p_tilde(t) = S + kappa*C``
+# (without inertia). McCauley's Eq (7) is ``dh/dt = -nu*(h - b(t))`` and
+# Eq (9) sets ``b(t) = gamma*(p_tilde(t) - p_f)``. Eq (10) defines the
+# effective output ``p = p_tilde + xi_h*h``; substituting Eq (10) into Eq (7)
+# gives Eq (3b) ``dh/dt = -nu*((1 + gamma*xi_h)*h - gamma*(p - p_f))`` only
+# when the full effective ``p`` drives the ODE, so feeding ``p_tilde`` into
+# Eq (3b) double-counts ``1 + gamma*xi_h``. Here ``p_tilde`` drives the sleep
+# ODE directly, with the baseline drive clamped to ``max(0, p_tilde - p_f)``
+# so that ``h >= 0`` is invariant.
+#
+# Table 2's ``p_f = 0`` is a PVT-lapse scale lower bound, whereas Rooster's
+# UMP output is PVT mean RT in milliseconds. The scale-consistent floor is
+# the rested 16 h-wake / 8 h-sleep MODE_BPRIME fixed cycle's 24 h minimum of
+# ``P`` (about 223.75 ms, at ~01:05 during the baseline night): below that
+# floor a fully rested sleeper has no additional inertia drive, so a normal
+# rested 23:00-07:00 night cannot manufacture a spurious >340 ms exceedance.
+
+#: Local-clock anchors of the 16 h-wake / 8 h-sleep reference cycle used to
+#: calibrate ``p_f`` (07:00 wake, 23:00 bed -- the product habit defaults).
+HABITUAL_WAKE_LOCAL_HOUR = 7.0
+HABITUAL_BED_LOCAL_HOUR = HABITUAL_WAKE_LOCAL_HOUR + HABITUAL_WAKE_HOURS
+
+
+def _rested_cycle_fixed_point():
+    """Closed-form MODE_BPRIME 16w/8s fixed-point state ``(S_wake, d_bed)``.
+
+    From the 07:00 wake state ``(S_wake, D0)`` the wake branch maps S to
+    ``S_bed = U*(1 - e_w) + e_w*S_wake`` and d to ``d_bed`` (the plan-B'
+    construction pins d at D0 every 07:00). The 8 h sleep branch is affine
+    in S, ``S_slept = A + e_s*S_bed``, so solving
+    ``S_wake = A + e_s*(U*(1 - e_w) + e_w*S_wake)`` gives the exact fixed
+    point. The protective sleep-debt floor is never reached on this cycle
+    (``SLEEP_DEBT_FLOOR < D0 <= d <= d_bed`` over the sleep segment), so the
+    unclamped sleep branch is exact.
+    """
+    e_w = math.exp(-HABITUAL_WAKE_HOURS / _TAU_W)
+    d_bed = 1.0 - (1.0 - D0) * math.exp(-HABITUAL_WAKE_HOURS / _TAU_LA)
+    L_inf = _U * D_SLEEP_ASYMPTOTE_BPRIME
+    L_seg = _U * d_bed
+    e_la = math.exp(-HABITUAL_SLEEP_HOURS / _TAU_LA)
+    e_s = math.exp(-HABITUAL_SLEEP_HOURS / _TAU_S)
+    L_slept = L_inf + (L_seg - L_inf) * e_la
+    branch_coefficient = _TAU_S / (_TAU_LA - _TAU_S)
+    constant = (L_slept - L_seg * e_s
+                + (L_seg - L_inf) * branch_coefficient * (e_la - e_s))
+    S_wake = (constant + e_s * _U * (1.0 - e_w)) / (1.0 - e_s * e_w)
+    return S_wake, d_bed
+
+
+def _circadian_process_derivative(tc_hours):
+    """Time derivative ``dC/dt`` (per hour) of the Eq (S2) circadian process."""
+    tc = tc_hours % 24.0
+    total = 0.0
+    for i, amplitude in enumerate(HARMONIC_AMPLITUDES, 1):
+        total += amplitude * (i * TWO_PI / 24.0) * math.cos(
+            i * TWO_PI * (tc + _PHI) / 24.0)
+    return total
+
+
+def _rested_cycle_minimum_alertness_ms():
+    """24 h minimum of UMP ``P = S + kappa*C`` on the rested B' fixed cycle.
+
+    Evaluates the exact closed-form fixed cycle (fixed-point state plus the
+    analytic wake/sleep S branches) and solves ``dP/dt = 0`` on each segment
+    by bisection over a 1 min bracket scan. The minimum is the model-derived
+    ``p_f`` calibration: the lowest base alertness a fully rested sleeper
+    reaches on the reference 23:00-07:00 habit cycle.
+    """
+    S_wake, d_bed = _rested_cycle_fixed_point()
+    S_bed = _U - (_U - S_wake) * math.exp(-HABITUAL_WAKE_HOURS / _TAU_W)
+    L_inf = _U * D_SLEEP_ASYMPTOTE_BPRIME
+    L_seg = _U * d_bed
+
+    def value_and_rate(asleep, elapsed):
+        if asleep:
+            clock = HABITUAL_BED_LOCAL_HOUR + elapsed
+            S = _sleep_branch(S_bed, d_bed, D_SLEEP_ASYMPTOTE_BPRIME, elapsed)[0]
+            L_t = L_inf + (L_seg - L_inf) * math.exp(-elapsed / _TAU_LA)
+            dS = (L_t - S) / _TAU_S
+        else:
+            clock = HABITUAL_WAKE_LOCAL_HOUR + elapsed
+            S = _U - (_U - S_wake) * math.exp(-elapsed / _TAU_W)
+            dS = (_U - S) / _TAU_W
+        tc = clock - CIRCADIAN_ORIGIN_HOURS
+        P = S + _KAPPA * circadian_process(tc)
+        dP = dS + _KAPPA * _circadian_process_derivative(tc)
+        return P, dP
+
+    candidates = []
+    scan_step = 1.0 / 60.0
+    for asleep, duration in ((False, HABITUAL_WAKE_HOURS),
+                             (True, HABITUAL_SLEEP_HOURS)):
+        steps = int(round(duration / scan_step))
+        for index in range(steps):
+            lo = index * scan_step
+            hi = min((index + 1) * scan_step, duration)
+            p_lo, dp_lo = value_and_rate(asleep, lo)
+            p_hi, dp_hi = value_and_rate(asleep, hi)
+            candidates.extend((p_lo, p_hi))
+            if dp_lo == 0.0:
+                candidates.append(p_lo)
+            elif dp_lo * dp_hi < 0.0:
+                a, b = lo, hi
+                rate_a = dp_lo
+                for _ in range(60):
+                    mid = 0.5 * (a + b)
+                    p_mid, rate_mid = value_and_rate(asleep, mid)
+                    if rate_a * rate_mid <= 0.0:
+                        b = mid
+                    else:
+                        a, rate_a = mid, rate_mid
+                candidates.append(value_and_rate(asleep, 0.5 * (a + b))[0])
+    return min(candidates)
+
+
+#: Model-derived ``p_f`` calibration: 24 h minimum of the rested MODE_BPRIME
+#: 16 h-wake / 8 h-sleep fixed cycle's ``P`` (about 223.75 ms).
+P_RESTED_MIN_MS = _rested_cycle_minimum_alertness_ms()
+
+#: McCauley et al. (2024) sleep-inertia parameters on Rooster's PVT mean-RT ms
+#: scale. ``nu = 1.37 h^-1`` and ``gamma = 0.71`` / ``xi_h = 1.09`` are Table 2
+#: values; ``p_f = P_RESTED_MIN_MS`` replaces Table 2's PVT-lapse-scale
+#: ``0`` lower bound with the rested UMP cycle's minimum alertness (derived
+#: above, no fitted magic number).
+MCCAULEY2024_SLEEP_INERTIA_PARAMETERS = {
+    'nu': 1.37,       # h^-1, decay rate constant (nu_w = nu_s, Eq 3a/7)
+    'gamma': 0.71,    # scaling factor for the dynamic sleep asymptote (Eq 9)
+    'xi_h': 1.09,     # PVT scaling factor in P_eff = P + xi_h * h (Eq 10)
+    'p_f': P_RESTED_MIN_MS,  # ms, rested-cycle minimum base UMP alertness
+}
+
+
 def _floor_crossing_time(d, floor, asymptote):
     """Sleep elapsed time at which the debt trajectory first reaches ``floor``."""
     return -_TAU_LA * math.log((floor - asymptote) / (d - asymptote))
@@ -639,13 +772,25 @@ def advance_ump(state, hours, *, asleep, mode=MODE_BPRIME):
 def advance_sleep_inertia(h, hours, *, asleep=False, alertness_ms=None):
     """Advance the McCauley et al. (2024) dynamic sleep-inertia state ``h(t)``.
 
-    Wakefulness (Eq 3a): ``dh/dt = -nu * h`` so ``h(t+dt) = h * exp(-nu*dt)``.
-    Sleep (Eq 3b): ``dh/dt = -nu * ((1 + gamma*xi_h) * h - gamma*(p - p_f))``;
-    with ``p = alertness_ms`` held constant over the step the exact linear-ODE
-    update is ``h_eq + (h - h_eq) * exp(-nu*(1 + gamma*xi_h)*dt)`` where
-    ``h_eq = gamma*(p - p_f)/(1 + gamma*xi_h)``. The post-wake overlay output
-    is ``P_eff = P + xi_h * h`` (:func:`sleep_inertia_rt_eff`). The
-    ``alertness_ms`` argument is required and validated only during sleep.
+    ``alertness_ms`` is the base UMP alertness without inertia
+    (``p_tilde = S + kappa*C``, ms), matching the call chain in
+    :mod:`app.sleep_model.pipeline`.
+
+    Wakefulness (Eq 3a): ``dh/dt = -nu * h`` so
+    ``h(t+dt) = h * exp(-nu*dt)``.
+    Sleep (Eq 7 + Eq 9): ``dh/dt = -nu * (h - b(t))`` with
+    ``b(t) = gamma * max(0, p_tilde(t) - p_f)``. With ``p_tilde = alertness_ms``
+    held constant over the step the exact linear-ODE update is
+    ``h_eq + (h - h_eq) * exp(-nu*dt)`` with
+    ``h_eq = gamma * max(0, alertness_ms - p_f)``; the non-negative drive
+    clamp keeps the equilibrium non-negative so ``h >= 0`` is invariant.
+    This is Eq (7)+(9) directly on ``p_tilde`` -- feeding ``p_tilde`` into
+    Eq (3b) would double-count the ``1 + gamma*xi_h`` factor that Eq (3b)
+    derives only for the effective ``p = p_tilde + xi_h*h`` (Eq 10).
+
+    The post-wake overlay output is ``P_eff = P + xi_h * h``
+    (:func:`sleep_inertia_rt_eff`). The ``alertness_ms`` argument is required
+    and validated only during sleep.
     """
     h = _finite(h, 'h')
     hours = _finite(hours, 'hours')
@@ -659,11 +804,9 @@ def advance_sleep_inertia(h, hours, *, asleep=False, alertness_ms=None):
     if alertness_ms is None:
         raise ValueError('alertness_ms is required during sleep')
     alertness = _finite(alertness_ms, 'alertness_ms')
-    gamma = parameters['gamma']
-    xi_h = parameters['xi_h']
-    rate = parameters['nu'] * (1.0 + gamma * xi_h)
-    equilibrium = gamma * (alertness - parameters['p_f']) / (1.0 + gamma * xi_h)
-    return equilibrium + (h - equilibrium) * math.exp(-rate * hours)
+    drive = max(0.0, alertness - parameters['p_f'])
+    equilibrium = parameters['gamma'] * drive
+    return equilibrium + (h - equilibrium) * math.exp(-parameters['nu'] * hours)
 
 
 def sleep_inertia_rt_eff(alertness_ms, h):

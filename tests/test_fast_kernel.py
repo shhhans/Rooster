@@ -204,6 +204,11 @@ def test_baseline_metrics_trace_and_gate_align_with_official_evaluation(steady_c
     assert len(fast.trace_times_us) == len(official_trace)
     for state, error in errors.items():
         assert error <= TRACE_ATOL, f'{state} trace deviation {error:.3e} > {TRACE_ATOL:.1e}'
+    # Issue #74 Eq (7)+(9) sleep-inertia overlay: the kernel must exercise a
+    # non-trivial h(t) and stay within 1e-6 ms of the official Layer 1 trace.
+    assert float(np.max(fast.h)) > 0.0
+    assert errors['h'] <= SAMPLE_RT_ATOL_MS
+    assert errors['RT_eff'] <= SAMPLE_RT_ATOL_MS
 
 
 @pytest.mark.parametrize('plan_name, expected_passed, expected_codes', [
