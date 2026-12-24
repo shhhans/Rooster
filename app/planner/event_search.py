@@ -20,6 +20,12 @@ random seed and no wall-clock cutoff):
 - budget is a fixed maximum number of kernel evaluations per scenario and the
   result records evaluations, gate-passing candidates and elapsed time.
 
+Optional gap-closure switches (all default off, preserving the original
+prototype exactly) add free-window anchored seeds in the adjacent duty's
+local timezone, large-step boundary re-anchor/window-fill neighbors,
+Eq 17 spontaneous-duration feasibility projection, and a per-parent proposal
+cap so the fixed budget can perform more deterministic refinement rounds.
+
 This module is experimental and not wired into the production planner or
 ``rooster_eval`` arms.
 """
@@ -52,6 +58,8 @@ __all__ = [
 _US_PER_MINUTE = 60_000_000
 _US_PER_HOUR = 3_600_000_000
 _MIN_BLOCK_US = 15 * _US_PER_MINUTE
+#: Extended recovery main-sleep cap as a multiple of the profile sleep need.
+_RECOVERY_SLEEP_FACTOR = 1.75
 _OBJECTIVE_DIMENSIONS = 4
 
 #: Deterministic local-hour seed templates: ``(local start hour, duration h)``.
@@ -127,8 +135,24 @@ class EventSearchConfig:
     nap_minutes: tuple[float, ...] = (30.0, 40.0)
     #: Single-track sleep buffer is 0 min; kept configurable for legacy callers.
     post_nap_buffer_minutes: float = 0.0
+    #: Experimental gap-closure switches (all default off for backward
+    #: compatibility). ``window_anchored_seeds`` adds deterministic seeds that
+    #: anchor main sleep at free-window boundaries using the adjacent duty's
+    #: local timezone; ``window_reanchor_moves`` adds large-step boundary /
+    #: window-fill neighbors; ``max_proposals_per_parent`` (0 = unlimited)
+    #: bounds each expanded parent's proposal list so the fixed budget can
+    #: perform more search rounds instead of one very wide expansion.
+    window_anchored_seeds: bool = False
+    window_reanchor_moves: bool = False
+    max_proposals_per_parent: int = 0
+    #: Deterministic feasibility projection: when a candidate fails only the
+    #: Eq 17 planned-vs-spontaneous duration rule, clip each offending block to
+    #: its reported spontaneous duration and re-evaluate it in budget.
+    clip_to_spontaneous: bool = False
 
     def __post_init__(self):
+        if self.max_proposals_per_parent < 0:
+            raise ValueError('max_proposals_per_parent must be nonnegative')
         if self.max_evaluations < 1:
             raise ValueError('max_evaluations must be at least 1')
         if self.parents_per_round < 1:
@@ -327,8 +351,189 @@ def _seed_local_hour(free_spans: Sequence[tuple[int, int]], t0: datetime,
     return tuple(sorted(blocks))
 
 
+def _sleep_parameters(kernel: FastKernel) -> tuple[float, float]:
+    """Return ``(preferred_start_hour, sleep_need_hours)`` with safe defaults."""
+    preferred_hour = kernel.profile.get('preferred_sleep_start_hour')
+    sleep_need = kernel.profile.get('sleep_need_hours')
+    if (not isinstance(preferred_hour, (int, float))
+            or isinstance(preferred_hour, bool)):
+        preferred_hour = 23.0
+    if (not isinstance(sleep_need, (int, float))
+            or isinstance(sleep_need, bool)
+            or float(sleep_need) <= 0.0):
+        sleep_need = 8.0
+    return float(preferred_hour), float(sleep_need)
+
+
+def _free_span_zones(kernel: FastKernel,
+                     free_spans: Sequence[tuple[int, int]]) -> list[ZoneInfo]:
+    """Best-effort local timezone for each free span from adjacent fixed events.
+
+    A free span bounded by an arriving flight/commute adopts the adjacent
+    event's destination/current timezone (falling back to departure/home). This
+    keeps daily sleep anchors aligned with the local night at the current
+    location instead of always using the home timezone.
+    """
+    fallback = ZoneInfo(kernel.home_timezone)
+    events: list[tuple[int, int, str | None, str | None, str | None]] = []
+    for event in kernel.events:
+        if 'start_utc' not in event or 'end_utc' not in event:
+            continue
+        try:
+            start = _relative_us(dt(event['start_utc']), kernel.t0)
+            end = _relative_us(dt(event['end_utc']), kernel.t0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        events.append((start, end, event.get('timezone'),
+                       event.get('origin_timezone'),
+                       event.get('destination_timezone')))
+
+    def as_zone(name) -> ZoneInfo | None:
+        if not isinstance(name, str) or not name:
+            return None
+        try:
+            return ZoneInfo(name)
+        except Exception:
+            return None
+
+    zones: list[ZoneInfo] = []
+    for free_start, free_end in free_spans:
+        resolved = None
+        for start, end, timezone_name, origin, destination in events:
+            if end == free_start:
+                resolved = (as_zone(destination) or as_zone(timezone_name)
+                            or as_zone(origin))
+                if resolved is not None:
+                    break
+        if resolved is None:
+            for start, end, timezone_name, origin, destination in events:
+                if start == free_end:
+                    resolved = (as_zone(origin) or as_zone(timezone_name)
+                                or as_zone(destination))
+                    if resolved is not None:
+                        break
+        zones.append(resolved or fallback)
+    return zones
+
+
+def _local_hour_blocks_between(free_start: int, free_end: int, t0: datetime,
+                               zone: ZoneInfo, start_hour: float,
+                               duration_us: int,
+                               occupied: Sequence[tuple[int, int]] = ()
+                               ) -> list[tuple[int, int]]:
+    """Place ``duration_us`` blocks at a local clock hour inside one segment."""
+    if free_end - free_start < _MIN_BLOCK_US or duration_us < _MIN_BLOCK_US:
+        return []
+    total_minutes = int(round(start_hour * 60.0)) % (24 * 60)
+    hour, minute = divmod(total_minutes, 60)
+    first_local = (t0 + timedelta(microseconds=int(free_start))).astimezone(zone).date()
+    last_local = (t0 + timedelta(microseconds=int(free_end))).astimezone(zone).date()
+    day = first_local - timedelta(days=1)
+    last_day = last_local + timedelta(days=1)
+    blocks: list[tuple[int, int]] = []
+    while day <= last_day:
+        local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
+        if start_hour >= 24.0:
+            local += timedelta(hours=start_hour - 24.0)
+        block_start = _relative_us(local, t0)
+        block_end = block_start + duration_us
+        if (block_start >= free_start and block_end <= free_end
+                and not any(max(block_start, a) < min(block_end, b)
+                            for a, b in list(occupied) + blocks)):
+            blocks.append((block_start, block_end))
+        day += timedelta(days=1)
+    return blocks
+
+
+def _window_anchored_seeds(kernel: FastKernel) -> list[tuple[str,
+                                                               tuple[tuple[int, int], ...]]]:
+    """Deterministic free-window anchored seeds (general, no scenario specifics).
+
+    For every free span two boundary anchor families are generated: sleep
+    starting right at the free-window start (immediate post-duty/arrival
+    recovery) and sleep ending right at the free-window end (pre-duty sleep).
+    Each family is evaluated with the profile sleep need and an extended
+    ``1.75 x sleep_need`` recovery duration; leftover time in a long span is
+    filled with preferred-local-hour blocks in the span's adjacent timezone.
+    """
+    free_spans = _free_spans(kernel)
+    if not free_spans:
+        return []
+    zones = _free_span_zones(kernel, free_spans)
+    preferred_hour, sleep_need = _sleep_parameters(kernel)
+    need_us = int(round(sleep_need * _US_PER_HOUR))
+    recovery_us = int(round(_RECOVERY_SLEEP_FACTOR * sleep_need * _US_PER_HOUR))
+    min_anchor_us = int(round(2.0 * _US_PER_HOUR))
+    seeds: list[tuple[str, tuple[tuple[int, int], ...]]] = []
+    for anchor in ('start', 'end'):
+        offsets = (0.0, 1.0, 2.0) if anchor == 'start' else (0.0,)
+        for offset_hours in offsets:
+            offset_us = int(round(offset_hours * _US_PER_HOUR))
+            for duration_label, duration_us in (('need', need_us),
+                                                ('recovery', recovery_us)):
+                blocks: list[tuple[int, int]] = []
+                for index, (free_start, free_end) in enumerate(free_spans):
+                    if free_end - free_start < min_anchor_us:
+                        continue
+                    zone = zones[index]
+                    if anchor == 'start':
+                        anchor_start = free_start + offset_us
+                        if free_end - anchor_start < min_anchor_us:
+                            continue
+                        main = (anchor_start,
+                                min(anchor_start + duration_us, free_end))
+                        if main[1] - main[0] < _MIN_BLOCK_US:
+                            continue
+                        blocks.append(main)
+                        blocks.extend(_local_hour_blocks_between(
+                            main[1], free_end, kernel.t0, zone, preferred_hour,
+                            need_us, blocks))
+                    else:
+                        main = (max(free_start, free_end - duration_us), free_end)
+                        if main[1] - main[0] < _MIN_BLOCK_US:
+                            continue
+                        blocks.append(main)
+                        blocks.extend(_local_hour_blocks_between(
+                            free_start, main[0], kernel.t0, zone, preferred_hour,
+                            need_us, blocks))
+                seeds.append((
+                    f'seed-window-{anchor}-{offset_hours:g}h-{duration_label}',
+                    tuple(sorted(blocks))))
+    # Combined boundary seeds: immediate recovery at the free-window start
+    # plus a pre-duty block ending at the free-window end, with local
+    # preferred-hour blocks filling the middle when it fits.
+    for offset_hours in (0.0, 1.0, 2.0):
+        offset_us = int(round(offset_hours * _US_PER_HOUR))
+        blocks: list[tuple[int, int]] = []
+        for index, (free_start, free_end) in enumerate(free_spans):
+            if free_end - free_start < min_anchor_us:
+                continue
+            zone = zones[index]
+            anchor_start = free_start + offset_us
+            if free_end - anchor_start < min_anchor_us:
+                continue
+            main_end = min(anchor_start + recovery_us, free_end)
+            main = (anchor_start, main_end)
+            if main[1] - main[0] >= _MIN_BLOCK_US:
+                blocks.append(main)
+            end_start = max(free_start, free_end - need_us)
+            second = None
+            if end_start - main_end >= _MIN_BLOCK_US and free_end - end_start >= _MIN_BLOCK_US:
+                second = (end_start, free_end)
+            fill_end = second[0] if second is not None else free_end
+            blocks.extend(_local_hour_blocks_between(
+                main_end, fill_end, kernel.t0, zone, preferred_hour,
+                need_us, blocks))
+            if second is not None:
+                blocks.append(second)
+        seeds.append((f'seed-window-both-{offset_hours:g}h',
+                      tuple(sorted(blocks))))
+    return seeds
+
+
 def _initial_seeds(kernel: FastKernel,
-                   extra_seeds: Sequence[Sequence[Mapping]] = ()
+                   extra_seeds: Sequence[Sequence[Mapping]] = (),
+                   config: EventSearchConfig | None = None
                    ) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
     free_spans = _free_spans(kernel)
     zone = ZoneInfo(kernel.home_timezone)
@@ -346,9 +551,105 @@ def _initial_seeds(kernel: FastKernel,
     for start_hour, duration_hours in templates:
         plan = _seed_local_hour(free_spans, kernel.t0, zone, start_hour, duration_hours)
         seeds.append((f'seed-local-{start_hour:g}h-{duration_hours:g}h', plan))
+    if config is not None and config.window_anchored_seeds:
+        seeds.extend(_window_anchored_seeds(kernel))
     for index, blocks in enumerate(extra_seeds):
         seeds.append((f'seed-provided-{index + 1}', _plan_from_blocks(blocks, kernel.t0)))
     return seeds
+
+
+def _add_window_move_neighbors(plan: tuple[tuple[int, int], ...],
+                               free_spans: Sequence[tuple[int, int]],
+                               kernel: FastKernel, config: EventSearchConfig,
+                               add) -> None:
+    """Large-step window boundary / fill moves (deterministic, no RNG)."""
+    preferred_hour, sleep_need = _sleep_parameters(kernel)
+    need_us = int(round(sleep_need * _US_PER_HOUR))
+    recovery_us = int(round(_RECOVERY_SLEEP_FACTOR * sleep_need * _US_PER_HOUR))
+    zones = _free_span_zones(kernel, free_spans)
+    records = []
+    for index, (start, end) in enumerate(plan):
+        span_index = None
+        for candidate_index, (fs, fe) in enumerate(free_spans):
+            if fs <= start and end <= fe:
+                span_index = candidate_index
+                break
+        if span_index is None:
+            continue
+        fs, fe = free_spans[span_index]
+        duration = end - start
+        others = list(plan[:index]) + list(plan[index + 1:])
+        records.append({
+            'start': start, 'end': end, 'fs': fs, 'fe': fe,
+            'zone': zones[span_index], 'duration': duration,
+            'others': others,
+            'prev_bound': max(fs, plan[index - 1][1]) if index > 0 else fs,
+            'next_bound': min(fe, plan[index + 1][0])
+            if index + 1 < len(plan) else fe,
+        })
+    # Large-step re-anchoring across the free span is evaluated first so a
+    # bounded per-parent proposal list still reaches every block.
+    large_shift_us = [int(round(minutes * _US_PER_MINUTE))
+                      for minutes in (-240.0, -120.0, 120.0, 240.0)]
+    for delta in large_shift_us:
+        for record in records:
+            start, end = record['start'], record['end']
+            add('shift', record['others']
+                + [(start + delta, end + delta)])
+    # Ordered passes: each pass covers every block before deeper variants,
+    # so a truncated per-parent proposal budget still sees all blocks.
+    for duration_key in ('current', 'need', 'recovery'):
+        for record in records:
+            fs, fe, others = record['fs'], record['fe'], record['others']
+            if duration_key == 'current':
+                candidate_durations = (record['duration'],)
+            elif duration_key == 'need':
+                candidate_durations = (need_us,)
+            else:
+                candidate_durations = (recovery_us,)
+            for candidate_duration in candidate_durations:
+                if candidate_duration < _MIN_BLOCK_US:
+                    continue
+                at_start_end = min(fs + candidate_duration, fe)
+                if at_start_end - fs >= _MIN_BLOCK_US:
+                    add('shift', others + [(fs, at_start_end)])
+                at_end_start = max(fs, fe - candidate_duration)
+                if fe - at_end_start >= _MIN_BLOCK_US:
+                    add('shift', others + [(at_end_start, fe)])
+    for record in records:
+        start, end, duration = record['start'], record['end'], record['duration']
+        fs, fe, others = record['fs'], record['fe'], record['others']
+        for target in ((record['prev_bound'],
+                        min(record['prev_bound'] + duration, fe)),
+                       (max(fs, record['next_bound'] - duration),
+                        record['next_bound'])):
+            if target[1] - target[0] >= _MIN_BLOCK_US:
+                add('shift', others + [target])
+    for candidate_duration, keep in ((need_us, 2), (recovery_us, 1)):
+        for record in records:
+            fs, fe, others = record['fs'], record['fe'], record['others']
+            midpoint = (record['start'] + record['end']) // 2
+            placements = _local_hour_blocks_between(
+                fs, fe, kernel.t0, record['zone'], preferred_hour,
+                candidate_duration)
+            valid = [placement for placement in placements
+                     if not any(max(placement[0], a) < min(placement[1], b)
+                                for a, b in others)]
+            valid.sort(key=lambda placement: (
+                abs((placement[0] + placement[1]) // 2 - midpoint), placement))
+            for placement in valid[:keep]:
+                add('shift', others + [placement])
+    for cap in (need_us, recovery_us):
+        for record in records:
+            start, end = record['start'], record['end']
+            fs, fe, others = record['fs'], record['fe'], record['others']
+            prev_bound, next_bound = record['prev_bound'], record['next_bound']
+            extended_end = min(next_bound, start + cap)
+            if extended_end - start >= _MIN_BLOCK_US and extended_end > end:
+                add('resize', others + [(start, extended_end)])
+            extended_start = max(prev_bound, end - cap)
+            if end - extended_start >= _MIN_BLOCK_US and extended_start < start:
+                add('resize', others + [(extended_start, end)])
 
 
 def _operator_neighbors(plan: tuple[tuple[int, int], ...],
@@ -369,6 +670,9 @@ def _operator_neighbors(plan: tuple[tuple[int, int], ...],
             return
         seen.add(candidate_plan)
         by_operator[operator].append(candidate_plan)
+
+    if config.window_reanchor_moves:
+        _add_window_move_neighbors(plan, free_spans, kernel, config, add)
 
     # shift: translate one block as a whole; delta-major order spreads moves
     # across every block before stepping to the next delta.
@@ -454,6 +758,10 @@ def _operator_neighbors(plan: tuple[tuple[int, int], ...],
         if gap_start + _MIN_BLOCK_US <= gap_end:
             end = min(gap_start + desired_us, gap_end)
             add('insert_delete', list(plan) + [(gap_start, end)])
+        if config.window_reanchor_moves:
+            end_start = max(gap_start, gap_end - desired_us)
+            if gap_end - end_start >= _MIN_BLOCK_US:
+                add('insert_delete', list(plan) + [(end_start, gap_end)])
     for index in range(len(plan)):
         candidate = list(plan[:index]) + list(plan[index + 1:])
         if candidate:
@@ -579,7 +887,8 @@ def run_event_search(
     operator_valid = {'shift': 0, 'resize': 0,
                        'insert_delete': 0, 'split_merge': 0}
 
-    def evaluate(plan: tuple[tuple[int, int], ...], source: str
+    def evaluate(plan: tuple[tuple[int, int], ...], source: str,
+                 *, allow_repair: bool = True
                  ) -> _EvaluationRecord | None:
         if plan in evaluated:
             return evaluated[plan]
@@ -587,6 +896,7 @@ def run_event_search(
             return None
         plan = tuple(sorted(plan))
         blocks = _blocks_from_plan(plan, kernel.t0, timezone_name)
+        repaired_plan: tuple[tuple[int, int], ...] | None = None
         try:
             evaluation = kernel.evaluate(blocks)
         except ValueError as exc:
@@ -622,6 +932,28 @@ def run_event_search(
                     code for block_codes in evaluation.block_failure_codes
                     for code in block_codes
                 }))
+                if (config.clip_to_spontaneous and allow_repair
+                        and codes == ('eq17_planned_exceeds_spontaneous',)):
+                    clipped: list[tuple[int, int]] = []
+                    for (block_start, block_end), block_codes, natural_hours in zip(
+                            plan, evaluation.block_failure_codes,
+                            evaluation.block_spontaneous_hours):
+                        if ('eq17_planned_exceeds_spontaneous' in block_codes
+                                and natural_hours is not None
+                                and math.isfinite(float(natural_hours))):
+                            max_duration_us = int(math.floor(
+                                float(natural_hours) * _US_PER_HOUR))
+                            clipped_end = min(block_end, block_start + max_duration_us)
+                            if clipped_end - block_start >= _MIN_BLOCK_US:
+                                clipped.append((block_start, clipped_end))
+                        else:
+                            clipped.append((block_start, block_end))
+                    if clipped:
+                        candidate = tuple(sorted(clipped))
+                        if candidate != plan and _is_valid_plan(
+                                candidate, free_spans, kernel.horizon_us,
+                                config.max_blocks):
+                            repaired_plan = candidate
             record = _EvaluationRecord(
                 signature=plan, gate_passed=bool(evaluation.gate_passed),
                 failure_codes=codes, metrics=metrics, blocks=blocks,
@@ -636,9 +968,12 @@ def run_event_search(
                 operator_valid[source] += 1
         if source in operator_evaluations:
             operator_evaluations[source] += 1
+        if (repaired_plan is not None and repaired_plan not in evaluated
+                and len(evaluated) < config.max_evaluations):
+            evaluate(repaired_plan, f'{source}+clip', allow_repair=False)
         return record
 
-    seeds = _initial_seeds(kernel, initial_blocks)
+    seeds = _initial_seeds(kernel, initial_blocks, config=config)
     seed_evaluated = 0
     for name, plan in seeds:
         if plan in evaluated:
@@ -658,8 +993,11 @@ def run_event_search(
         per_parent = []
         for parent in parents:
             expanded.add(parent.signature)
-            per_parent.append(_operator_neighbors(parent.signature, free_spans,
-                                                  kernel, config))
+            neighbors = _operator_neighbors(parent.signature, free_spans,
+                                            kernel, config)
+            if config.max_proposals_per_parent > 0:
+                neighbors = neighbors[:config.max_proposals_per_parent]
+            per_parent.append(neighbors)
         proposals = _interleave(per_parent)
         progressed = False
         for operator, plan in proposals:
