@@ -117,11 +117,11 @@ TOOL_SCHEMAS = [
         'function': {
             'name': 'observe',
             'description': (
-                'Return a deterministic five-block structured summary: free '
-                'windows plus duty/commute/flexible schedule, current sleep '
-                'blocks and physical gate diagnostics, objective 3D metrics '
-                'with severe-fatigue periods, baseline parameters and all '
-                'active Waking Landscape pulls.'),
+                'Return a deterministic five-block structured summary: timeline '
+                'profile, completed Actual Sleep history, free windows plus '
+                'duty/commute/flexible schedule, current sleep blocks and physical '
+                'gate diagnostics, objective 3D metrics with severe-fatigue '
+                'periods, baseline parameters and all active Waking Landscape pulls.'),
             'parameters': {
                 'type': 'object',
                 'properties': {},
@@ -550,13 +550,20 @@ def _merge_arguments(arguments: Mapping[str, Any] | None,
     return merged
 
 
+_EVENT_METADATA_KEYS = (
+    'timezone', 'role', 'source', 'origin', 'destination',
+    'origin_timezone', 'destination_timezone', 'flight_id', 'duty_code',
+    'label', 'code', 'location', 'locked',
+)
+
+
 def _serialize_event_span(kernel: FastKernel, raw: Mapping[str, Any],
                           kind: str) -> dict[str, Any]:
     start = dt(raw['start_utc'])
     end = dt(raw['end_utc'])
     start_us = _relative_us(start, kernel.t0)
     end_us = _relative_us(end, kernel.t0)
-    return {
+    payload = {
         'id': str(raw.get('id', 'event')),
         'kind': kind,
         'raw_kind': str(raw.get('kind', 'event')),
@@ -566,6 +573,13 @@ def _serialize_event_span(kernel: FastKernel, raw: Mapping[str, Any],
         'end_utc': stamp(end),
         'duration_minutes': (end_us - start_us) / _US_PER_MINUTE,
     }
+    # Additive read-only metadata (timezone, role, flight origin/destination,
+    # source, ...) so observe can answer cross-timezone and Duty questions
+    # without reaching outside the deterministic tool payload.
+    for key in _EVENT_METADATA_KEYS:
+        if key in raw and raw[key] is not None:
+            payload[key] = raw[key]
+    return payload
 
 
 def _severity_periods(t0: datetime, starts: Sequence[int],
@@ -810,22 +824,25 @@ class PlannerToolSession:
         flexible: list[dict[str, Any]] = []
         fixed: list[dict[str, Any]] = []
         other_events: list[dict[str, Any]] = []
+        actual_sleep: list[dict[str, Any]] = []
         for raw in kernel.events:
             kind = str(raw.get('kind', 'event'))
+            payload = _serialize_event_span(kernel, raw, kind)
             if kind in DUTY_EVENT_KINDS:
-                payload = _serialize_event_span(kernel, raw, kind)
                 if kind == 'commute':
                     commute.append(payload)
                 else:
                     duty.append(payload)
             elif kind == 'commitment':
-                payload = _serialize_event_span(kernel, raw, kind)
                 if raw.get('locked', True):
                     fixed.append(payload)
                 else:
                     flexible.append(payload)
             else:
-                other_events.append(_serialize_event_span(kernel, raw, kind))
+                other_events.append(payload)
+            if kind == 'sleep_actual':
+                actual_sleep.append(payload)
+        actual_sleep.sort(key=lambda item: (item['start_us'], item['id']))
         free_windows = [
             {
                 'start_us': int(start),
@@ -839,6 +856,7 @@ class PlannerToolSession:
         schedule_block = {
             'block': 'schedule',
             'free_windows': free_windows,
+            'actual_sleep': actual_sleep,
             'duty': duty,
             'commute': commute,
             'flexible_commitments': flexible,
@@ -956,6 +974,8 @@ class PlannerToolSession:
             'reference_time_utc': self.reference_time_utc,
             'horizon_hours': self.horizon_hours,
             'horizon_end_utc': stamp(kernel.end),
+            'profile': deepcopy(
+                self.timeline_snapshot.get('profile') or kernel.profile),
             'blocks': blocks,
             'schedule': schedule_block,
             'sleep_and_gate': gate_block,
