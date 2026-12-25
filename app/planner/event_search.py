@@ -31,17 +31,23 @@ This module is experimental and not wired into the production planner or
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 import math
 import time
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from app.contracts.time import dt, stamp
 from app.evaluation.constants import NAP_MAX_HOURS
 
 from .fast_kernel import FastKernel
+from .landscape import (
+    SchedulingLandscape,
+    geometry_from_kernel,
+    intent_objective_for_evaluation,
+    validate_landscape,
+)
 from .pareto import (EVENT_SEARCH_LEGACY_4D_POLICY, RawMetrics, dominates,
                      min_max_normalize, project_raw_metrics, raw_metrics_to_dict,
                      utopia_distance)
@@ -111,6 +117,8 @@ class EventCandidate:
     blocks: tuple[dict, ...]
     metrics: EventSearchMetrics
     source: str
+    #: Landscape intent first dimension when a landscape guided the search.
+    intent_waking_hours: float | None = None
 
     @property
     def signature(self) -> tuple[tuple[int, int], ...]:
@@ -119,6 +127,13 @@ class EventCandidate:
     @property
     def objective(self) -> tuple[float, float, float, float]:
         return self.metrics.objective
+
+    @property
+    def intent_objective(self) -> tuple[float, float, float]:
+        weighted = (self.metrics.w_eff if self.intent_waking_hours is None
+                    else self.intent_waking_hours)
+        return (float(weighted), -float(self.metrics.exceedance_hours),
+                float(self.metrics.reserve_score_end))
 
 
 @dataclass(frozen=True)
@@ -194,6 +209,7 @@ class _EvaluationRecord:
     metrics: EventSearchMetrics | None
     blocks: tuple[dict, ...]
     source: str
+    intent_objective: tuple[float, float, float] | None = None
 
     @property
     def objective(self) -> tuple[float, float, float, float] | None:
@@ -224,20 +240,41 @@ class EventSearchResult:
     warm_start_results: tuple = ()
     budget_accounting: tuple = ()
     invalid_warm_proposals: int = 0
+    landscape_guided: bool = False
 
 
 class ParetoArchive:
-    """Strict 4D non-dominated archive over gate-passing candidates."""
+    """Strict non-dominated archive over gate-passing candidates.
 
-    def __init__(self):
+    By default the archive uses the legacy 4D oriented objective.  When
+    ``objective_fn`` is supplied (landscape-guided search) it compares the
+    caller's objective vectors instead, leaving raw candidate metrics intact.
+    """
+
+    def __init__(self, *, objective_fn: Callable[[EventCandidate],
+                                                  Sequence[float]] | None = None,
+                 dimensions: int = _OBJECTIVE_DIMENSIONS):
         self._frontier: dict[tuple[tuple[int, int], ...], EventCandidate] = {}
+        self._objective_fn = objective_fn
+        self._dimensions = int(dimensions)
+
+    @property
+    def dimensions(self) -> int:
+        return self._dimensions
+
+    def objective_of(self, candidate: EventCandidate) -> tuple[float, ...]:
+        if self._objective_fn is not None:
+            return tuple(float(value) for value in self._objective_fn(candidate))
+        return tuple(candidate.objective)
 
     def add(self, candidate: EventCandidate) -> bool:
-        if any(dominates(other.objective, candidate.objective)
+        objective = self.objective_of(candidate)
+        if any(dominates(self.objective_of(other), objective)
                for other in self._frontier.values()):
             return False
-        dominated = [signature for signature, other in self._frontier.items()
-                     if dominates(candidate.objective, other.objective)]
+        dominated = [signature
+                     for signature, other in self._frontier.items()
+                     if dominates(objective, self.objective_of(other))]
         for signature in dominated:
             del self._frontier[signature]
         self._frontier[candidate.signature] = candidate
@@ -860,14 +897,23 @@ def _interleave(per_parent: Sequence[Sequence[tuple[str, tuple[tuple[int, int], 
 
 def _select_parents(pool: Mapping[tuple[tuple[int, int], ...], _EvaluationRecord],
                     expanded: set[tuple[tuple[int, int], ...]],
-                    limit: int) -> list[_EvaluationRecord]:
+                    limit: int, *,
+                    objective_of: Callable[[_EvaluationRecord],
+                                           Sequence[float]] | None = None,
+                    dimensions: int = _OBJECTIVE_DIMENSIONS
+                    ) -> list[_EvaluationRecord]:
     candidates = sorted(
         (record for signature, record in pool.items()
          if signature not in expanded and record.gate_passed),
         key=lambda record: record.signature)
     if not candidates:
         return []
-    objectives = [record.objective for record in candidates]
+    objectives = [
+        tuple(float(value) for value in
+              (objective_of(record) if objective_of is not None
+               else record.objective))
+        for record in candidates
+    ]
     normalized = min_max_normalize(objectives)
     chosen: list[_EvaluationRecord] = []
 
@@ -876,8 +922,8 @@ def _select_parents(pool: Mapping[tuple[tuple[int, int], ...], _EvaluationRecord
         if record not in chosen:
             chosen.append(record)
 
-    for dimension in range(_OBJECTIVE_DIMENSIONS):
-        remaining = tuple(other for other in range(_OBJECTIVE_DIMENSIONS)
+    for dimension in range(dimensions):
+        remaining = tuple(other for other in range(dimensions)
                           if other != dimension)
         best = min(range(len(candidates)),
                    key=lambda index: (
@@ -903,7 +949,10 @@ _POLICY_KEYS = ('balanced', 'waking_first', 'exceedance_first',
                 'recovery_first', 'cpd_first')
 
 
-def _select_policy_picks(frontier: Sequence[EventCandidate]
+def _select_policy_picks(frontier: Sequence[EventCandidate],
+                         *,
+                         objective_of: Callable[[EventCandidate],
+                                                Sequence[float]] | None = None,
                          ) -> dict[str, EventCandidate | None]:
     """Deterministic named picks over the oriented 4D frontier.
 
@@ -916,7 +965,12 @@ def _select_policy_picks(frontier: Sequence[EventCandidate]
     if not frontier:
         return picks
     ordered = sorted(frontier, key=lambda candidate: candidate.signature)
-    objectives = [candidate.objective for candidate in ordered]
+    objectives = [
+        tuple(float(value) for value in
+              (objective_of(candidate) if objective_of is not None
+               else candidate.objective))
+        for candidate in ordered
+    ]
     normalized = min_max_normalize(objectives)
     distances = [utopia_distance(row) for row in normalized]
     balanced = min(range(len(ordered)),
@@ -937,15 +991,63 @@ def _select_policy_picks(frontier: Sequence[EventCandidate]
     return picks
 
 
+def _select_intent_policy_picks(
+    frontier: Sequence[EventCandidate],
+    objective_of: Callable[[EventCandidate], Sequence[float]],
+) -> dict[str, EventCandidate | None]:
+    """Deterministic picks over the 3D landscape intent frontier."""
+    picks: dict[str, EventCandidate | None] = {key: None for key in _POLICY_KEYS}
+    if not frontier:
+        return picks
+    ordered = sorted(frontier, key=lambda candidate: candidate.signature)
+    objectives = [tuple(float(value) for value in objective_of(candidate))
+                  for candidate in ordered]
+    normalized = min_max_normalize(objectives)
+    distances = [utopia_distance(row) for row in normalized]
+    balanced = min(range(len(ordered)),
+                   key=lambda index: (distances[index],)
+                   + tuple(-value for value in objectives[index])
+                   + (ordered[index].signature,))
+    picks['balanced'] = ordered[balanced]
+    for key, dimension in (('waking_first', 0), ('exceedance_first', 1),
+                           ('recovery_first', 2)):
+        remaining = tuple(other for other in range(3) if other != dimension)
+        best = min(range(len(ordered)),
+                   key=lambda index: (
+                       -objectives[index][dimension],
+                       tuple(-objectives[index][other] for other in remaining),
+                       ordered[index].signature))
+        picks[key] = ordered[best]
+    # The legacy CPD pick is retained for key compatibility on raw metrics.
+    picks['cpd_first'] = min(
+        range(len(ordered)),
+        key=lambda index: (
+            ordered[index].metrics.cpd_mean_hours,
+            -objectives[index][0],
+            ordered[index].signature))
+    picks['cpd_first'] = ordered[picks['cpd_first']]  # type: ignore[assignment]
+    return picks
+
+
 def run_event_search(
     kernel: FastKernel,
     *,
     initial_blocks: Sequence[Sequence[Mapping]] = (),
     config: EventSearchConfig | None = None,
     warm_seeds: Sequence[object] = (),
-    landscape: object | None = None,
+    landscape: SchedulingLandscape | None = None,
 ) -> EventSearchResult:
-    """Run one deterministic, evaluation-budgeted event search on ``kernel``."""
+    """Run one deterministic, evaluation-budgeted event search on ``kernel``.
+
+    With ``landscape=None`` the legacy 4D archive/parent selection is bit-for-
+    bit unchanged.  When a valid ``SchedulingLandscape`` is supplied, parent
+    selection and the archive are guided by the intent-view 3D objective
+    ``(intent_weighted_waking_hours, -exceedance_hours, reserve_score_end)``
+    while every candidate keeps its raw 3-objective metrics and untouched
+    physical gate.
+    """
+    if landscape is not None and not isinstance(landscape, SchedulingLandscape):
+        raise TypeError('landscape must be a SchedulingLandscape or None')
     if warm_seeds:
         from .warm_start import run_warm_start_search
         return run_warm_start_search(
@@ -955,7 +1057,14 @@ def run_event_search(
     started = time.perf_counter()
     free_spans = _free_spans(kernel)
     timezone_name = kernel.profile.get('home_timezone', 'UTC')
-    archive = ParetoArchive()
+    landscape_geometry = None
+    if landscape is not None:
+        landscape_geometry = geometry_from_kernel(kernel)
+        validate_landscape(landscape, landscape_geometry)
+    intent_by_plan: dict[tuple[tuple[int, int], ...], tuple[float, float, float]] = {}
+    archive = (ParetoArchive(
+        objective_fn=lambda candidate: intent_by_plan[candidate.plan],
+        dimensions=3) if landscape is not None else ParetoArchive())
     evaluated: dict[tuple[tuple[int, int], ...], _EvaluationRecord] = {}
     valid_pool: dict[tuple[tuple[int, int], ...], _EvaluationRecord] = {}
     operator_evaluations = {'shift': 0, 'resize': 0,
@@ -973,6 +1082,7 @@ def run_event_search(
         plan = tuple(sorted(plan))
         blocks = _blocks_from_plan(plan, kernel.t0, timezone_name)
         repaired_plan: tuple[tuple[int, int], ...] | None = None
+        intent_objective = None
         try:
             evaluation = kernel.evaluate(blocks)
         except ValueError as exc:
@@ -1003,6 +1113,10 @@ def run_event_search(
                     cpd_day_values_hours=tuple(float(value)
                                                for value in evaluation.cpd_hours),
                 )
+                if landscape is not None and landscape_geometry is not None:
+                    intent_objective = intent_objective_for_evaluation(
+                        evaluation, landscape, landscape_geometry)
+                    intent_by_plan[plan] = intent_objective
             else:
                 codes = tuple(sorted({
                     code for block_codes in evaluation.block_failure_codes
@@ -1033,12 +1147,14 @@ def run_event_search(
             record = _EvaluationRecord(
                 signature=plan, gate_passed=bool(evaluation.gate_passed),
                 failure_codes=codes, metrics=metrics, blocks=blocks,
-                source=source)
+                source=source, intent_objective=intent_objective)
         evaluated[plan] = record
         if record.gate_passed and record.metrics is not None:
             archive.add(EventCandidate(
                 plan=plan, blocks=record.blocks, metrics=record.metrics,
-                source=source))
+                source=source,
+                intent_waking_hours=(None if record.intent_objective is None
+                                     else record.intent_objective[0])))
             valid_pool[plan] = record
             if source in operator_valid:
                 operator_valid[source] += 1
@@ -1063,7 +1179,14 @@ def run_event_search(
 
     expanded: set[tuple[tuple[int, int], ...]] = set()
     while len(evaluated) < config.max_evaluations:
-        parents = _select_parents(valid_pool, expanded, config.parents_per_round)
+        if landscape is not None:
+            parents = _select_parents(
+                valid_pool, expanded, config.parents_per_round,
+                objective_of=lambda record: record.intent_objective,
+                dimensions=3)
+        else:
+            parents = _select_parents(
+                valid_pool, expanded, config.parents_per_round)
         if not parents:
             break
         per_parent = []
@@ -1087,10 +1210,17 @@ def run_event_search(
             continue
 
     frontier = archive.frontier()
-    policy_picks = _select_policy_picks(frontier)
+    if landscape is not None:
+        policy_picks = _select_intent_policy_picks(
+            frontier, lambda candidate: intent_by_plan[candidate.plan])
+    else:
+        policy_picks = _select_policy_picks(frontier)
     valid_candidates = tuple(sorted(
         (EventCandidate(plan=record.signature, blocks=record.blocks,
-                        metrics=record.metrics, source=record.source)
+                        metrics=record.metrics, source=record.source,
+                        intent_waking_hours=(
+                            None if record.intent_objective is None
+                            else record.intent_objective[0]))
          for record in valid_pool.values()
          if record.gate_passed and record.metrics is not None),
         key=lambda candidate: candidate.signature))
@@ -1110,4 +1240,5 @@ def run_event_search(
         max_evaluations=config.max_evaluations,
         valid_pool=valid_candidates,
         free_window_count=len(free_spans),
+        landscape_guided=landscape is not None,
     )

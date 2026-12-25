@@ -23,10 +23,10 @@ internals are modified by this module.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta, timezone
 import math
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Literal, Mapping, NamedTuple, Sequence
 from zoneinfo import ZoneInfo
 
 from app.contracts.time import dt
@@ -52,7 +52,9 @@ __all__ = [
     'RelaxationSuggestion',
     'DualViewEntry',
     'DualViewReprojection',
+    'LandscapeWindowSample',
     'MAX_BANDS',
+    'TAU_PRESETS',
     'smooth_pull_kernel',
     'smooth_pull_membership',
     'evaluate_waking_weight',
@@ -61,11 +63,18 @@ __all__ = [
     'observation_from_event_candidate',
     'observations_from_event_search_pool',
     'observation_from_report',
+    'upsert_pull',
+    'remove_pull',
+    'reset_landscape',
+    'sample_landscape_window',
+    'intent_objective_for_evaluation',
     'reproject_dual_views',
     'reproject_event_search_pool',
 ]
 
 MAX_BANDS = 16
+#: Semantic slope presets in hours (`tau` of the double-Sigmoid pull kernel).
+TAU_PRESETS = {'sharp': 0.25, 'medium': 0.50, 'gentle': 1.20}
 _US_PER_MINUTE = 60_000_000
 _US_PER_HOUR = 3_600_000_000
 _DENSITY_PCTS = (0, 50, 100, 200)
@@ -253,6 +262,7 @@ class SmoothPull:
     tau_us: int
     target_pct: float
     evidence_id: str
+    pull_id: str
     inferred: bool = False
 
     def __post_init__(self) -> None:
@@ -264,6 +274,7 @@ class SmoothPull:
         _require_finite('SmoothPull.target_pct', self.target_pct,
                         minimum=0.0, maximum=200.0)
         _require_nonempty_str('SmoothPull.evidence_id', self.evidence_id)
+        _require_nonempty_str('SmoothPull.pull_id', self.pull_id)
         _require_bool('SmoothPull.inferred', self.inferred)
         object.__setattr__(self, 'target_pct', float(self.target_pct))
 
@@ -328,6 +339,8 @@ class SchedulingLandscape:
     change: ChangeLimit | None = None
     pulls: tuple[SmoothPull, ...] = ()
     baseline_mode: Literal['local_daytime', 'home_daytime'] = 'local_daytime'
+    #: Smooth circadian baseline edge half-width in hours (double-Sigmoid).
+    edge_tau_hours: float = 0.45
 
     def __post_init__(self) -> None:
         if isinstance(self.version, bool) or not isinstance(self.version, int) \
@@ -342,6 +355,9 @@ class SchedulingLandscape:
             raise ValueError(
                 "SchedulingLandscape.baseline_mode must be "
                 "'local_daytime' or 'home_daytime'")
+        _require_finite('SchedulingLandscape.edge_tau_hours',
+                        self.edge_tau_hours, minimum=1e-9)
+        object.__setattr__(self, 'edge_tau_hours', float(self.edge_tau_hours))
         if not isinstance(self.attendance, tuple):
             raise ValueError('SchedulingLandscape.attendance must be a tuple')
         if not isinstance(self.phase, tuple):
@@ -361,15 +377,20 @@ class SchedulingLandscape:
                     f'[{previous.start_us}, {previous.end_us}) overlaps '
                     f'[{current.start_us}, {current.end_us})')
         object.__setattr__(self, 'bands', tuple(ordered_bands))
+        seen_pull_ids: set[str] = set()
         for index, pull in enumerate(self.pulls):
             if not isinstance(pull, SmoothPull):
                 raise ValueError(
                     f'SchedulingLandscape.pulls[{index}] must be a SmoothPull')
+            if pull.pull_id in seen_pull_ids:
+                raise ValueError(
+                    f'duplicate SmoothPull pull_id {pull.pull_id!r}')
+            seen_pull_ids.add(pull.pull_id)
         # Canonical deterministic ordering; the continuous composition itself
         # is commutative, so order never changes the evaluated terrain.
         ordered_pulls = sorted(self.pulls, key=lambda pull: (
             pull.start_us, pull.end_us, pull.tau_us, pull.target_pct,
-            pull.evidence_id, pull.inferred))
+            pull.evidence_id, pull.pull_id, pull.inferred))
         object.__setattr__(self, 'pulls', tuple(ordered_pulls))
         seen_attendance: set[str] = set()
         for index, condition in enumerate(self.attendance):
@@ -841,7 +862,7 @@ def smooth_pull_kernel(pull: SmoothPull, at_us: int) -> float:
 def _canonical_pulls(pulls: Sequence[SmoothPull]) -> tuple[SmoothPull, ...]:
     return tuple(sorted(pulls, key=lambda pull: (
         pull.start_us, pull.end_us, pull.tau_us, pull.target_pct,
-        pull.evidence_id, pull.inferred)))
+        pull.evidence_id, pull.pull_id, pull.inferred)))
 
 
 def smooth_pull_membership(pulls: Sequence[SmoothPull], at_us: int) -> float:
@@ -894,6 +915,46 @@ def _point_in_spans(at_us: int, spans: Sequence[tuple[int, int]]) -> bool:
     return False
 
 
+def _smooth_baseline_pct_at(
+    at_us: int,
+    landscape: SchedulingLandscape,
+    geometry: LandscapeGeometry,
+) -> float:
+    """Double-Sigmoid circadian daytime baseline in percent (intent view only).
+
+    Each selected daytime span ``[a, b)`` contributes a normalized logistic
+    window ``sigmoid((t - a) / tau) * sigmoid((b - t) / tau)`` with an edge
+    half-width ``tau = edge_tau_hours``.  A span already open at the horizon
+    boundary (clipped ``a == 0``) carries no artificial left edge, and a span
+    still open at the horizon end carries no artificial right edge.  Adjacent
+    spans sum softly across the night so transitions at the local day edges
+    are C-infinity rather than a right-angle step.
+    """
+    spans = _baseline_spans_for_landscape(landscape, geometry)
+    if not spans:
+        return 0.0
+    tau_us = float(landscape.edge_tau_hours) * _US_PER_HOUR
+    horizon_us = int(geometry.horizon_us)
+    total = 0.0
+    for span_start, span_end in spans:
+        center = (float(span_start) + float(span_end)) / 2.0
+        left = 1.0 if span_start <= 0 else _sigmoid(
+            (float(at_us) - float(span_start)) / tau_us)
+        right = 1.0 if span_end >= horizon_us else _sigmoid(
+            (float(span_end) - float(at_us)) / tau_us)
+        denom_left = 1.0 if span_start <= 0 else _sigmoid(
+            (center - float(span_start)) / tau_us)
+        denom_right = 1.0 if span_end >= horizon_us else _sigmoid(
+            (float(span_end) - center) / tau_us)
+        denom = denom_left * denom_right
+        if denom <= 0.0:
+            continue
+        total += (left * right) / denom
+        if total >= 1.0:
+            return 100.0
+    return min(100.0, max(0.0, total * 100.0))
+
+
 def _landscape_base_pct_at(
     at_us: int,
     landscape: SchedulingLandscape,
@@ -907,8 +968,7 @@ def _landscape_base_pct_at(
         return float(band.density_pct)
     if geometry is None:
         return 0.0
-    spans = _baseline_spans_for_landscape(landscape, geometry)
-    return 100.0 if _point_in_spans(at_us, spans) else 0.0
+    return _smooth_baseline_pct_at(at_us, landscape, geometry)
 
 
 def _landscape_weight_pct_at(
@@ -1023,7 +1083,8 @@ def _integrate_weight_hours(
     total_us_fraction = 0.0
 
     def fraction(at_us: int) -> float:
-        return _landscape_weight_pct_at(at_us, landscape, geometry) / 100.0
+        clamped = min(max(int(at_us), int(start_us)), int(end_us) - 1)
+        return _landscape_weight_pct_at(clamped, landscape, geometry) / 100.0
 
     def simpson(left: float, right: float, f_left: float,
                 f_mid: float, f_right: float) -> float:
@@ -1113,18 +1174,6 @@ def _preference_weighted_hours_for_landscape(
     landscape: SchedulingLandscape,
     geometry: LandscapeGeometry,
 ) -> float:
-    if (not landscape.bands and not landscape.pulls
-            and landscape.baseline_mode == 'local_daytime'):
-        # Empty landscape: preserve the kernel's W_eff bit-for-bit.
-        return observation.w_eff
-    if not landscape.pulls:
-        spans = _baseline_spans_for_landscape(landscape, geometry)
-        total = 0.0
-        for sample in observation.samples:
-            density_hours = _effective_density_hours_for_sample(
-                sample, landscape.bands, spans)
-            total += sample.preference_weight * density_hours
-        return total
     total = 0.0
     for sample in observation.samples:
         density_hours = _integrate_weight_hours(
@@ -1164,12 +1213,8 @@ def _total_opportunity_hours_for_landscape(
     landscape: SchedulingLandscape,
     geometry: LandscapeGeometry,
 ) -> float:
-    if landscape.pulls:
-        return _integrate_weight_hours(
-            0, int(geometry.horizon_us), landscape, geometry)
-    spans = _baseline_spans_for_landscape(landscape, geometry)
-    return _total_opportunity_hours(
-        int(geometry.horizon_us), landscape.bands, spans)
+    return _integrate_weight_hours(
+        0, int(geometry.horizon_us), landscape, geometry)
 
 
 def _dominates_enabled(a: Sequence[float], b: Sequence[float],
@@ -1423,3 +1468,164 @@ def reproject_event_search_pool(
     observations = observations_from_event_search_pool(
         kernel, pool, candidate_limit=candidate_limit)
     return reproject_dual_views(observations, landscape, geometry)
+
+
+# ---------------------------------------------------------------------------
+# Named reversible pull CRUD, 15-minute window sampling and intent helper
+# ---------------------------------------------------------------------------
+def _require_landscape(landscape: Any) -> SchedulingLandscape:
+    if not isinstance(landscape, SchedulingLandscape):
+        raise TypeError('landscape must be a SchedulingLandscape')
+    return landscape
+
+
+def upsert_pull(landscape: SchedulingLandscape,
+                pull: SmoothPull) -> SchedulingLandscape:
+    """Replace the pull with the same ``pull_id`` in place, or append a new one.
+
+    Pure and reversible: updating an existing ``pull_id`` never stacks a second
+    layer, and the identity/composition of every other pull is untouched.
+    """
+    landscape = _require_landscape(landscape)
+    if not isinstance(pull, SmoothPull):
+        raise TypeError('pull must be a SmoothPull')
+    pulls = list(landscape.pulls)
+    for index, existing in enumerate(pulls):
+        if existing.pull_id == pull.pull_id:
+            pulls[index] = pull
+            return replace(landscape, pulls=tuple(pulls))
+    pulls.append(pull)
+    return replace(landscape, pulls=tuple(pulls))
+
+
+def remove_pull(landscape: SchedulingLandscape,
+                pull_id: str) -> SchedulingLandscape:
+    """Remove exactly the pull named ``pull_id`` with zero residual terrain.
+
+    Removing the last pull restores the pure baseline terrain bit-for-bit
+    (same ``base(t)`` / composed value as a landscape built without pulls).
+    """
+    landscape = _require_landscape(landscape)
+    _require_nonempty_str('pull_id', pull_id)
+    pulls = [pull for pull in landscape.pulls if pull.pull_id != pull_id]
+    if len(pulls) == len(landscape.pulls):
+        raise ValueError(f'unknown SmoothPull pull_id {pull_id!r}')
+    return replace(landscape, pulls=tuple(pulls))
+
+
+def reset_landscape(
+    landscape: SchedulingLandscape,
+    *,
+    baseline_mode: Literal['local_daytime', 'home_daytime'] | None = None,
+) -> SchedulingLandscape:
+    """Clear every pull and restore the pure baseline terrain.
+
+    Bands/attendance and other intent fields are preserved; ``baseline_mode``
+    is reset to the requested selector when supplied.
+    """
+    landscape = _require_landscape(landscape)
+    if baseline_mode is not None and baseline_mode not in (
+            'local_daytime', 'home_daytime'):
+        raise ValueError(
+            "baseline_mode must be 'local_daytime' or 'home_daytime'")
+    updates: dict[str, Any] = {'pulls': ()}
+    if baseline_mode is not None:
+        updates['baseline_mode'] = baseline_mode
+    return replace(landscape, **updates)
+
+
+class LandscapeWindowSample(NamedTuple):
+    """One deterministic point sample of the composed intent terrain."""
+
+    t_us: int
+    base_pct: float
+    composed_pct: float
+    delta_pct: float
+
+
+def sample_landscape_window(
+    landscape: SchedulingLandscape,
+    geometry: LandscapeGeometry,
+    start_us: int,
+    end_us: int,
+    *,
+    step_minutes: float = 15.0,
+) -> tuple[LandscapeWindowSample, ...]:
+    """Sample ``(t_us, base_pct, composed_pct, delta_pct)`` over a window.
+
+    Samples start exactly at ``start_us`` and step by ``step_minutes`` while
+    staying within ``[start_us, end_us]`` (the aligned end boundary is
+    included).  ``delta_pct = composed_pct - base_pct`` isolates the terrain
+    contribution of the active pulls on top of the smooth baseline/bands.
+    """
+    landscape = _require_landscape(landscape)
+    if not isinstance(geometry, LandscapeGeometry):
+        raise TypeError('geometry must be a LandscapeGeometry')
+    validate_landscape(landscape, geometry)
+    _require_int('start_us', start_us, minimum=0)
+    _require_int('end_us', end_us)
+    if end_us <= start_us:
+        raise ValueError('sample window requires start_us < end_us')
+    if end_us > geometry.horizon_us:
+        raise ValueError(
+            f'sample window end_us {end_us} exceeds horizon_us '
+            f'{geometry.horizon_us}')
+    _require_finite('step_minutes', step_minutes)
+    if float(step_minutes) <= 0.0:
+        raise ValueError('step_minutes must be > 0')
+    step_us = int(round(float(step_minutes) * _US_PER_MINUTE))
+    if step_us <= 0:
+        raise ValueError('step_minutes is too small')
+    samples: list[LandscapeWindowSample] = []
+    t_us = int(start_us)
+    while t_us <= end_us:
+        base_pct = _landscape_base_pct_at(t_us, landscape, geometry)
+        composed_pct = _landscape_weight_pct_at(t_us, landscape, geometry)
+        samples.append(LandscapeWindowSample(
+            t_us=t_us,
+            base_pct=float(base_pct),
+            composed_pct=float(composed_pct),
+            delta_pct=float(composed_pct - base_pct),
+        ))
+        t_us += step_us
+    return tuple(samples)
+
+
+def intent_objective_for_evaluation(
+    evaluation: Any,
+    landscape: SchedulingLandscape,
+    geometry: LandscapeGeometry,
+) -> tuple[float, float, float]:
+    """Intent-view 3D objective ``(weighted_waking_hours, -exceedance, reserve)``.
+
+    Evaluates the landscape intent first dimension over one fast-kernel
+    evaluation's retained awake samples while preserving the raw exceedance
+    and endpoint reserve dimensions untouched.
+    """
+    landscape = _require_landscape(landscape)
+    if not isinstance(geometry, LandscapeGeometry):
+        raise TypeError('geometry must be a LandscapeGeometry')
+    samples = tuple(
+        WakingSample(start_us=int(start), end_us=int(end), rt_ms=float(rt))
+        for start, end, rt in zip(
+            evaluation.sample_starts_us, evaluation.sample_ends_us,
+            evaluation.sample_rt_ms))
+    try:
+        reserve_end = float(evaluation.reserve_score[-1])
+    except (AttributeError, IndexError, TypeError):
+        reserve_end = 0.0
+    observation = CandidateObservation(
+        candidate_id='intent-evaluation',
+        plan=((0, max(1, int(geometry.horizon_us))),),
+        gate_passed=bool(getattr(evaluation, 'gate_passed', True)),
+        w_eff=float(evaluation.w_eff),
+        exceedance_hours=float(evaluation.supra_exceedance_hours),
+        reserve_score_end=min(100.0, max(0.0, reserve_end)),
+        samples=samples,
+        source='intent-helper',
+    )
+    weighted = _preference_weighted_hours_for_landscape(
+        observation, landscape, geometry)
+    return (float(weighted),
+            -float(evaluation.supra_exceedance_hours),
+            float(reserve_end))
