@@ -30,11 +30,15 @@ from app.planner.landscape import (
     LandscapeGeometry,
     PhaseAt,
     SchedulingLandscape,
+    SmoothPull,
     WakingSample,
+    evaluate_waking_weight,
     geometry_from_kernel,
     observation_from_report,
     observations_from_event_search_pool,
     reproject_dual_views,
+    smooth_pull_kernel,
+    smooth_pull_membership,
     validate_landscape,
 )
 from app.planner.pareto import NEW_3D_POLICY, extract_frontier
@@ -549,3 +553,258 @@ def test_report_adapter_preserves_raw_metrics_and_samples():
     assert observation.plan == ((0, HOUR_US),)
     assert observation.samples == (
         WakingSample(HOUR_US, HOUR_US + 15 * MINUTE_US, 290.0),)
+
+
+# ---------------------------------------------------------------------------
+# Continuous SmoothPull Waking Landscape
+# ---------------------------------------------------------------------------
+def test_smooth_pull_contract_validation_and_landscape_bounds():
+    pull = SmoothPull(_h(1), _h(3), _m(30), 150.0, 'evening', inferred=True)
+    assert pull.target_pct == 150.0 and pull.inferred is True
+    with pytest.raises(ValueError):
+        SmoothPull(_h(3), _h(1), _m(30), 100.0, 'e')
+    with pytest.raises(ValueError):
+        SmoothPull(_h(1), _h(3), 0, 100.0, 'e')
+    with pytest.raises(ValueError):
+        SmoothPull(_h(1), _h(3), -1, 100.0, 'e')
+    for bad_target in (-0.1, 200.1, float('nan'), float('inf'), True):
+        with pytest.raises(ValueError):
+            SmoothPull(_h(1), _h(3), _m(30), bad_target, 'e')
+    with pytest.raises(ValueError):
+        SmoothPull(_h(1), _h(3), _m(30), 100.0, '  ')
+    with pytest.raises(ValueError):
+        SmoothPull(_h(1), _h(3), _m(30), 100.0, 'e', inferred=1)
+    with pytest.raises(TypeError):
+        SmoothPull(_h(1), _h(3), _m(30), 100.0, 'e', extra=1)
+
+    geometry = _geom()
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        pulls=(SmoothPull(_h(2), _h(4), _m(30), 120.0, 'b'),
+               SmoothPull(_h(1), _h(3), _m(20), 80.0, 'a')))
+    assert landscape.baseline_mode == 'local_daytime'
+    # Canonical pull ordering, immutable contract.
+    assert landscape.pulls[0].evidence_id == 'a'
+    with pytest.raises(ValueError):
+        SchedulingLandscape(version=1, snapshot_id=geometry.snapshot_id,
+                            baseline_mode='body_clock')
+    with pytest.raises(ValueError):
+        SchedulingLandscape(version=1, snapshot_id=geometry.snapshot_id,
+                            pulls=[SmoothPull(_h(1), _h(3), _m(30), 100, 'e')])
+    over = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        pulls=(SmoothPull(0, HORIZON_US + 1, _m(30), 100.0, 'over'),))
+    with pytest.raises(ValueError):
+        validate_landscape(over, geometry)
+    # Pulls coexist with bands, attendance and the explicit phase/change rejection.
+    mixed = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        bands=(Band(0, _h(6), 50, 'band'),),
+        pulls=(SmoothPull(_h(1), _h(3), _m(30), 150.0, 'pull'),))
+    assert validate_landscape(mixed, geometry) is mixed
+
+
+def test_smooth_pull_width_and_slope_are_decoupled():
+    start, end = _h(8), _h(14)
+    mid = (start + end) // 2
+    for tau in (_m(5), _m(30), _h(2)):
+        pull = SmoothPull(start, end, tau, 200.0, 'p')
+        assert smooth_pull_kernel(pull, mid) == pytest.approx(1.0, abs=1e-12)
+    # Same width/centre, different slope tau: both peak at 1 at the midpoint
+    # but the gentler slope spreads weight farther toward the edges.
+    steep = SmoothPull(start, end, _m(5), 200.0, 'steep')
+    gentle = SmoothPull(start, end, _h(2), 200.0, 'gentle')
+    probe = start + _m(20)
+    assert smooth_pull_kernel(steep, probe) > smooth_pull_kernel(gentle, probe)
+    assert smooth_pull_kernel(steep, mid) == smooth_pull_kernel(gentle, mid) == 1.0
+    # Width changes while slope stays fixed: each primitive still peaks at its
+    # own midpoint with 1, and a narrow pull differs from a wide one.
+    narrow = SmoothPull(_h(10), _h(12), _m(30), 200.0, 'narrow')
+    wide = SmoothPull(_h(8), _h(14), _m(30), 200.0, 'wide')
+    assert smooth_pull_kernel(narrow, _h(11)) == pytest.approx(1.0)
+    assert smooth_pull_kernel(wide, _h(11)) == pytest.approx(1.0)
+    assert smooth_pull_kernel(narrow, _h(9)) != smooth_pull_kernel(wide, _h(9))
+    # The kernel remains bounded and smooth across the horizon.
+    for at_us in range(0, HORIZON_US + 1, _m(15)):
+        for pull in (steep, gentle, narrow, wide):
+            value = smooth_pull_kernel(pull, at_us)
+            assert 0.0 <= value <= 1.0
+
+
+def test_single_pull_exact_degeneration_and_no_pull_passthrough():
+    pull = SmoothPull(_h(9), _h(13), _m(45), 140.0, 'single')
+    assert evaluate_waking_weight(_h(11), (), baseline_pct=100.0) == 100.0
+    assert smooth_pull_membership((), _h(11)) == 0.0
+    for at_us in range(_h(8), _h(14), _m(20)):
+        g = smooth_pull_kernel(pull, at_us)
+        expected = (1.0 - g) * 25.0 + g * 140.0
+        assert smooth_pull_membership((pull,), at_us) == pytest.approx(g)
+        assert evaluate_waking_weight(
+            at_us, (pull,), 25.0) == pytest.approx(expected, abs=1e-12)
+    landscape = SchedulingLandscape(version=1, snapshot_id='s', pulls=(pull,))
+    geometry = _geom()
+    assert evaluate_waking_weight(_h(11), landscape, geometry) == pytest.approx(
+        140.0, abs=1e-12)
+
+
+def test_evaluate_waking_weight_rejects_conflicting_dropped_arguments():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    pull = SmoothPull(_h(8), _h(12), _m(30), 200.0, 'morning')
+    pulls = (pull,)
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id, pulls=pulls)
+    night_us = _h(3)
+    expected_landscape = evaluate_waking_weight(night_us, landscape, geometry)
+    assert evaluate_waking_weight(
+        night_us, landscape, geometry=geometry) == pytest.approx(
+            expected_landscape, abs=0.0)
+    # Landscape terrain cannot be combined with a numeric baseline: the
+    # geometry/baseline inputs are never silently dropped.
+    for call in (
+            lambda: evaluate_waking_weight(night_us, landscape, 50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, baseline_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, base_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, geometry,
+                                           base_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, geometry=geometry,
+                                           baseline_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, geometry,
+                                           geometry=geometry)):
+        with pytest.raises(TypeError):
+            call()
+    # Normal sequence-pull calls are unchanged, while conflicting baseline or
+    # geometry arguments are rejected instead of being ignored.
+    day_us = _h(9)
+    assert evaluate_waking_weight(day_us, pulls, 75.0) == pytest.approx(
+        evaluate_waking_weight(day_us, pulls, base_pct=75.0), abs=0.0)
+    assert evaluate_waking_weight(day_us, (), 100.0) == 100.0
+    assert evaluate_waking_weight(day_us, pulls, geometry) == pytest.approx(
+        evaluate_waking_weight(day_us, pulls, geometry=geometry), abs=0.0)
+    for call in (
+            lambda: evaluate_waking_weight(day_us, pulls, 75.0, geometry=geometry),
+            lambda: evaluate_waking_weight(day_us, pulls, geometry, base_pct=50.0),
+            lambda: evaluate_waking_weight(day_us, pulls, 50.0, base_pct=60.0),
+            lambda: evaluate_waking_weight(day_us, pulls, geometry,
+                                           geometry=geometry)):
+        with pytest.raises(TypeError):
+            call()
+
+
+def test_multiple_pulls_compose_commutatively_and_stay_strictly_bounded():
+    pulls = (
+        SmoothPull(_h(1), _h(5), _m(30), 200.0, 'night-raise'),
+        SmoothPull(_h(4), _h(9), _m(60), 0.0, 'morning-dig'),
+        SmoothPull(_h(10), _h(16), _m(45), 130.0, 'midday'),
+        SmoothPull(_h(18), _h(22), _m(90), 35.0, 'evening'),
+    )
+    permutations = (pulls, tuple(reversed(pulls)),
+                    (pulls[2], pulls[0], pulls[3], pulls[1]))
+    for at_us in range(0, HORIZON_US + 1, _m(15)):
+        values = [evaluate_waking_weight(at_us, order, 75.0)
+                  for order in permutations]
+        assert values[0] == pytest.approx(values[1], abs=1e-12)
+        assert values[0] == pytest.approx(values[2], abs=1e-12)
+        assert 0.0 <= values[0] <= 200.0
+        membership = smooth_pull_membership(pulls, at_us)
+        assert 0.0 <= membership <= 1.0
+
+
+def test_pulls_raise_night_valley_and_dig_daytime_valley_without_negative_weight():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    night_pull = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        pulls=(SmoothPull(_h(1), _h(4), _m(30), 200.0, 'night-activity'),))
+    # Midnight-04:00 is baseline 0%; the pull midpoint reaches exactly 200%.
+    assert evaluate_waking_weight(_h(2) + _m(30), night_pull, geometry) == \
+        pytest.approx(200.0, abs=1e-12)
+    assert evaluate_waking_weight(_h(2) + _m(30), (), baseline_pct=0.0) == 0.0
+
+    for target in (30.0, 0.0):
+        day_pull = SchedulingLandscape(
+            version=1, snapshot_id=geometry.snapshot_id,
+            pulls=(SmoothPull(_h(11), _h(15), _m(30), target, 'day-dig'),))
+        assert evaluate_waking_weight(_h(13), day_pull, geometry) == \
+            pytest.approx(target, abs=1e-12)
+        for at_us in range(_h(7), _h(23), _m(30)):
+            weight = evaluate_waking_weight(at_us, day_pull, geometry)
+            assert 0.0 <= weight <= 200.0
+    # Strict numerical bounds even with extreme overlapping bounded targets.
+    extremes = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        pulls=(
+            SmoothPull(_h(8), _h(16), _m(15), 200.0, 'max'),
+            SmoothPull(_h(10), _h(14), _m(180), 0.0, 'zero'),
+            SmoothPull(0, HORIZON_US, _m(60), 199.9, 'wide-high'),
+        ))
+    for at_us in range(0, HORIZON_US + 1, _m(10)):
+        assert 0.0 <= evaluate_waking_weight(at_us, extremes, geometry) <= 200.0
+
+
+def test_pulls_reprojection_changes_only_intent_and_preserves_raw_3d_metrics():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    pulls = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        pulls=(SmoothPull(_h(8), _h(12), _m(30), 200.0, 'morning'),
+               SmoothPull(_h(18), _h(22), _m(60), 0.0, 'evening-dig')))
+    early = _obs('early', w_eff=2.0, exceedance=0.25, reserve=80.0,
+                 samples=(WakingSample(_h(9), _h(11), 250.0),))
+    evening = _obs('evening', w_eff=0.5, exceedance=0.25, reserve=80.0,
+                   samples=(WakingSample(_h(19) + _m(45),
+                                         _h(20) + _m(15), 250.0),))
+    baseline = reproject_dual_views([early, evening], SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id), geometry)
+    projected = reproject_dual_views([early, evening], pulls, geometry)
+
+    baseline_entries = {e.candidate_id: e for e in baseline.entries}
+    entries = {e.candidate_id: e for e in projected.entries}
+    for candidate_id in ('early', 'evening'):
+        # Raw 3D objective and gate are untouched by the continuous terrain.
+        assert entries[candidate_id].raw_objective == \
+            baseline_entries[candidate_id].raw_objective
+        assert entries[candidate_id].intent_objective[1] == \
+            baseline_entries[candidate_id].raw_objective[1]
+        assert entries[candidate_id].intent_objective[2] == \
+            baseline_entries[candidate_id].raw_objective[2]
+    assert projected.raw_frontier_ids == baseline.raw_frontier_ids
+    # The morning peak dominates intent while the evening valley loses weight.
+    assert entries['early'].intent_objective[0] > entries['evening'].intent_objective[0]
+    assert entries['early'].intent_objective[0] > baseline_entries['early'].intent_objective[0]
+    assert entries['evening'].intent_objective[0] < baseline_entries['evening'].intent_objective[0]
+    assert entries['evening'].intent_objective[0] > 0.0
+
+
+def test_zero_weight_pull_period_still_counts_severe_fatigue_exceedance():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id,
+        bands=(Band(0, HORIZON_US, 0, 'blackout'),),
+        pulls=(SmoothPull(0, HORIZON_US, _h(6), 0.0, 'zero-all'),))
+    # Daytime 100% dug to target 0% at the pull midpoint is exact zero weight.
+    assert evaluate_waking_weight(_h(12), landscape, geometry) == 0.0
+    observation = _obs(
+        'fatigue-in-zero', w_eff=7.0, exceedance=1.25, reserve=90.0,
+        samples=(WakingSample(_h(9), _h(12), 380.0),))
+    projected = reproject_dual_views([observation], landscape, geometry)
+    entry = projected.entries[0]
+    assert entry.raw_objective == (7.0, -1.25, 90.0)
+    assert entry.intent_objective[0] == pytest.approx(0.0, abs=1e-9)
+    assert entry.intent_objective[1] == pytest.approx(-1.25)
+    assert entry.intent_objective[2] == 90.0
+    assert projected.zero_opportunity_window is True
+    assert projected.first_dimension_disabled is True
+
+
+def test_home_daytime_baseline_mode_uses_home_spans():
+    geometry = LandscapeGeometry(
+        horizon_us=HORIZON_US,
+        daytime_spans_us=((_h(7), _h(23)),),
+        home_daytime_spans_us=((_h(1), _h(5)),),
+        snapshot_id='home-baseline')
+    local = SchedulingLandscape(
+        version=1, snapshot_id='home-baseline', baseline_mode='local_daytime')
+    home = SchedulingLandscape(
+        version=1, snapshot_id='home-baseline', baseline_mode='home_daytime')
+    assert evaluate_waking_weight(_h(2), local, geometry) == 0.0
+    assert evaluate_waking_weight(_h(2), home, geometry) == 100.0
+    assert evaluate_waking_weight(_h(12), local, geometry) == 100.0
+    assert evaluate_waking_weight(_h(12), home, geometry) == 0.0

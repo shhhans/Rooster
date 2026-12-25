@@ -11,7 +11,7 @@ alongside main sleep and skip without post-hoc insertion.
 from datetime import datetime, timedelta
 from typing import List, Protocol, Sequence, Tuple
 
-from app.evaluation import NAP_MAX_HOURS, SOL_HARD_GATE_MINUTES
+from app.evaluation import SOL_HARD_GATE_MINUTES
 from app.sleep_model import api as sleep_api
 
 from .constants import (BOUNDARY_EPSILON_HOURS, EQ3_LONG_SLEEP_SIDE_HOURS,

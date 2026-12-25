@@ -344,7 +344,8 @@ def fake_plan_sleep_schedules(timeline_snapshot, *, reference_time_utc,
                               horizon_hours=120.0, physiology_config=None,
                               beam_width=6, scan_step_minutes=30.0, refine_top_k=3,
                               refine_rounds=2, max_evaluated_candidates=8,
-                              action_expanders=(), enable_sleep_inertia=True):
+                              action_expanders=(), enable_sleep_inertia=True,
+                              experiment=None):
     """Deterministic ms-level stand-in for ``app.planner.plan_sleep_schedules``.
 
     Returns a real ``PlannerResult`` whose ``balanced`` pick is a pair of

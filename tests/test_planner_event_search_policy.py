@@ -8,7 +8,6 @@ internal ``event_search`` backend (authoritative ranking flip/failure backfill,
 new 3D lifestyle picks and explicit metadata) using deterministic test doubles
 where no real ODE solve is needed.
 """
-from copy import deepcopy
 from dataclasses import dataclass
 import math
 from types import SimpleNamespace
@@ -16,15 +15,14 @@ from types import SimpleNamespace
 import pytest
 
 from app.planner import plan_sleep_schedules
-from app.planner.event_search import (EventCandidate, EventSearchMetrics,
-                                      EventSearchResult)
-from app.planner.models import PlannerMetrics
+from app.planner.event_search import (EventCandidate, EventSearchConfig,
+                                      EventSearchMetrics, EventSearchResult)
 import app.planner.pipeline as pipeline_module
 from app.planner.pareto import (NEW_3D_POLICY, OLD_4D_POLICY,
-                                EvaluatedPlan, RawMetrics, extract_frontier,
-                                min_max_normalize, project_raw_metrics,
+                                RawMetrics, extract_frontier,
+                                project_raw_metrics,
                                 select_policy_picks_for, select_tolerance_pick,
-                                tolerance_pick_key, utopia_distance)
+                                tolerance_pick_key)
 
 from tests.helpers.scenario_fixtures import (STEADY_DAY,
                                              load_scenario_fixture,
@@ -50,6 +48,7 @@ def _raw(**overrides):
 
 
 def test_context_habit_clock_rounds_minute_60_into_next_day():
+    from app.planner.pipeline import PlannerExperimentConfig
     fixture = load_scenario_fixture(STEADY_DAY)
     snapshot = planner_view(fixture)
     snapshot['profile']['habit_bed_local'] = 23.999
@@ -59,7 +58,9 @@ def test_context_habit_clock_rounds_minute_60_into_next_day():
         snapshot, reference_time_utc=snapshot['now_utc'],
         horizon_hours=float(fixture['horizon_hours']),
         beam_width=1, refine_top_k=0, refine_rounds=0,
-        max_evaluated_candidates=1)
+        max_evaluated_candidates=1,
+        experiment=PlannerExperimentConfig(search_backend='beam',
+                                           policy_version='old_4d'))
     assert result.reference_time_utc == snapshot['now_utc']
     assert result.stats.free_window_count >= 1
     assert result.stats.evaluated_candidates == 1
@@ -289,26 +290,42 @@ def _install_event_search_doubles(monkeypatch, search_result, official_by_id):
     monkeypatch.setattr(pipeline_module, 'evaluate_sleep_plan', fake_evaluate)
 
 
-def test_beam_is_default_and_explicit_default_experiment_matches(monkeypatch):
-    from app.planner.pipeline import PlannerExperimentConfig
-    assert PlannerExperimentConfig().search_backend == 'beam'
-    assert PlannerExperimentConfig().policy_version == 'old_4d'
+def test_default_is_enhanced_event_search_3d_and_explicit_default_matches(monkeypatch):
+    from app.planner.pipeline import (DEFAULT_EVENT_SEARCH_CONFIG,
+                                      PlannerExperimentConfig)
+    assert PlannerExperimentConfig().search_backend == 'event_search'
+    assert PlannerExperimentConfig().policy_version == 'new_3d'
+    assert DEFAULT_EVENT_SEARCH_CONFIG.max_evaluations == 240
+    assert DEFAULT_EVENT_SEARCH_CONFIG.window_anchored_seeds is True
+    assert DEFAULT_EVENT_SEARCH_CONFIG.window_reanchor_moves is True
+    assert DEFAULT_EVENT_SEARCH_CONFIG.clip_to_spontaneous is True
+    assert DEFAULT_EVENT_SEARCH_CONFIG.max_proposals_per_parent == 20
 
-    # Explicit default experiment config is identical to omitting the switch.
-    fixture = load_scenario_fixture(STEADY_DAY)
-    snapshot = planner_view(fixture)
-    kwargs = dict(reference_time_utc=snapshot['now_utc'],
-                  horizon_hours=float(fixture['horizon_hours']),
-                  beam_width=1, refine_top_k=0, refine_rounds=0,
-                  max_evaluated_candidates=1)
-    implicit = plan_sleep_schedules(deepcopy(snapshot), **kwargs)
+    captured = []
+
+    def fake_search(kernel, *, config=None):
+        captured.append(config)
+        return _search_result([], evaluations=0)
+
+    monkeypatch.setattr(pipeline_module, 'FastKernel', lambda *a, **k: object())
+    monkeypatch.setattr(pipeline_module, 'run_event_search', fake_search)
+    implicit = plan_sleep_schedules(
+        _snapshot(), reference_time_utc=T0, horizon_hours=HORIZON)
     explicit = plan_sleep_schedules(
-        deepcopy(snapshot), experiment=PlannerExperimentConfig(), **kwargs)
+        _snapshot(), reference_time_utc=T0, horizon_hours=HORIZON,
+        experiment=PlannerExperimentConfig())
+    assert captured == [DEFAULT_EVENT_SEARCH_CONFIG, DEFAULT_EVENT_SEARCH_CONFIG]
     assert explicit == implicit
-    assert implicit.metadata['policy_selection'] == '4d_minmax_utopia_knee'
-    assert implicit.more_daytime is None
-    assert implicit.less_fatigue is None
-    assert implicit.reserve_first is None
+    assert implicit.metadata['search_backend'] == 'event_search'
+    assert implicit.metadata['event_search_max_evaluations'] == 240
+    assert implicit.metadata['policy_selection'] == '3d_minmax_utopia_knee'
+    assert implicit.metadata['policy_version'] == 'astra_3d'
+    assert implicit.more_daytime is None and implicit.less_fatigue is None
+    assert implicit.reserve_first is None and implicit.balanced is None
+    # The archived beam + 4D path remains explicitly selectable only.
+    legacy = PlannerExperimentConfig(search_backend='beam',
+                                     policy_version='old_4d')
+    assert legacy.search_backend == 'beam' and legacy.policy_version == 'old_4d'
 
 
 def test_event_search_policy_recomputes_authoritative_frontier_on_ranking_flip(monkeypatch):
@@ -421,3 +438,27 @@ def test_event_search_new_3d_policy_exposes_three_lifestyle_picks(monkeypatch):
                for candidate in result.candidates)
     assert all(0.0 <= candidate.utopia_distance <= math.sqrt(3.0)
                for candidate in result.candidates)
+
+
+def test_priority_order_size_and_stage3_truncation_use_deduplicated_length(monkeypatch):
+    from app.planner.pipeline import PlannerExperimentConfig
+    metrics = _fast_metrics(9.0, 0.0, 90.0)
+    candidate = _event_candidate('a', 1, metrics)
+    duplicate = EventCandidate(
+        plan=candidate.plan, blocks=candidate.blocks,
+        metrics=_fast_metrics(9.0, 0.0, 90.0), source='duplicate')
+    pool = [candidate, duplicate, candidate]
+    official_by_id = {
+        'a': (_raw(w_eff=9.0, exceedance_hours=0.0, reserve_score_end=90.0), True),
+    }
+    _install_event_search_doubles(monkeypatch, _search_result(pool), official_by_id)
+    result = plan_sleep_schedules(
+        _snapshot(), reference_time_utc=T0, horizon_hours=HORIZON,
+        max_evaluated_candidates=1,
+        experiment=PlannerExperimentConfig(
+            event_search=EventSearchConfig(max_evaluations=12)))
+    assert result.stats.deduplicated_candidates == 1
+    assert result.stats.stage3_truncated_count == 0
+    assert result.metadata['event_search_valid_pool_size'] == 1
+    assert result.metadata['event_search_diagnostics']['priority_order_size'] == 1
+    assert result.stats.evaluated_candidates == 1

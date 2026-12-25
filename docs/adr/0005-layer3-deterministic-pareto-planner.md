@@ -1,5 +1,17 @@
 # Layer 3 deterministic physiological Pareto planner (`app/planner/`)
 
+> **Evolution status (ADR-0006):** this ADR records the original ADR-0005
+> 3-stage beam + 4D policy baseline and remains the frozen historical
+> comparison. The production default is now the enhanced deterministic
+> `event_search` (all four PR #78 gap-closure switches + `max_evaluations=240`)
+> with authoritative Layer 2 verification and the explicit 3D physical frontier
+> (`W_eff` ↑, severe-fatigue exceedance hours ↓, endpoint `ReserveScore` ↑)
+> plus the `more_daytime` / `less_fatigue` / `reserve_first` lifestyle picks.
+> The archived beam + legacy 4D policy is reachable only through the explicit
+> legacy comparison entry. Continuous intent support lives in the Waking
+> Landscape and agent architecture of
+> [ADR-0006](0006-scheduling-agent-and-landscape.md).
+
 Rooster's Layer 3 policy searches for a user's forward **Sleep Plan** inside
 the free space left by immovable **Duty** and fixed **Commitment**s, then hands
 each surviving candidate to the authoritative Layer 2 evaluator. It follows

@@ -120,6 +120,9 @@ def test_default_registry_rooster_full_is_deterministic_planner(tmp_path):
     assert tool_call['name'] == 'plan_sleep_schedules'
     assert tool_call['result']['policy'] == 'balanced'
     assert tool_call['result']['balanced_found'] is True
+    assert set(tool_call['result']) >= {
+        'policy_selection', 'search_backend', 'more_daytime_found',
+        'less_fatigue_found', 'reserve_first_found'}
 
 
 def test_rooster_full_submits_the_balanced_pick(tmp_path, monkeypatch):
