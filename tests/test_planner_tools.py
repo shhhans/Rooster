@@ -142,6 +142,41 @@ def test_observe_returns_five_high_signal_blocks_with_landscape(fixture):
     assert result['tool'] == 'observe'
 
 
+def test_observe_exposes_profile_actual_sleep_and_duty_metadata(fixture):
+    snapshot = deepcopy(fixture['snapshot'])
+    snapshot['events'].append({
+        'id': 'flight-metadata', 'kind': 'flight',
+        'start_utc': '2026-06-01T17:30:00Z',
+        'end_utc': '2026-06-01T19:00:00Z',
+        'timezone': 'Asia/Hong_Kong', 'source': 'system',
+        'flight_id': '9999', 'origin': 'HKG', 'destination': 'LHR',
+        'origin_timezone': 'Asia/Hong_Kong',
+        'destination_timezone': 'Europe/London',
+    })
+    session = PlannerToolSession(
+        snapshot, reference_time_utc=snapshot['now_utc'],
+        horizon_hours=fixture['horizon'])
+    observed = session.observe()
+    # Additive top-level profile keeps the original user Habit fields.
+    assert observed['profile'] == snapshot['profile']
+    # Explicit completed Actual Sleep history list (read-only, additive).
+    actual = observed['schedule']['actual_sleep']
+    assert [event['id'] for event in actual] == [
+        'steady-hist-sleep-1', 'steady-hist-sleep-2']
+    assert actual[0]['timezone'] == 'UTC'
+    assert actual[0]['start_utc'] == '2026-05-30T23:00:00Z'
+    assert actual[0]['end_utc'] == '2026-05-31T07:00:00Z'
+    flight = next(event for event in observed['schedule']['duty']
+                  if event['id'] == 'flight-metadata')
+    assert flight['kind'] == 'flight'
+    assert flight['flight_id'] == '9999'
+    assert flight['origin'] == 'HKG' and flight['destination'] == 'LHR'
+    assert flight['origin_timezone'] == 'Asia/Hong_Kong'
+    assert flight['destination_timezone'] == 'Europe/London'
+    assert flight['timezone'] == 'Asia/Hong_Kong'
+    assert flight['source'] == 'system'
+
+
 def test_observe_reports_sleep_block_gate_and_severe_fatigue_when_drafted(fixture):
     session = _session(fixture)
     # Night schedule from 23:00 to 07:00 next day is a valid draft seed.

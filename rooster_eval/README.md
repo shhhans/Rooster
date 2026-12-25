@@ -16,6 +16,22 @@ python -m rooster_eval.ablation run --mode mock --output-dir <output-dir>
 
 `run` 的产物全部写入 `--output-dir`：`traces.jsonl`（逐样本流式落盘）、`progress.json`（实时进度）与最终 `report.json` / `report.md`。没有独立的 `report` 子命令：报告只在全部样本完成后生成。
 
+## 理解性测评 v2（Eva A–F × T1–T7，仅 `observe`）
+
+`rooster_eval.understanding` 在 6 个冻结 Eva 场景上构造 42 道确定性题目（每场景 T1–T7，batch-per-scenario 共 6 次只读会话），只暴露 `app.planner.tools` 的统一 `observe` 工具；任何写工具、`inspect_landscape`、`search` 或 legacy observer 调用都会被结构化拒绝且不改变状态。标准答案与证据事件 ID 由 committed fixtures + `observe` 输出确定性派生，严格 0/1 评分（`format_valid & answer_correct & evidence_correct`）；仅 T7 的 `exceedance_hours` 与 `reserve_score_end` 使用 `±0.01` 容差。`mock` 模式为确定性零网络 oracle（42/42）；`live` 模式复用 MiniMax M3.1 Flash 传输、重试、key 脱敏与诚实 usage/attempts 约定。
+
+```powershell
+conda activate 205agent
+$env:PYTHONIOENCODING = 'utf-8'
+python -m rooster_eval.understanding run --mode mock --output-dir <output-dir>
+python -m rooster_eval.understanding run --mode live --output-dir <output-dir>
+$env:ROOSTER_IMPORT_PATH = 'app.invocation'
+$env:ROOSTER_RESET_FN = 'app.invocation.reset_isolated_db'
+python -m pytest tests/test_understanding_v2.py -q
+```
+
+`run` 输出 `report.json`、`report.md` 与 `traces.jsonl`，按场景、T1–T7 题型、失败维度（`format_valid` / `answer_correct` / `evidence_correct` / provider 超时与错误 / 工具错误）以及 provider usage/attempts 汇总；实时基线报告放临时目录，严禁提交 `.db` 或密钥。
+
 ## 持续落盘与输出目录保护
 
 - 每完成一个 `(scenario, arm, sample)` 单元，立即在线程锁保护下向 `traces.jsonl` 原子追加一行完整 TraceRecord JSON，并执行 `flush()` + `os.fsync()`；中途中断（崩溃、断电）时所有已完成样本均已持久化。

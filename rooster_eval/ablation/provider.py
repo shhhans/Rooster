@@ -375,12 +375,15 @@ class MiniMaxChatProvider:
         jitter = max(0.0, self.retry_jitter_seconds)
         return base + (random.uniform(0.0, jitter) if jitter > 0 else 0.0)
 
-    def complete(self, messages, *, key) -> ProviderResponse:
+    def complete(self, messages, *, key, tools=None, tool_choice=None) -> ProviderResponse:
         import httpx
         if not self.api_key:
             raise ProviderError('MINIMAX_API_KEY is not set; no HTTP request sent')
         payload = {'model': self.model, 'messages': list(messages), 'temperature': 1.0,
                    'max_completion_tokens': self.max_completion_tokens, 'stream': False}
+        if tools is not None:
+            payload['tools'] = list(tools)
+            payload['tool_choice'] = tool_choice if tool_choice is not None else 'auto'
         request = httpx.Request('POST', f'{self.base_url}/chat/completions',
                                 content=canonical_bytes(payload),
                                 headers={'Authorization': f'Bearer {self.api_key}',
