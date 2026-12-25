@@ -149,6 +149,9 @@ def test_end_to_end_mock_full_suite(tmp_path):
     subset = views['common_valid_subset']
     assert subset['n'] == 10                    # samples 0 and 2 of scenarios A-E
     fragments = views['duty_adjacent_short_main_sleep_fragments']
-    assert fragments['arms']['vanilla_llm']['total_fragments'] == 4
+    # PR #76 injected commute rows into all six fixtures; commute is
+    # work-adjacent non-sleepable time exactly like Duty, so every scenario's
+    # vanilla_llm sample 1 now contributes one fragment.
+    assert fragments['arms']['vanilla_llm']['total_fragments'] == 6
     markdown = (out / 'report.md').read_text(encoding='utf-8')
     assert 'View 6' in markdown
