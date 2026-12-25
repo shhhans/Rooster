@@ -69,6 +69,7 @@ MAX_BANDS = 16
 _US_PER_MINUTE = 60_000_000
 _US_PER_HOUR = 3_600_000_000
 _DENSITY_PCTS = (0, 50, 100, 200)
+_UNSET_ARG = object()
 
 
 # ---------------------------------------------------------------------------
@@ -922,7 +923,7 @@ def _landscape_weight_pct_at(
 def evaluate_waking_weight(
     at_us: int | SchedulingLandscape | Sequence[SmoothPull] | None = None,
     pulls: Sequence[SmoothPull] | SchedulingLandscape | int = (),
-    baseline_pct: float | LandscapeGeometry = 0.0,
+    baseline_pct: float | LandscapeGeometry | object = _UNSET_ARG,
     *,
     geometry: LandscapeGeometry | None = None,
     t_us: int | None = None,
@@ -934,13 +935,14 @@ def evaluate_waking_weight(
     For convenience, passing a :class:`SchedulingLandscape` as the second
     argument evaluates its bands/baseline terrain and pulls at ``t_us``; pass
     ``geometry`` (or the third argument) to resolve the daytime baseline.
+    Conflicting arguments (for example a landscape together with a numeric
+    baseline, or geometry together with an explicit baseline) raise
+    ``TypeError`` instead of silently dropping one input.
     """
     if at_us is None and t_us is not None:
         at_us = t_us
     elif t_us is not None and at_us is not None:
         raise TypeError('time supplied twice')
-    if base_pct is not None:
-        baseline_pct = base_pct
     if isinstance(at_us, (tuple, list)) and isinstance(pulls, int) \
             and not isinstance(pulls, bool):
         at_us, pulls = pulls, at_us
@@ -950,9 +952,16 @@ def evaluate_waking_weight(
     if isinstance(pulls, LandscapeGeometry) \
             and isinstance(baseline_pct, SchedulingLandscape):
         pulls, baseline_pct = baseline_pct, pulls
+    baseline_given = baseline_pct is not _UNSET_ARG
+    if base_pct is not None and baseline_given:
+        raise TypeError('baseline_pct and base_pct supplied twice')
     _require_int('at_us', at_us)
     if isinstance(pulls, SchedulingLandscape):
         landscape = pulls
+        if base_pct is not None:
+            raise TypeError('landscape terrain conflicts with base_pct')
+        if baseline_given and not isinstance(baseline_pct, LandscapeGeometry):
+            raise TypeError('landscape terrain conflicts with baseline_pct')
         if isinstance(baseline_pct, LandscapeGeometry):
             if geometry is not None:
                 raise TypeError('geometry supplied twice')
@@ -963,14 +972,26 @@ def evaluate_waking_weight(
     for index, pull in enumerate(pulls):
         if not isinstance(pull, SmoothPull):
             raise TypeError(f'pulls[{index}] must be a SmoothPull')
-    if isinstance(baseline_pct, LandscapeGeometry):
+    positional_geometry = (
+        baseline_pct if isinstance(baseline_pct, LandscapeGeometry) else None)
+    if positional_geometry is not None:
         if geometry is not None:
             raise TypeError('geometry supplied twice')
-        geometry = baseline_pct
-        baseline_pct = _landscape_base_pct_at(
+        geometry = positional_geometry
+    explicit_baseline: float | None = None
+    if base_pct is not None:
+        explicit_baseline = base_pct
+    elif baseline_given and not isinstance(baseline_pct, LandscapeGeometry):
+        explicit_baseline = baseline_pct  # type: ignore[assignment]
+    if geometry is not None:
+        if explicit_baseline is not None:
+            raise TypeError('geometry conflicts with baseline_pct/base_pct')
+        baseline_value = _landscape_base_pct_at(
             at_us, SchedulingLandscape(
                 version=1, snapshot_id='evaluate-waking-weight'), geometry)
-    base = _require_finite('baseline_pct', baseline_pct,
+    else:
+        baseline_value = 0.0 if explicit_baseline is None else explicit_baseline
+    base = _require_finite('baseline_pct', baseline_value,
                           minimum=0.0, maximum=200.0)
     return _compose_waking_weight_pct(base, pulls, at_us)
 

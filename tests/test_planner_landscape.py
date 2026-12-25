@@ -647,6 +647,49 @@ def test_single_pull_exact_degeneration_and_no_pull_passthrough():
         140.0, abs=1e-12)
 
 
+def test_evaluate_waking_weight_rejects_conflicting_dropped_arguments():
+    geometry = _geom(daytime=((_h(7), _h(23)),))
+    pull = SmoothPull(_h(8), _h(12), _m(30), 200.0, 'morning')
+    pulls = (pull,)
+    landscape = SchedulingLandscape(
+        version=1, snapshot_id=geometry.snapshot_id, pulls=pulls)
+    night_us = _h(3)
+    expected_landscape = evaluate_waking_weight(night_us, landscape, geometry)
+    assert evaluate_waking_weight(
+        night_us, landscape, geometry=geometry) == pytest.approx(
+            expected_landscape, abs=0.0)
+    # Landscape terrain cannot be combined with a numeric baseline: the
+    # geometry/baseline inputs are never silently dropped.
+    for call in (
+            lambda: evaluate_waking_weight(night_us, landscape, 50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, baseline_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, base_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, geometry,
+                                           base_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, geometry=geometry,
+                                           baseline_pct=50.0),
+            lambda: evaluate_waking_weight(night_us, landscape, geometry,
+                                           geometry=geometry)):
+        with pytest.raises(TypeError):
+            call()
+    # Normal sequence-pull calls are unchanged, while conflicting baseline or
+    # geometry arguments are rejected instead of being ignored.
+    day_us = _h(9)
+    assert evaluate_waking_weight(day_us, pulls, 75.0) == pytest.approx(
+        evaluate_waking_weight(day_us, pulls, base_pct=75.0), abs=0.0)
+    assert evaluate_waking_weight(day_us, (), 100.0) == 100.0
+    assert evaluate_waking_weight(day_us, pulls, geometry) == pytest.approx(
+        evaluate_waking_weight(day_us, pulls, geometry=geometry), abs=0.0)
+    for call in (
+            lambda: evaluate_waking_weight(day_us, pulls, 75.0, geometry=geometry),
+            lambda: evaluate_waking_weight(day_us, pulls, geometry, base_pct=50.0),
+            lambda: evaluate_waking_weight(day_us, pulls, 50.0, base_pct=60.0),
+            lambda: evaluate_waking_weight(day_us, pulls, geometry,
+                                           geometry=geometry)):
+        with pytest.raises(TypeError):
+            call()
+
+
 def test_multiple_pulls_compose_commutatively_and_stay_strictly_bounded():
     pulls = (
         SmoothPull(_h(1), _h(5), _m(30), 200.0, 'night-raise'),
