@@ -73,7 +73,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run tests (pull_request: all except e2e_full)
+      - name: "Run tests (pull_request: all except e2e_full)"
         if: github.event_name == 'pull_request'
         env:
           ROOSTER_IMPORT_PATH: app.invocation
