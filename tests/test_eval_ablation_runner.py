@@ -236,6 +236,14 @@ def test_fragment_counter_ignores_wake_after_duty_start_and_absent_duty():
     assert count_duty_adjacent_fragments([short], []) == []
 
 
+def test_fragment_counter_treats_commute_as_work_adjacent_duty():
+    commute = _duty('2026-11-13T00:15:00Z', '2026-11-13T03:00:00Z', kind='commute')
+    block = _block('2026-11-12T23:00:00Z', '2026-11-13T00:10:00Z')   # 1.1667 h, 5 min gap
+    fragments = count_duty_adjacent_fragments([block], [commute])
+    assert len(fragments) == 1
+    assert fragments[0]['next_duty_start_utc'] == '2026-11-13T00:15:00Z'
+
+
 def test_fragment_counter_is_diagnostic_only_on_gate_failing_plans():
     duty = _duty('2026-11-13T00:15:00Z', '2026-11-13T06:50:00Z')
     # a duty-overlapping fragment still reports its fragment occurrence

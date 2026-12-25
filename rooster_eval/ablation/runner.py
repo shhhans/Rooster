@@ -61,7 +61,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from app.contracts.time import dt, stamp
-from app.evaluation import evaluate_sleep_plan, simulate_instinctive_schedule
+from app.evaluation import DUTY_EVENT_KINDS, evaluate_sleep_plan, simulate_instinctive_schedule
 
 from .version import HARNESS_VERSION
 from .arms import (FAILURE_GATE, FAILURE_PROVIDER_ERROR, GLOBAL_REGISTRY, ArmRegistry,
@@ -87,9 +87,10 @@ TRACE_OUTPUT_FILES = ('traces.jsonl', 'progress.json', 'report.json', 'report.md
 RESUME_FINGERPRINT_FIELDS = ('mode', 'provider', 'model', 'max_rounds',
                              'tail_trigger_minutes', 'fixture_sha256')
 
-#: Duty kinds considered by the Issue #24 fragment counter (matches the
-#: Layer 2 ``DUTY_EVENT_KINDS`` vocabulary; diagnostic only).
-FRAGMENT_DUTY_KINDS = ('duty', 'flight')
+#: Duty kinds considered by the Issue #24 fragment counter (same
+#: Layer 2 ``DUTY_EVENT_KINDS`` vocabulary, including ``commute``;
+#: diagnostic only).
+FRAGMENT_DUTY_KINDS = DUTY_EVENT_KINDS
 FRAGMENT_MIN_HOURS = 1.0
 FRAGMENT_MAX_HOURS = 1.7
 FRAGMENT_GAP_MINUTES = 15.0
