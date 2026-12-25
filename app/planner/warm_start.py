@@ -27,7 +27,7 @@ Only the six explicit outcomes are returned by repair:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import math
 import time
@@ -54,6 +54,7 @@ from .event_search import (
     _metrics_from_evaluation,
     _operator_neighbors,
     _record_from_evaluation,
+    _select_intent_policy_picks,
     _select_parents,
     _select_policy_picks,
     ParetoArchive,
@@ -1589,9 +1590,11 @@ def enumerate_authorized_hot_neighbors(
 # Budget ledger and integrated warm-start search
 # ---------------------------------------------------------------------------
 class _BudgetLedger:
-    def __init__(self, kernel: FastKernel, total_budget: int):
+    def __init__(self, kernel: FastKernel, total_budget: int,
+                 *, intent_fn=None):
         self.kernel = kernel
         self.total_budget = total_budget
+        self.intent_fn = intent_fn
         self.records: dict[tuple[tuple[int, int], ...], _EvaluationRecord] = {}
         self.raw: dict[tuple[tuple[int, int], ...], Any] = {}
         self.errors: dict[tuple[tuple[int, int], ...], str | None] = {}
@@ -1611,18 +1614,24 @@ class _BudgetLedger:
         blocks = _blocks_from_plan(
             plan, self.kernel.t0,
             self.kernel.profile.get('home_timezone', 'UTC'))
+        raw_evaluation = None
         try:
-            evaluation = self.kernel.evaluate(blocks)
+            raw_evaluation = self.kernel.evaluate(blocks)
+            record = _record_from_evaluation(
+                plan, blocks, source, raw_evaluation)
+            self.raw[plan] = raw_evaluation
+            self.errors[plan] = None
         except ValueError as exc:
             record = _record_from_evaluation(
                 plan, blocks, source, error=str(exc))
             self.raw[plan] = None
             self.errors[plan] = str(exc)
-        else:
-            record = _record_from_evaluation(
-                plan, blocks, source, evaluation)
-            self.raw[plan] = evaluation
-            self.errors[plan] = None
+        if (record.gate_passed and self.intent_fn is not None
+                and raw_evaluation is not None):
+            record = replace(
+                record,
+                intent_objective=tuple(float(value) for value in
+                                       self.intent_fn(raw_evaluation)))
         self.records[plan] = record
         self.order.append(plan)
         self.phase_used[phase] += 1
@@ -1669,6 +1678,18 @@ def run_warm_start_search(
         hot_neighborhood_reserved_evaluations=0,
         repair_reserved_evaluations=0)
     started = time.perf_counter()
+    from .landscape import (SchedulingLandscape, geometry_from_kernel,
+                            intent_objective_for_evaluation,
+                            validate_landscape)
+    if landscape is not None and not isinstance(landscape, SchedulingLandscape):
+        raise TypeError('landscape must be a SchedulingLandscape or None')
+    landscape_geometry = None
+    intent_fn = None
+    if landscape is not None:
+        landscape_geometry = geometry_from_kernel(kernel)
+        validate_landscape(landscape, landscape_geometry)
+        intent_fn = (lambda evaluation: intent_objective_for_evaluation(
+            evaluation, landscape, landscape_geometry))
     reserved, unallocated = _derive_budget_split(config)
     # Fixed reflow order: unused hot/repair reservations become additional
     # cold allowance; any cold leftover then flows hot -> repair. Duplicate or
@@ -1677,11 +1698,14 @@ def run_warm_start_search(
     hot_allowance = reserved['hot_neighborhood']
     repair_allowance = reserved['repair']
     total_budget = config.max_evaluations
-    ledger = _BudgetLedger(kernel, total_budget)
+    ledger = _BudgetLedger(kernel, total_budget, intent_fn=intent_fn)
     free_spans = _free_spans(kernel)
     horizon_us = int(kernel.horizon_us)
     timezone_name = kernel.profile.get('home_timezone', 'UTC')
-    archive = ParetoArchive()
+    intent_by_plan: dict[tuple[tuple[int, int], ...], tuple[float, float, float]] = {}
+    archive = (ParetoArchive(
+        objective_fn=lambda candidate: intent_by_plan[candidate.plan],
+        dimensions=3) if landscape is not None else ParetoArchive())
     invalid_warm_proposals = 0
     warm_results: list[WarmStartRepairResult] = []
     processed_seeds: list[tuple[WarmStartSeed, WarmStartRepairResult]] = []
@@ -1810,8 +1834,14 @@ def run_warm_start_search(
     expanded: set[tuple[tuple[int, int], ...]] = set()
     while ledger.phase_used['cold'] < cold_allowance \
             and len(ledger.records) < total_budget:
-        parents = _select_parents(ledger.valid, expanded,
-                                  config.parents_per_round)
+        if landscape is not None:
+            parents = _select_parents(
+                ledger.valid, expanded, config.parents_per_round,
+                objective_of=lambda record: record.intent_objective,
+                dimensions=3)
+        else:
+            parents = _select_parents(
+                ledger.valid, expanded, config.parents_per_round)
         if not parents:
             break
         per_parent = []
@@ -1854,13 +1884,7 @@ def run_warm_start_search(
     for plan, source in sorted(hot_candidates.items()):
         if plan in ledger.valid:
             current = ledger.records[plan]
-            ledger.records[plan] = _EvaluationRecord(
-                signature=current.signature,
-                gate_passed=current.gate_passed,
-                failure_codes=current.failure_codes,
-                metrics=current.metrics,
-                blocks=current.blocks,
-                source=source)
+            ledger.records[plan] = replace(current, source=source)
             ledger.valid[plan] = ledger.records[plan]
 
     # Build archive and final views over every gate-passing evaluated plan.
@@ -1869,14 +1893,25 @@ def run_warm_start_search(
         record = valid_pool[plan]
         if record.metrics is None:
             continue
+        if record.intent_objective is not None:
+            intent_by_plan[plan] = record.intent_objective
         archive.add(EventCandidate(
             plan=plan, blocks=record.blocks, metrics=record.metrics,
-            source=record.source))
+            source=record.source,
+            intent_waking_hours=(None if record.intent_objective is None
+                                 else record.intent_objective[0])))
     frontier = archive.frontier()
-    policy_picks = _select_policy_picks(frontier)
+    if landscape is not None:
+        policy_picks = _select_intent_policy_picks(
+            frontier, lambda candidate: intent_by_plan[candidate.plan])
+    else:
+        policy_picks = _select_policy_picks(frontier)
     valid_candidates = tuple(sorted(
         (EventCandidate(plan=record.signature, blocks=record.blocks,
-                        metrics=record.metrics, source=record.source)
+                        metrics=record.metrics, source=record.source,
+                        intent_waking_hours=(
+                            None if record.intent_objective is None
+                            else record.intent_objective[0]))
          for record in valid_pool.values()
          if record.gate_passed and record.metrics is not None),
         key=lambda candidate: candidate.signature))
@@ -1911,6 +1946,7 @@ def run_warm_start_search(
         warm_start_results=tuple(warm_results),
         budget_accounting=budget_accounting,
         invalid_warm_proposals=invalid_warm_proposals + skipped_seeds,
+        landscape_guided=landscape is not None,
     )
 
 
