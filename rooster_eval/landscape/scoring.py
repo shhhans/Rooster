@@ -186,7 +186,7 @@ def _conflict_tool_calls(tool_trace, start_us, end_us):
             conflict = result.get('conflict') or result.get(
                 'conflict_diagnostic') or {}
             code = conflict.get('code') if isinstance(conflict, dict) else None
-            if code != 'target_fully_inside_hard_forbidden_zone':
+            if code != 'outside_personal_waking_domain':
                 continue
             call_start = call.get('target_start_us')
             call_end = call.get('target_end_us')

@@ -49,7 +49,7 @@ A user's active, forward-looking set of **Sleep Block**s maintained within the f
 _Avoid_: Sleep event, suggested sleep
 
 **Sleep Block**:
-A single planned sleep interval within a **Sleep Plan** that a user can follow (becoming **Actual Sleep**), defer, or skip as **Reference Time** approaches.
+A single planned sleep interval within a **Sleep Plan** that a user can follow (becoming **Actual Sleep**), defer, or skip as **Reference Time** approaches. Concrete **Sleep Block** draft seeds and pinned block indices are edited only by `modify_sleep`, which never modifies the **Waking Landscape**; a flexible nap-window preference belongs to `modify_landscape`.
 _Avoid_: Sleep slot, sleep item
 
 **Strategic Nap**:
@@ -103,7 +103,7 @@ Whether a user can physiologically fall asleep and stay asleep during a **Sleep 
 _Avoid_: Sleepability, sleep pressure check
 
 **Physical Feasibility**:
-Whether a **Sleep Plan** passes the strict single-track physical gate: zero intrusion into **Duty**, **Commute**, or fixed **Commitment**s, plus the literature-anchored physiological limits (the sleep-onset-latency hard gate and informational optimal band, the spontaneous-duration and minimum-plan bounds, and the **Sleep Block** role rules). Post-wake sleep inertia is accounted for directly in the continuous alertness trajectory rather than as a hard post-wake buffer, and sleep efficiency is diagnostic rather than a hard gate. Replaces the older Validity vocabulary.
+Whether a **Sleep Block** passes the strict single-track physical gate: zero intrusion into **Duty**, **Commute**, or fixed **Commitment**s, plus the literature-anchored physiological limits (the sleep-onset-latency hard gate and informational optimal band, the spontaneous-duration and minimum-plan bounds, and the **Sleep Block** role rules). The Layer 2 gate governs **Sleep Block** feasibility only: it never reads the Waking Landscape's `SmoothPull` terrain and never adjudicates conflicting awake activities; even with no pulls or with a 200% peak, a fixed **Commitment** remains non-sleepable. Post-wake sleep inertia is accounted for directly in the continuous alertness trajectory rather than as a hard post-wake buffer, and sleep efficiency is diagnostic rather than a hard gate. Replaces the older Validity vocabulary.
 _Avoid_: Validity, correctness, legality
 
 **Baseline**:
@@ -139,7 +139,7 @@ The objective measurement of waking life outside **Duty**, **Commute**, and plan
 _Avoid_: Alertness score, duty performance
 
 **Waking Landscape**:
-The continuous waking-value terrain over the planning horizon that rewrites only the first dimension of the intent view: a smooth circadian baseline that switches with rhythm intent, plus convexly composed smooth pull peaks and valleys whose width and slope are independent parameters. One vocabulary expresses raising a peak, digging a valley, night activity, a flexible-schedule gentle peak, and a wide peak inferred from vague phrasing; inferred wide peaks carry explicit inference provenance. The terrain never changes physical feasibility, the raw objective dimensions, or the independent objective judgment.
+The continuous waking-value terrain over the planning horizon that rewrites only the first dimension of the intent view: a smooth circadian baseline that switches with rhythm intent, plus convexly composed smooth pull peaks and valleys whose width and slope are independent parameters. `modify_landscape` adjusts waking-value density `w(t)` over the personal waking samples `M = Horizon \ (Duty ∪ Commute ∪ Candidate Sleep)`: a fixed **Commitment** stays inside `M`, so raising weight there prioritizes alertness during the appointment and lowering weight reduces waking-value priority without permitting sleep or waiving severe-fatigue exceedance. Nominal `0%` / `100%` baseline day/night plateaus are smooth circadian baselines rather than hard boundaries, and interpreting user wall-clock time in the Home Port timezone does not implicitly mutate `baseline_mode` or raw local-daytime `W_eff`. Explicit **Sleep Block** draft seeds and pinned block indices belong to `modify_sleep`, which never modifies the Waking Landscape; a flexible nap-window preference is a Waking Landscape pull via `modify_landscape`, not a sleep block edit. One vocabulary expresses raising a peak, digging a valley, night activity, a flexible-schedule gentle peak, and a wide peak inferred from vague phrasing; inferred wide peaks carry explicit inference provenance. The terrain never changes physical feasibility, the raw objective dimensions, or the independent objective judgment.
 _Avoid_: Objective function, utility score, hard constraint
 
 **Cold Start**:
