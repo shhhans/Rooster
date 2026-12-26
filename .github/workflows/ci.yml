@@ -14,10 +14,11 @@ on:
 permissions:
   contents: read
 
-# PR-level concurrency: a new push to the same PR cancels the stale run.
+# PR-level concurrency cancels stale runs per PR ref; push/schedule/dispatch
+# are isolated per event + SHA so main merges and nightly runs never kill each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Branch-protection aggregate check name is fixed: "checks" (lint gate).
