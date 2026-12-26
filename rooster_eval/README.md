@@ -86,3 +86,20 @@ python -m pytest tests/test_eval_ablation_cli.py tests/test_eval_ablation_runner
 ```
 
 测评试跑一律输出到临时目录，不污染仓库；严禁提交 `.db` 文件或任何密钥。
+
+## M4 6 工具 MVP 纯自然语言测评（`rooster_eval.mvp_agent`）
+
+`rooster_eval.mvp_agent` 在 6 个冻结 Eva A–F 场景上构造 12 道纯自然语言行为题，统一 Home Port `Asia/Shanghai`（UTC+8）墙钟；每道题直接经生产 `SchedulingAgent`（`PRODUCTION_SYSTEM_PROMPT` + 全部 6 个 `PLANNER_TOOL_SCHEMAS`）与独立隔离 `PlannerToolSession` 执行，不含任何评测专属元指令或 `{"completed":true}` 完成标志。覆盖粗窗具体化（多解等价）、显式固定预约 Gate 保护、独立软偏好地形峰/谷（零误建 Commitment）、Duty/Commute 硬冲突拒绝、新固定预约修复旧睡眠、两轮改期/取消保留预置独立偏好、显式睡眠草稿 `pinned` 稳定身份保锁，以及所有最终回复的内部 Waking Landscape 隐私检查。
+
+`CapturingProvider` / `PayloadCapture` 在 provider 边界截获每轮完整序列化载荷（首轮、续问、`tools`、`tool_choice`、`response_format`、工具成功/错误回包与重试），`scan_capture` 拦截语义 `case_id`、Track 标签、gold/评分权重等内部泄漏；`grade_mvp_case` 按真实状态差分验收（粗窗可接受解集相邻等价解同满分、双写对冲 0 分；偏好题使用 480 点 15 min Target-Baseline Signed Dice + 零误建 Commitment 不变量；硬违规不得被其他得分抵消）。`export_blind_pack` 导出匿名乱序盲判材料与独立映射文件：
+
+```powershell
+conda activate 205agent
+$env:ROOSTER_IMPORT_PATH = 'app.invocation'
+$env:ROOSTER_RESET_FN = 'app.invocation.reset_isolated_db'
+python -m pytest tests/test_mvp_agent_eval.py -q
+python -m rooster_eval.mvp_agent run --mode mock --output-dir <temp-output-dir>
+python -m rooster_eval.mvp_agent blind-pack --pack <temp>/m4-blind-pack.md --map <temp>/m4-blind-map.json
+```
+
+`mock` 为确定性零网络 oracle（12/12，满分 1.0）；严禁提交 `.db`、盲判材料或 `MINIMAX_API_KEY`。
