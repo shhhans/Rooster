@@ -181,6 +181,9 @@ def _run_scripted(suite, case_id, turns_by_turn):
 # ---------------------------------------------------------------------------
 # 1. Oracle 100%, production parity, provider-boundary privacy
 # ---------------------------------------------------------------------------
+# Full 12-case oracle run + capture is a heavyweight reuse fixture that can
+# exceed Guard B's 15s fast budget on slower Linux CI runners.
+@pytest.mark.slow
 def test_oracle_mock_passes_all_cases_full_score_and_production_parity(
         suite, oracle_run):
     bundle = oracle_run['bundle']
