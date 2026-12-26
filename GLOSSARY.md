@@ -6,6 +6,10 @@ Rooster is a user-centric reactive sleep and recovery scheduling system for avia
 
 ### Timeline & Constraints
 
+**Session Draft**:
+The in-memory shared working copy of a **Timeline** plus its **Commitment**s, **Waking Landscape** and **Sleep Plan** draft inside one deterministic tool session. Every `modify_commitment` mutation rebuilds the physiology kernel, horizon geometry and snapshot identity through one atomic transaction, increments the session draft revision, re-validates the landscape and warm-start seed, and invalidates stale search results; the caller's input snapshot is never mutated and no database write occurs before **Proposal** acceptance. `modify_sleep` edits the draft sleep seed and `modify_landscape` edits independent preferences in the same draft.
+_Avoid_: Database, saved plan, mutable input snapshot
+
 **Timeline**:
 A user's unified, timezone-aware record spanning past facts and future plans.
 _Avoid_: Calendar, global schedule
@@ -23,7 +27,7 @@ An individual work obligation parsed from a **Roster** (such as a flight, traini
 _Avoid_: Shift event, work block
 
 **Commitment**:
-A user's non-**Duty** personal-life arrangement (such as personal plans or family time), classified as either fixed (immovable) or flexible (negotiable), representing part of living well off-duty.
+A user's non-**Duty** personal-life arrangement (such as personal plans or family time), classified as either `fixed` (immovable **Physical Feasibility Gate** boundary) or `flexible` (negotiable), representing part of living well off-duty. `modify_commitment` creates, updates and deletes Commitments in the **Session Draft** with explicit `timing` and an optional absolute `target_pct` on the `0–200%` scale (default `150%`; no `alertness` enum). Every active Commitment maintains exactly one automatic commitment-linked **SmoothPull** peak keyed by stable logical activity identity with fixed `τ = 0.5h`; both `fixed` and `flexible` Commitments retain that linked peak, and toggling `flexible ↔ fixed` changes Gate authority only. Rejections are atomic with zero mutation and structured conflict intervals.
 _Avoid_: Hard event, soft event, generic event, commute
 
 **Commute**:
@@ -49,15 +53,19 @@ A user's active, forward-looking set of **Sleep Block**s maintained within the f
 _Avoid_: Sleep event, suggested sleep
 
 **Sleep Block**:
-A single planned sleep interval within a **Sleep Plan** that a user can follow (becoming **Actual Sleep**), defer, or skip as **Reference Time** approaches. Concrete **Sleep Block** draft seeds and pinned block indices are edited only by `modify_sleep`, which never modifies the **Waking Landscape**; a flexible nap-window preference belongs to `modify_landscape`.
+A single planned sleep interval within a **Sleep Plan** that a user can follow (becoming **Actual Sleep**), defer, or skip as **Reference Time** approaches. Concrete **Sleep Block** draft seeds and pinned blocks are edited only by `modify_sleep`, which never modifies the **Waking Landscape**; a flexible nap-window preference belongs to `modify_landscape`. Every draft Sleep Block carries a stable logical `block_id`, and pins are tracked by stable block identity (`pinned_block_ids`, verified by `(block_id, start, end, role)`) with backward-compatible `pinned` / `pinned_block_indices` inputs, so prepending a nap or reordering/cold-starting never mis-pins or drops locks.
 _Avoid_: Sleep slot, sleep item
+
+**Pinned Sleep Block**:
+A **Sleep Block** explicitly locked by the user via `modify_sleep` (`pinned` / `pinned_block_ids`). A pinned block is immutable across warm-start repair, discrete search, continuous polish and cold-start; `search` must never silently move, shrink or drop it. A new `fixed` **Commitment** overlapping a pinned block is explicitly flagged as `pinned_sleep_conflict`, and `search` refuses to violate it instead of auto-repairing.
+_Avoid_: Locked slot, hard sleep block
 
 **Strategic Nap**:
 A short planned sleep of at most 40 min -- the NASA controlled-rest bound (Rosekind et al. 1994/1995) -- admitted under the same single-track physical-feasibility rules as every **Sleep Block**: zero intrusion into **Duty**, **Commute**, or fixed **Commitment**s, a 0 min hard post-wake buffer, and post-wake sleep inertia carried directly in the continuous alertness trajectory. The legacy 15 min hard buffer, 40 min dual-track hard split, and 85% sleep-efficiency hard gate are retired; prophylactic naps are not rejected by obsolete track-split or efficiency cliffs.
 _Avoid_: Power nap, long nap
 
 **Proposal**:
-A candidate batch of changes to a **Sleep Plan** submitted by Rooster for user review; it does not take effect until accepted.
+A candidate cross-track batch of changes to the **Session Draft** (both **Commitment** / schedule edits and **Sleep Plan** edits) submitted by Rooster for user review; it does not take effect until accepted, and nothing is written to the database before acceptance. Acceptance defaults to preserving **Commitment** `timing` as `flexible` (default-Flexible acceptance), while explicit user locking/unlocking changes authority only.
 _Avoid_: Suggestion, plan diff
 
 **Issue**:
@@ -139,7 +147,7 @@ The objective measurement of waking life outside **Duty**, **Commute**, and plan
 _Avoid_: Alertness score, duty performance
 
 **Waking Landscape**:
-The continuous waking-value terrain over the planning horizon that rewrites only the first dimension of the intent view: a smooth circadian baseline that switches with rhythm intent, plus convexly composed smooth pull peaks and valleys whose width and slope are independent parameters. `modify_landscape` adjusts waking-value density `w(t)` over the personal waking samples `M = Horizon \ (Duty ∪ Commute ∪ Candidate Sleep)`: a fixed **Commitment** stays inside `M`, so raising weight there prioritizes alertness during the appointment and lowering weight reduces waking-value priority without permitting sleep or waiving severe-fatigue exceedance. Nominal `0%` / `100%` baseline day/night plateaus are smooth circadian baselines rather than hard boundaries, and interpreting user wall-clock time in the Home Port timezone does not implicitly mutate `baseline_mode` or raw local-daytime `W_eff`. Explicit **Sleep Block** draft seeds and pinned block indices belong to `modify_sleep`, which never modifies the Waking Landscape; a flexible nap-window preference is a Waking Landscape pull via `modify_landscape`, not a sleep block edit. One vocabulary expresses raising a peak, digging a valley, night activity, a flexible-schedule gentle peak, and a wide peak inferred from vague phrasing; inferred wide peaks carry explicit inference provenance. The terrain never changes physical feasibility, the raw objective dimensions, or the independent objective judgment.
+The continuous waking-value terrain over the planning horizon that rewrites only the first dimension of the intent view: a smooth circadian baseline that switches with rhythm intent, plus convexly composed smooth pull peaks and valleys whose width is explicit and whose slope is fixed at `τ = 0.5h` for commitment-linked peaks (independent `modify_landscape` pulls remain backward compatible with slope presets). Heights are absolute `target_pct` values on the `0–200%` scale (`150%` means a `150%` target, not `+150` points; overlapping peaks compose smoothly). `modify_landscape` adjusts waking-value density `w(t)` over the personal waking samples `M = Horizon \ (Duty ∪ Commute ∪ Candidate Sleep)`: a fixed **Commitment** stays inside `M`, so raising weight there prioritizes alertness during the appointment and lowering weight reduces waking-value priority without permitting sleep or waiving severe-fatigue exceedance. Commitment-linked peaks are owned by `modify_commitment` and preserved by `modify_landscape` `reset` / blocked from independent overwrite or deletion; deleting a Commitment removes only its linked peak and never touches an independent pull in the same window. Nominal `0%` / `100%` baseline day/night plateaus are smooth circadian baselines rather than hard boundaries, and interpreting user wall-clock time in the Home Port timezone does not implicitly mutate `baseline_mode` or raw local-daytime `W_eff`. Explicit **Sleep Block** draft seeds and pinned blocks belong to `modify_sleep`, which never modifies the Waking Landscape; a flexible nap-window preference is an independent Waking Landscape pull via `modify_landscape`, not a sleep block edit. One vocabulary expresses raising a peak, digging a valley, night activity, a flexible-schedule gentle peak, and a wide peak inferred from vague phrasing; inferred wide peaks carry explicit inference provenance. The terrain never changes physical feasibility, the raw objective dimensions, or the independent objective judgment.
 _Avoid_: Objective function, utility score, hard constraint
 
 **Cold Start**:
