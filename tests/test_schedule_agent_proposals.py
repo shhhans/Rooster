@@ -433,6 +433,30 @@ def test_privacy_boundary_on_direct_edit_and_authority_endpoints(tmp_path):
             assert_privacy_clean(response.json())
 
 
+def test_provider_error_response_never_leaks_forbidden_privacy_tokens(tmp_path):
+    app, client = _client(tmp_path)
+
+    class ExplodingProvider:
+        def complete(self, messages, **kwargs):
+            raise RuntimeError('upstream waking_landscape pulls tau_hours payload')
+
+    with client:
+        app.state.scheduling_agent_provider = ExplodingProvider()
+        response = client.post('/api/v1/schedule/propose', json={
+            'user_id': 'Eva',
+            'message': 'find a time tomorrow afternoon for gym',
+            'reference_time_utc': REF_UTC,
+            'horizon_hours': 48,
+        })
+        assert response.status_code == 502, response.text
+        payload = response.json()
+        assert payload['error_code'] == 'agent_provider_error'
+        assert_privacy_clean(payload)
+        serialized = json.dumps(payload).lower()
+        for token in FORBIDDEN_TOKENS:
+            assert token not in serialized, (token, serialized)
+
+
 # ---------------------------------------------------------------------------
 # 4. Agent bounds, production prompt rules, context/memory hooks
 # ---------------------------------------------------------------------------

@@ -142,20 +142,20 @@ def propose_schedule(req: ProposeRequest, request: Request) -> Any:
     except AgentProviderError as exc:
         raise HTTPException(
             status_code=502,
-            detail={
+            detail=sanitize_public({
                 "error_code": "agent_provider_error",
                 "error": "AGENT_PROVIDER_ERROR",
                 "message": str(exc),
-            },
+            }),
         ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
-            detail={
+            detail=sanitize_public({
                 "error_code": "invalid_request",
                 "error": "INVALID_REQUEST",
                 "message": str(exc),
-            },
+            }),
         ) from exc
     return sanitize_public(payload)
 

@@ -273,7 +273,7 @@ class OpenAICompatibleProvider:
         try:
             body = response.json()
         except ValueError as exc:
-            raise AgentProviderError(f'provider returned invalid JSON: {exc}') from None
+            raise AgentProviderError('provider returned invalid JSON') from None
         completion = _completion_from_any(body, default_model=self.model)
         completion.raw = body
         return completion
@@ -588,7 +588,7 @@ class SchedulingAgent:
             except AgentProviderError:
                 raise
             except Exception as exc:
-                raise AgentProviderError(f'provider call failed: {type(exc).__name__}: {exc}') from exc
+                raise AgentProviderError('provider call failed') from exc
             completion = _completion_from_any(raw_completion)
             assistant_message: Dict[str, Any] = {
                 'role': 'assistant',
