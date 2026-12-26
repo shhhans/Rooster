@@ -12,10 +12,13 @@ from app.api import sleep_router, timeline_router
 from app.api.roster_routes import router as roster_router
 from app.api.baseline_routes import router as baseline_router
 from app.api.commute_routes import router as commute_router
+from app.api.schedule_routes import router as schedule_router
+from app.services.schedule_proposals import ProposalStore
 from app.services.timeline_service import TimelineService
 
 
-def create_app(timeline_db_path: str | None = None) -> FastAPI:
+def create_app(timeline_db_path: str | None = None, *, scheduling_provider=None,
+               scheduling_agent_provider=None, agent_provider=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.timeline_service = TimelineService(db_path=timeline_db_path)
@@ -38,6 +41,12 @@ def create_app(timeline_db_path: str | None = None) -> FastAPI:
                 pass
             app.state.timeline_service.close()
     app = FastAPI(title="Rooster Backend", version="0.1.0", lifespan=lifespan)
+    app.state.proposal_store = ProposalStore()
+    selected_provider = (scheduling_provider if scheduling_provider is not None
+                         else scheduling_agent_provider if scheduling_agent_provider is not None
+                         else agent_provider)
+    if selected_provider is not None:
+        app.state.scheduling_agent_provider = selected_provider
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         errors = exc.errors()
@@ -57,6 +66,7 @@ def create_app(timeline_db_path: str | None = None) -> FastAPI:
     app.include_router(roster_router)
     app.include_router(baseline_router)
     app.include_router(commute_router)
+    app.include_router(schedule_router)
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
