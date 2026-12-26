@@ -1,6 +1,6 @@
 """Shared test session configuration (Issue #36).
 
-Installs two mechanical guards for every test process (including every
+Installs mechanical guards for every test process (including every
 pytest-xdist worker) and publishes the canonical shared fixtures:
 
 - **default-DB guard**: any ``sqlite3.connect`` attempt against the repo's
@@ -10,9 +10,20 @@ pytest-xdist worker) and publishes the canonical shared fixtures:
   connection (or file) is created. Isolated databases (``:memory:``,
   pytest ``tmp_path``, system temp) are unaffected. Self-test:
   ``tests/test_default_db_guard.py``.
+- **Guard A (seam puncture)**: while ``fast_ablation`` or
+  ``fast_ablation_module`` is active, entering the real Layer 1 ODE
+  integration kernel raises a clear ``RuntimeError`` (``ODESolverGuardError``)
+  instead of silently falling back to real physics.
+- **Guard B (unmarked timeout red line)**: any ordinary test without
+  ``slow`` / ``e2e_full`` / ``scientific`` whose ``setup + call`` exceeds the
+  fast budget (default 15 s, override with ``ROOSTER_FAST_TEST_BUDGET_S``)
+  is failed with a hint that it likely bypassed ``fake_physics`` or needs an
+  explicit marker. Self-test: ``tests/test_harness_guards.py``.
 - shared fixtures: ``isolated_db`` / ``isolated_app`` (forced ``tmp_path``
-  isolation), ``fast_ablation`` (deterministic fake Layer 1/2 physics +
-  fail-fast ODE solver guard; see ``tests/helpers/fake_physics.py``).
+  isolation), ``fast_ablation`` (function-scoped) and
+  ``fast_ablation_module`` (module-scoped) deterministic fake Layer 1/2
+  physics + fail-fast ODE solver guard; see
+  ``tests/helpers/fake_physics.py``.
 """
 import os
 import sqlite3
@@ -139,6 +150,22 @@ def isolated_app(tmp_path):
         yield client
 
 
+def _activate_fast_physics_seam():
+    """Install the shared fake-physics seam (evaluator doubles + Guard A).
+
+    Both ``fast_ablation`` (function-scoped) and ``fast_ablation_module``
+    (module-scoped) call this single helper so their patch lists and the
+    fail-fast real-ODE guard can never drift apart. The caller owns the
+    returned ``MonkeyPatch`` and must call ``undo()`` in teardown.
+    """
+    from pytest import MonkeyPatch
+
+    from tests.helpers.fake_physics import activate_fake_physics
+    seam_patch = MonkeyPatch()
+    activate_fake_physics(seam_patch)
+    return seam_patch
+
+
 @pytest.fixture
 def fast_ablation():
     """Deterministic fake Layer 1/2 physics for ablation mechanism tests.
@@ -146,21 +173,90 @@ def fast_ablation():
     Replaces the harness seams (``rooster_eval.ablation.runner`` /
     ``...arms``) with the ms-level doubles from ``tests/helpers/fake_physics``
     (real geometric ``duty_overlap`` gate semantics) and installs the
-    fail-fast ODE solver guard: any accidental call into the real solvers
-    raises immediately. See ``tests/test_fake_physics_parity.py`` and
-    ``tests/test_ode_solver_guard.py``.
+    fail-fast ODE solver guard (Guard A): any accidental call into the real
+    Layer 1 ODE solver raises a ``RuntimeError`` immediately. See
+    ``tests/test_fake_physics_parity.py`` and ``tests/test_ode_solver_guard.py``.
 
     Uses a fixture-owned ``MonkeyPatch`` (not the test's ``monkeypatch``) so
     a test calling ``monkeypatch.undo()`` mid-test -- e.g. to restore the
     real provider after a flaky-provider segment -- never tears down the
     physics seam underneath the runner.
     """
-    from pytest import MonkeyPatch
-
-    from tests.helpers.fake_physics import activate_fake_physics
-    seam_patch = MonkeyPatch()
-    activate_fake_physics(seam_patch)
+    seam_patch = _activate_fast_physics_seam()
     try:
         yield
     finally:
         seam_patch.undo()
+
+
+@pytest.fixture(scope='module')
+def fast_ablation_module():
+    """Module-scoped variant of ``fast_ablation`` for shared heavy fixtures.
+
+    Uses the same patch list / helper as ``fast_ablation`` and owns an
+    explicit ``pytest.MonkeyPatch`` torn down at module scope. Any module
+    fixture that computes ablation data (e.g. a scenario bundle or panel
+    payload) must depend on this fixture so the seam is active BEFORE the
+    module fixture runs -- a function-scoped ``usefixtures('fast_ablation')``
+    or fixture dependency cannot protect module-scoped setup.
+    """
+    seam_patch = _activate_fast_physics_seam()
+    try:
+        yield
+    finally:
+        seam_patch.undo()
+
+
+# ---------------------------------------------------------------------------
+# Guard B: ordinary (unmarked) tests must stay inside the fast-test budget
+# ---------------------------------------------------------------------------
+
+_DEFAULT_FAST_TEST_BUDGET_S = 15.0
+_BUDGET_EXEMPT_MARKERS = ('slow', 'e2e_full', 'scientific')
+_SETUP_SECONDS_KEY = pytest.StashKey()
+
+
+def _fast_test_budget_seconds() -> float:
+    """Per-test ``setup + call`` wall-clock budget (``ROOSTER_FAST_TEST_BUDGET_S``)."""
+    raw = os.environ.get('ROOSTER_FAST_TEST_BUDGET_S')
+    if raw is None or not raw.strip():
+        return _DEFAULT_FAST_TEST_BUDGET_S
+    try:
+        budget = float(raw)
+    except ValueError:
+        return _DEFAULT_FAST_TEST_BUDGET_S
+    return budget if budget > 0 else _DEFAULT_FAST_TEST_BUDGET_S
+
+
+def _budget_exempt(item) -> bool:
+    """Markers that explicitly opt a test out of the fast-test budget."""
+    return any(item.get_closest_marker(marker) is not None
+               for marker in _BUDGET_EXEMPT_MARKERS)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Fail unmarked tests whose ``setup + call`` exceeds the fast budget."""
+    outcome = yield
+    report = outcome.get_result()
+    if call.when == 'setup':
+        item.stash[_SETUP_SECONDS_KEY] = float(report.duration or 0.0)
+        return
+    if call.when != 'call' or _budget_exempt(item):
+        return
+    budget = _fast_test_budget_seconds()
+    setup_seconds = item.stash.get(_SETUP_SECONDS_KEY, 0.0)
+    elapsed = setup_seconds + float(report.duration or 0.0)
+    if elapsed <= budget:
+        return
+    message = (
+        f'Guard B: unmarked test {item.nodeid} took {elapsed:.2f}s setup+call '
+        f'(budget {budget:g}s, override ROOSTER_FAST_TEST_BUDGET_S). '
+        'This likely bypassed the fake_physics seam (use fast_ablation / '
+        'fast_ablation_module), or the test must be explicitly marked '
+        '@pytest.mark.slow / @pytest.mark.e2e_full / @pytest.mark.scientific.'
+    )
+    report.sections.append(('fast-test-budget', message))
+    if report.outcome != 'failed':
+        report.outcome = 'failed'
+        report.longrepr = message

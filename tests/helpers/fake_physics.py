@@ -440,8 +440,12 @@ def fake_api_compute(snapshot, sleep_blocks=None, *, start_utc=None, end_utc=Non
 # Fail-fast ODE solver guard
 # ---------------------------------------------------------------------------
 
-class ODESolverGuardError(AssertionError):
-    """Raised when real Layer 1/2 ODE code runs while fake physics is active."""
+class ODESolverGuardError(RuntimeError):
+    """Raised when real Layer 1/2 ODE code runs while fake physics is active.
+
+    Subclasses ``RuntimeError`` so seam punctures fail loudly as a runtime
+    invariant violation rather than as an ordinary assertion mismatch.
+    """
 
 
 _ODE_MODULES = ('app.sleep_model.circadian', 'app.sleep_model.entrainment',

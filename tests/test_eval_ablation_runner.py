@@ -17,7 +17,7 @@ pytestmark = pytest.mark.usefixtures('fast_ablation')
 
 
 @pytest.fixture(scope='module')
-def one_scenario_bundle():
+def one_scenario_bundle(fast_ablation_module):
     return run_ablation(RunConfig(mode='mock', samples=2, scenario_ids=(SCENARIO_A,)))
 
 

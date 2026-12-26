@@ -67,6 +67,7 @@ def test_a2_display_timezone_does_not_teleport_biological_state():
 
 
 @pytest.mark.slow
+@pytest.mark.scientific
 def test_a63_seven_day_state_and_phase_markers_converge_when_step_halves():
     snap=synthetic_snapshot(duty=False)
     snap['horizon_end_utc']=iso(NOW+timedelta(days=7))

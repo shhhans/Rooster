@@ -14,10 +14,11 @@ on:
 permissions:
   contents: read
 
-# PR-level concurrency: a new push to the same PR cancels the stale run.
+# PR-level concurrency cancels stale runs per PR ref; push/schedule/dispatch
+# are isolated per event + SHA so main merges and nightly runs never kill each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Branch-protection aggregate check name is fixed: "checks" (lint gate).
@@ -48,17 +49,21 @@ jobs:
 
   # Branch-protection aggregate check name is fixed: "test" (pytest).
   # C2-A (Hans decision):
-  #   - pull_request: fast lane with all 811 non-e2e_full tests (mechanism +
-  #     scientific regressions), target <=45-60s. Mechanism/orchestration
-  #     tests run on the fake-physics seam (tests/helpers/fake_physics.py).
+  #   - pull_request: fast lane excluding e2e_full; scientific regressions
+  #     run only when app/sleep_model/, pyproject.toml or tests/conftest.py
+  #     changed (otherwise -m "not e2e_full and not scientific"), target
+  #     <=60s. Mechanism/orchestration tests run on the fake-physics seam
+  #     (tests/helpers/fake_physics.py).
   #   - push to main + nightly schedule + workflow_dispatch: full suite
-  #     including the 54-trajectory full-fidelity e2e_full E2E smoke, keeping
-  #     complete real-physics coverage.
+  #     including the 54-trajectory full-fidelity e2e_full E2E and all
+  #     scientific regressions, keeping complete real-physics coverage.
   test:
     name: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -73,14 +78,24 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: "Run tests (pull_request: all except e2e_full)"
+      - name: "Run tests (pull_request: path-aware marker scope)"
         if: github.event_name == 'pull_request'
         env:
           ROOSTER_IMPORT_PATH: app.invocation
           ROOSTER_RESET_FN: app.invocation.reset_isolated_db
-        run: python -m pytest tests -n auto --dist worksteal -m 'not e2e_full' --tb=short -q --durations=10
+        shell: bash
+        run: |
+          changed=$(git diff --name-only \
+            "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+          if printf '%s\n' "$changed" | grep -Eq '^(app/sleep_model/|pyproject\.toml$|tests/conftest\.py$)'; then
+            echo "Physics-affecting paths changed; running non-e2e_full suite including scientific."
+            python -m pytest tests -n auto --dist worksteal -m "not e2e_full" --tb=short -q --durations=10
+          else
+            echo "No physics-affecting paths changed; skipping scientific regressions."
+            python -m pytest tests -n auto --dist worksteal -m "not e2e_full and not scientific" --tb=short -q --durations=10
+          fi
 
-      - name: Run full suite including e2e_full (main push / nightly / dispatch)
+      - name: "Run full suite including e2e_full (main push / nightly / dispatch)"
         if: github.event_name != 'pull_request'
         env:
           ROOSTER_IMPORT_PATH: app.invocation
