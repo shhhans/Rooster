@@ -9,6 +9,10 @@ Raw-vs-Effective / Realized / Tail coverage, registry-agnostic arms, volume
 deduplication, the fail-closed sanitization regression (forged prompt /
 raw_response / key / ``.db`` path injections never reach the JSON) and the
 ``export-panel-data`` CLI.
+
+Contract/schema/sanitization/determinism tests run on the module-scoped
+``fast_ablation_module`` seam; the single minimal real-physics single-sample
+numeric comparison lives in ``tests/test_panel_export_real_physics.py``.
 """
 import json
 import math
@@ -17,9 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from app.evaluation import compare_sleep_plans, evaluate_sleep_plan
+from app.evaluation import compare_sleep_plans
 from app.evaluation.constants import D_4H
-from app.sleep_model.literature import D_MEAN_HABITUAL_BPRIME
 
 from rooster_eval.ablation.cli import main as cli_main
 from rooster_eval.ablation.fixtures import load_scenario
@@ -42,7 +45,7 @@ GRID_ARRAYS = ('state', 'p_ms', 's_ms', 't_ms', 'd', 'delta_phi_h', 'sol_min',
 
 
 @pytest.fixture(scope='module')
-def mock_bundle():
+def mock_bundle(fast_ablation_module):
     """One deterministic mock ablation over scenario A (3 samples, 2 arms)."""
     return run_ablation(RunConfig(mode='mock', samples=3, scenario_ids=(SCENARIO_A,),
                                   arms=ARMS))
@@ -169,16 +172,6 @@ def test_grid_arrays_equal_length_and_finite(payload):
                                           abs=0.05)
 
 
-def test_slow_debt_pointwise_consistency(payload):
-    """The 24 h causal curve agrees with the pointwise ``d`` lattice (no drift)."""
-    run = _find_run(payload, 'instinctive')
-    grid = _grid_of(payload, run['effective'])
-    for index in range(240, 673, 97):
-        window = grid['d'][index - 96: index + 1]        # 24 h of 15-min points
-        pointwise = sum(window) / len(window) - D_MEAN_HABITUAL_BPRIME
-        assert grid['d_bar'][index] == pytest.approx(pointwise, abs=0.02)
-
-
 def test_zero_jump_continuity_at_reference_time_and_tail(payload, mock_bundle):
     """History and plan meet at the Reference Time with zero jump; the 144 h
     tail joins +120 h with zero jump and the exported curve reproduces the
@@ -251,38 +244,6 @@ def test_state_labels_accurate(payload):
 # ---------------------------------------------------------------------------
 # KPIs and comparisons agree with the Layer 2 facade exactly
 # ---------------------------------------------------------------------------
-
-def test_kpis_match_evaluate_sleep_plan_exactly(payload, mock_bundle):
-    scenario_fixture = load_scenario(f'rooster_eval/scenarios/{SCENARIO_A}.json')
-    line = next(line for line in mock_bundle['trace_lines']
-                if line['arm'] == 'instinctive' and line['sample_index'] == 0)
-    blocks = line['final']['evaluated_blocks']
-    fresh = evaluate_sleep_plan(scenario_fixture.planner_snapshot(), deepcopy(blocks),
-                                reference_time_utc=scenario_fixture.reference_time_utc,
-                                horizon_hours=120.0, realized_sensitivity=True)
-    kpis = _find_run(payload, 'instinctive')['effective']['kpis']
-    quality = fresh.waking_quality
-    curve = fresh.recovery_curve
-    expected = {
-        'w_eff': _round_like(quality.w_eff, ROUND_HOURS),
-        'd_bar_end': _round_like(curve.d_bar_end, ROUND_DIM),
-        'd_instant_end': _round_like(curve.d_instant_end, ROUND_DIM),
-        'reserve_score_end': _round_like(curve.reserve_score[-1], ROUND_SCORE),
-        'exceedance_340ms_h': _round_like(quality.supra_exceedance_hours, ROUND_HOURS),
-        'supra_auc_ms_hours': _round_like(quality.supra_auc_ms_hours, ROUND_MS),
-        'pvt_mean_ms': _round_like(quality.pvt_mean_rt_ms, ROUND_MS),
-        'pvt_p95_ms': _round_like(quality.pvt_p95_rt_ms, ROUND_MS),
-        'pvt_max_ms': _round_like(quality.pvt_max_rt_ms, ROUND_MS),
-        'off_duty_awake_h': _round_like(quality.non_duty_awake_hours, ROUND_HOURS),
-        'cpd_mean_h': _round_like(fresh.circadian_alignment.mean_cpd_hours, ROUND_DIM),
-    }
-    for key, value in expected.items():
-        assert kpis[key] == value, key
-    assert kpis['total_sleep_h'] == _round_like(
-        sum(block.planned_hours for block in fresh.per_block_diagnostics), ROUND_HOURS)
-    assert kpis['block_count'] == len(fresh.per_block_diagnostics)
-    assert kpis['gate_passed'] == fresh.validity_gate.passed
-
 
 def test_comparison_matches_compare_sleep_plans_exactly(payload, mock_bundle):
     scenario_fixture = load_scenario(f'rooster_eval/scenarios/{SCENARIO_A}.json')

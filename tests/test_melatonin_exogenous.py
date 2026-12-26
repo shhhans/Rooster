@@ -50,6 +50,8 @@ from app.sleep_model.api import sleep_expectation
 from app.sleep_model.normalize import dt
 from tests.test_model_public_api import habit_snapshot, opportunity
 
+pytestmark = pytest.mark.scientific
+
 UTC = timezone.utc
 START = datetime(2027, 1, 5, 0, tzinfo=UTC)
 END = datetime(2027, 1, 5, 6, tzinfo=UTC)
@@ -462,6 +464,7 @@ def _burgess_scan():
 
 
 @pytest.mark.slow
+@pytest.mark.scientific
 def test_burgess_protocol_prc_regression_three_vs_half_mg():
     """Burgess 2008/2010-style PRC regression (DLMO = CBTmin - 7 h axis): the
     3x3.0 mg advance and delay magnitudes land in the ~0.7-1.1 h published

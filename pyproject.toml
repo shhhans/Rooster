@@ -5,15 +5,17 @@
 # convergence sweeps such as half-step 7-day rollouts, and heavyweight
 # physiology literature regressions; Issue #36 converged the marker set to
 # at most 5 such nodeids). ``e2e_full`` (C2-A, Hans decision) marks only the
-# 54-trajectory full-fidelity mock ablation E2E: pull_request CI runs
-# ``-m "not e2e_full"`` (remaining 811 tests), while push to main, nightly
-# schedule and workflow_dispatch run the full suite including e2e_full.
-# ``addopts`` here only enables ``--strict-markers``; ``pytest tests`` still
-# includes every case by default. Markers never change assertions or numeric
-# tolerances.
+# 54-trajectory full-fidelity mock ablation E2E. ``scientific`` marks pure
+# physiology/literature baseline regressions (step-halving convergence,
+# Burgess PRC, literature benchmarks, exogenous melatonin) that PR CI runs
+# only when physics-affecting paths change; push to main, nightly schedule
+# and workflow_dispatch always run them. ``addopts`` here only enables
+# ``--strict-markers``; ``pytest tests`` still includes every case by
+# default. Markers never change assertions or numeric tolerances.
 markers = [
-    "slow: heavyweight test (>= 30s single-process: heavyweight end-to-end sandbox simulation, minutes-scale numerical convergence, heavyweight physiology literature regression; at most 5 such nodeids after #36); optional local fast-lane filter tag via -m \"not slow\" -- the CI single test job runs the full suite",
+    "slow: heavyweight test (>= 30s single-process: heavyweight end-to-end sandbox simulation, minutes-scale numerical convergence, heavyweight physiology literature regression; at most 5 such nodeids after #36); optional local fast-lane filter tag via -m \"not slow\" -- the CI single test job runs the full suite on main/nightly/dispatch",
     "e2e_full: the 54-trajectory full-fidelity mock ablation E2E (tests/test_eval_ablation_cli.py::test_end_to_end_mock_full_suite); runs on push to main, nightly schedule and workflow_dispatch, excluded from pull_request CI (C2-A)",
+    "scientific: pure physiology/literature baseline regression (step-halving convergence, Burgess PRC, literature benchmarks, exogenous melatonin); pull_request CI skips it unless app/sleep_model/, pyproject.toml or tests/conftest.py changed, while push to main, nightly schedule and workflow_dispatch always run it",
 ]
 # Fail loudly on unknown markers instead of silently treating a typo as a name.
 addopts = "--strict-markers"

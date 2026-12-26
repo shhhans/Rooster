@@ -14,6 +14,8 @@ from app.sleep_model.literature import (PR07_VARIANTS, dbb84_advance, dbb84_feas
                                         pr07_rhs, pr07_feasibility, simulate_pr07,
                                         simulate_dbb84, compare_models, threshold_waveform)
 
+pytestmark = pytest.mark.scientific
+
 
 def test_literature_waveform_variants_have_distinct_extrema():
     grid = [math.pi + 2 * math.pi * i / 2400 for i in range(2400)]
