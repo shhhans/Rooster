@@ -32,6 +32,23 @@ python -m pytest tests/test_understanding_v2.py -q
 
 `run` 输出 `report.json`、`report.md` 与 `traces.jsonl`，按场景、T1–T7 题型、失败维度（`format_valid` / `answer_correct` / `evidence_correct` / provider 超时与错误 / 工具错误）以及 provider usage/attempts 汇总；实时基线报告放临时目录，严禁提交 `.db` 或密钥。
 
+## Landscape 测评（Tracks A + B，目标基线有符号 Dice）
+
+`rooster_eval.landscape` 在冻结 Eva 场景上以内存态注入 `fixed` / `flexible` Commitment（及声明位置）fixture 构造确定性 Track A + Track B 套件（不改 committed 场景 JSON 或任何 DB）。Track A 只暴露 `observe` + `inspect_landscape`，严格 0/1 核验 Commitment 计数与 Duty/Flight/Commute UTC 半开区间硬冲突；Track B 暴露 `observe` + `inspect_landscape` + `modify_landscape` + `modify_sleep`（拒绝 `search`），在 `[0,120h)` 480 个 15 min 网格点用真实 `evaluate_waking_weight` 计算目标基线参照 R 下的有符号 Dice 分数（零改动分支叠加规范化 landscape 状态相等校验捕获亚网格窄 pull），并输出 NMAE / target / quiet / 窗外最大误差 / 子网格探针诊断。`mock` 模式为确定性零网络 oracle（Track A 9/9、Track B 10/10、宏平均 `terrain_score = 1.000`）；`live` 复用仓库 `MiniMax-M3.1-Flash` provider 约定（仅从环境变量读取 `MINIMAX_API_KEY`，诚实记录 usage/attempts）。
+
+```powershell
+conda activate 205agent
+$env:PYTHONIOENCODING = 'utf-8'
+python -m rooster_eval.landscape run --mode mock --output-dir <output-dir>
+python -m rooster_eval.landscape run --mode live --output-dir <output-dir>
+$env:ROOSTER_IMPORT_PATH = 'app.invocation'
+$env:ROOSTER_RESET_FN = 'app.invocation.reset_isolated_db'
+python -m rooster_eval.landscape run --mode mock --track A --output-dir <output-dir>
+python -m pytest tests/test_landscape_eval.py -q
+```
+
+`run` 输出 `report.json`、`report.md` 与 `traces.jsonl`，按 Track A / Track B、类别、分数段（`>=0.90` 优秀、`0.75–<0.90` 合理、`0.60–<0.75` 次优、`0.25–<0.60` 明显偏差、`<0.25` 失败）与失败诊断汇总；实时基线报告放临时目录，严禁提交 `.db` 或密钥。
+
 ## 持续落盘与输出目录保护
 
 - 每完成一个 `(scenario, arm, sample)` 单元，立即在线程锁保护下向 `traces.jsonl` 原子追加一行完整 TraceRecord JSON，并执行 `flush()` + `os.fsync()`；中途中断（崩溃、断电）时所有已完成样本均已持久化。
