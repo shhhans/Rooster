@@ -52,6 +52,10 @@ from .event_search import (
     run_event_search,
 )
 from .fast_kernel import FastKernel
+from .intrusion import (
+    ALLOWED_INTRUSION_STATUSES,
+    project_flexible_commitments,
+)
 from .landscape import (
     SchedulingLandscape,
     SmoothPull,
@@ -1239,6 +1243,45 @@ class PlannerToolSession:
             self._serialize_commitment(record)
             for record in self._commitments.values()
         ]
+        sleep_projection_blocks = (
+            list(self.sleep_draft.blocks)
+            if self.sleep_draft is not None else [])
+        flexible_projections = project_flexible_commitments(
+            list(self._commitments.values()),
+            sleep_projection_blocks,
+            t0=kernel.t0,
+        )
+        projection_by_id = {
+            projection['id']: projection for projection in flexible_projections
+        }
+        projection_overlay_keys = (
+            'original_start_utc', 'original_end_utc',
+            'original_start_us', 'original_end_us', 'original_minutes',
+            'intrusion_status',
+            'effective_start_us', 'effective_end_us',
+            'effective_start_utc', 'effective_end_utc',
+            'remaining_us', 'remaining_minutes', 'cropped_us',
+            'cropped_minutes', 'remaining_spans', 'fragment_count',
+        )
+        for payload in flexible:
+            cid = str(payload.get('commitment_id', payload.get('id', '')))
+            projection = projection_by_id.get(cid)
+            if projection is not None:
+                payload.update({
+                    key: deepcopy(projection[key])
+                    for key in projection_overlay_keys
+                    if key in projection
+                })
+        for payload in commitments_payload:
+            if payload.get('timing') != 'flexible':
+                continue
+            projection = projection_by_id.get(str(payload.get('id', '')))
+            if projection is not None:
+                payload.update({
+                    key: deepcopy(projection[key])
+                    for key in projection_overlay_keys
+                    if key in projection
+                })
         sleep_state = self._sleep_conflict_state()
         free_windows = [
             {
@@ -1260,6 +1303,8 @@ class PlannerToolSession:
             'fixed_commitments': fixed,
             'commitments': commitments_payload,
             'commitment_count': len(commitments_payload),
+            'flexible_commitment_projections': deepcopy(
+                flexible_projections),
             'other_events': other_events,
         }
 
@@ -1407,6 +1452,8 @@ class PlannerToolSession:
             'landscape_pulls': pulls_block,
             'landscape': _serialize_landscape(landscape),
             'commitments': commitments_payload,
+            'flexible_commitments': flexible,
+            'flexible_commitment_projections': deepcopy(flexible_projections),
             'session_draft': session_draft,
             **sleep_state,
         }
@@ -3218,6 +3265,44 @@ class PlannerToolSession:
         candidates_by_plan: dict[tuple[tuple[int, int], ...], EventCandidate] = {
             candidate.plan: candidate for candidate in result.valid_pool
         }
+        raw_valid_pool_size = len(candidates_by_plan)
+        active_flexible_records = [
+            record for record in self._commitments.values()
+            if record.get('timing') == 'flexible'
+        ]
+        projections_by_plan: dict[
+            tuple[tuple[int, int], ...], list[dict[str, Any]]
+        ] = {}
+
+        def candidate_projections(
+            candidate: EventCandidate,
+        ) -> list[dict[str, Any]]:
+            cached = projections_by_plan.get(candidate.plan)
+            if cached is None:
+                cached = project_flexible_commitments(
+                    active_flexible_records,
+                    candidate.blocks,
+                    t0=self.kernel.t0,
+                )
+                projections_by_plan[candidate.plan] = cached
+            return cached
+
+        def forbidden_intrusion_reason(
+            candidate: EventCandidate,
+        ) -> tuple[str | None, list[dict[str, Any]]]:
+            projections = candidate_projections(candidate)
+            statuses = [
+                item['intrusion_status'] for item in projections
+            ]
+            forbidden = [
+                status for status in statuses
+                if status not in ALLOWED_INTRUSION_STATUSES
+            ]
+            if not forbidden:
+                return None, projections
+            if 'mid_split' in forbidden:
+                return 'mid_split', projections
+            return 'fully_covered', projections
 
         def ensure_intent(candidate: EventCandidate) -> float:
             if candidate.intent_waking_hours is not None:
@@ -3233,6 +3318,22 @@ class PlannerToolSession:
                 if not self._candidate_preserves_pinned(
                         candidates_by_plan[plan], pinned_descriptors):
                     del candidates_by_plan[plan]
+
+        # Flexible Commitment intrusion promotion gate: only intact and
+        # single-side cropped candidates may enter frontier selection or
+        # continuous-polish promotion.  The input Landscape (including every
+        # commitment-linked peak) is never modified for any candidate.
+        discrete_filter_counts = {'mid_split': 0, 'fully_covered': 0}
+        discrete_filtered_total = 0
+        for plan in list(candidates_by_plan):
+            reason, _ = forbidden_intrusion_reason(candidates_by_plan[plan])
+            if reason is None:
+                continue
+            del candidates_by_plan[plan]
+            discrete_filtered_total += 1
+            discrete_filter_counts[reason] += 1
+        polish_filter_counts = {'mid_split': 0, 'fully_covered': 0}
+        polish_filtered_total = 0
 
         if use_warm and candidates_by_plan:
             pool_list = sorted(candidates_by_plan.values(),
@@ -3261,6 +3362,9 @@ class PlannerToolSession:
                                   else [list(span) for span in refine.best_plan]),
                     'pinned_block_indices': (
                         list(mapped_pins) if mapped_pins is not None else None),
+                    'promoted': False,
+                    'rejected_by_intrusion': False,
+                    'rejection_status': None,
                 }
                 if (refine.best_plan is not None
                         and refine.best_blocks is not None
@@ -3281,9 +3385,34 @@ class PlannerToolSession:
                             source='continuous_polish',
                             intent_waking_hours=float(intent[0]),
                         )
-                        if self._candidate_preserves_pinned(
+                        reason, _ = forbidden_intrusion_reason(polished)
+                        if reason is not None:
+                            polish_filtered_total += 1
+                            polish_filter_counts[reason] += 1
+                            polish_info['rejected_by_intrusion'] = True
+                            polish_info['rejection_status'] = reason
+                        elif self._candidate_preserves_pinned(
                                 polished, pinned_descriptors):
                             candidates_by_plan[polished.plan] = polished
+                            polish_info['promoted'] = True
+
+        candidate_filter = {
+            'valid_pool_size': raw_valid_pool_size,
+            'mid_split': (discrete_filter_counts['mid_split']
+                          + polish_filter_counts['mid_split']),
+            'fully_covered': (discrete_filter_counts['fully_covered']
+                              + polish_filter_counts['fully_covered']),
+            'discrete_mid_split': discrete_filter_counts['mid_split'],
+            'discrete_fully_covered': discrete_filter_counts[
+                'fully_covered'],
+            'discrete_filtered_total': discrete_filtered_total,
+            'polish_mid_split': polish_filter_counts['mid_split'],
+            'polish_fully_covered': polish_filter_counts[
+                'fully_covered'],
+            'polish_rejected_total': polish_filtered_total,
+            'filtered_total': discrete_filtered_total + polish_filtered_total,
+            'eligible_total': len(candidates_by_plan),
+        }
 
         candidates = sorted(candidates_by_plan.values(),
                             key=lambda candidate: candidate.plan)
@@ -3331,6 +3460,10 @@ class PlannerToolSession:
             }
             result_payload.update(_payload_metrics(
                 candidate, intent_hours[candidate.plan]))
+            commitment_projections = deepcopy(candidate_projections(candidate))
+            result_payload['flexible_commitments'] = commitment_projections
+            result_payload['flexible_commitment_projections'] = deepcopy(
+                commitment_projections)
             return result_payload
 
         main_candidate = selected['balanced']
@@ -3385,6 +3518,23 @@ class PlannerToolSession:
             'snapshot_id': self.snapshot_id,
             'main': main_payload,
             'recommendation': main_payload,
+            'flexible_commitments': (
+                deepcopy(main_payload['flexible_commitments'])
+                if main_payload is not None else []),
+            'flexible_commitment_projections': (
+                deepcopy(main_payload['flexible_commitment_projections'])
+                if main_payload is not None else []),
+            'candidate_filter': candidate_filter,
+            'candidate_filter_diagnostics': deepcopy(candidate_filter),
+            'filter_diagnostics': deepcopy(candidate_filter),
+            'filtered_mid_split': candidate_filter['mid_split'],
+            'filtered_fully_covered': candidate_filter['fully_covered'],
+            'filtered_candidate_count': candidate_filter['filtered_total'],
+            'post_polish_rejected_count': candidate_filter[
+                'polish_rejected_total'],
+            'no_eligible_candidates': main_candidate is None,
+            'promotion_status': ('promoted' if main_candidate is not None
+                                 else 'no_eligible_candidates'),
             'alternatives': alternatives,
             'deduplicated_alternatives': alternatives,
             'lifestyle_picks': lifestyle_picks,
@@ -3397,6 +3547,7 @@ class PlannerToolSession:
             'intent_frontier_size': len(intent_frontier),
             'raw_frontier_size': len(raw_frontier),
             'valid_pool_size': len(candidates),
+            'raw_valid_pool_size': raw_valid_pool_size,
             'evaluations': result.evaluations,
             'gate_passing_evaluations': result.gate_passing_evaluations,
             'failed_evaluations': result.failed_evaluations,
@@ -3411,6 +3562,8 @@ class PlannerToolSession:
                 'seed_count': result.seed_count,
                 'warm_start_results': len(result.warm_start_results),
                 'valid_pool_size': len(result.valid_pool),
+                'eligible_candidates': len(candidates),
+                'candidate_filter': deepcopy(candidate_filter),
             },
             'polish': polish_info,
             'sleep_draft': (None if self.sleep_draft is None
