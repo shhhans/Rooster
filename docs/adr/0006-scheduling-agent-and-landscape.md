@@ -34,7 +34,11 @@ the independent Layer 2 judge. It has three dimensions:
 Every candidate must pass the single-track **Physical Feasibility** gate
 (zero intrusion into Duty / Commute / fixed Commitments, SOL hard gate, Eq 17
 and Eq 18 bounds; 0 min hard post-wake buffer; sleep inertia carried directly
-in the alertness trajectory). The deterministic picks on this frontier are
+in the alertness trajectory). The Layer 2 gate governs **Sleep Block**
+feasibility only: it never reads `SmoothPull` terrain and never adjudicates
+conflicting awake activities, so a fixed Commitment stays non-sleepable even
+when no pulls exist or a peak asks for 200% alertness. The deterministic picks
+on this frontier are
 `more_daytime` (白天多些时间: W_eff max, exceedance min, reserve max),
 `less_fatigue` (少些疲惫: exceedance min, W_eff max, reserve max),
 `reserve_first` (留足后劲: reserve max, exceedance min, W_eff max) and the
@@ -42,12 +46,29 @@ min-max normalized Utopia-knee `balanced` point.
 
 The **intent view** is computed over the same evaluated candidate pool and
 the same physical gate, but replaces only its first dimension with the
-intent-weighted waking value integrated over retained awake samples. The raw
-view never reads the landscape: changing any Waking Landscape input can
-change candidates only in the intent view, never the physical gate, the raw
+intent-weighted waking value integrated over retained awake samples, i.e.
+`w(t)` over the personal waking sample set
+`M = Horizon \ (Duty ∪ Commute ∪ Candidate Sleep)`. A fixed Commitment stays
+inside `M`; raising weight over a fixed Commitment prioritizes alertness
+there, while lowering weight there reduces waking-value priority without
+permitting sleep or waiving severe-fatigue exceedance. The raw view never
+reads the landscape: changing any Waking Landscape input can change candidates
+only in the intent view, never the physical gate, the raw
 three-dimensional objective, severe-fatigue accounting, or the independent
 judge. A zero-weight intent period still charges its raw severe-fatigue
 exceedance.
+
+`modify_landscape` owns the Waking Landscape terrain over `M`: it adjusts
+`w(t)` with smooth pulls, including peaks and valleys inside a fixed
+Commitment, and rejects an `upsert_pull` only when its requested window is
+100% covered by the union of non-personal Duty/Flight/Commute spans
+(`outside_personal_waking_domain`). Partial overlap is written intact without
+truncating the window and returns coverage diagnostics. `modify_sleep` is
+strictly separate: it edits concrete Sleep Block draft seeds or pinned block
+indices only and never modifies the Waking Landscape. A flexible nap-window
+preference belongs to `modify_landscape`; an explicit Sleep Block draft or
+pinning belongs to `modify_sleep`; only the Physical Feasibility Gate decides
+whether a Sleep Block can execute.
 
 ### 2. Continuous Waking Landscape and SmoothPull
 
@@ -56,8 +77,12 @@ The Waking Landscape extends the frozen `SchedulingLandscape` contract
 attendance conditions, explicit stage-1 rejection of `phase` / `change`, and
 a baseline selector `baseline_mode = 'local_daytime' | 'home_daytime'`
 (default `local_daytime`). The baseline `base(t)` is the smooth circadian
-daytime terrain: 0% outside the selected local or home daytime window and
-100% inside it, overridden by any explicit band density.
+daytime terrain: nominal 0% outside the selected local or home daytime window
+and 100% inside it, overridden by any explicit band density. The nominal
+0% / 100% plateaus are smooth circadian baselines, not hard feasibility
+bounds; interpreting a user's wall-clock time in their Home Port timezone
+does not implicitly mutate `baseline_mode` or raw local-daytime `W_eff` (an
+explicit baseline edit switches the selector).
 
 Each `SmoothPull(start_us, end_us, tau_us, target_pct, evidence_id,
 inferred=False)` is a width- and slope-decoupled smooth primitive. With
@@ -101,9 +126,13 @@ four explicit tools:
   frontier and current intent view;
 - `modify_landscape` — add, update or remove continuous Waking Landscape
   primitives (`bands` / `attendance` remain discrete constraint-like intent
-  controls; `pulls` carry continuous preferences);
-- `modify_sleep` — edit sleep blocks or warm-start seeds within explicit
-  edit authority and pinned-block guards;
+  controls; `pulls` carry continuous preferences), including peak/valley pulls
+  over fixed Commitments; only 100%-covered non-personal Duty/Flight/Commute
+  windows are rejected;
+- `modify_sleep` — edit concrete Sleep Block draft seeds or pinned block
+  indices within explicit edit authority and pinned-block guards; never
+  modifies the Waking Landscape, and flexibly preferred nap windows remain
+  `modify_landscape` pulls;
 - `search` — run the deterministic solver, defaulting to **Warm Start**
   when an accepted/draft plan exists (`Cold Start` otherwise, `Bounded
   Repair` and `Continuous Polish` for authorized fixes).
@@ -139,6 +168,10 @@ the 3D frontier above.
 
 - Intent is negotiable on a continuous terrain without contaminating
   physical feasibility or the objective judge.
+- Fixed Commitments remain non-sleepable in the Physical Feasibility Gate
+  while accepting Waking Landscape peaks and valleys; a valley only lowers
+  waking-value priority and never permits sleep or waives severe-fatigue
+  exceedance.
 - Every candidate and pick remains auditable through the same Layer 2
   `SleepPlanReport`; the raw 3D frontier is invariant to every landscape.
 - Vague intent is represented honestly as inferred hypotheses rather than

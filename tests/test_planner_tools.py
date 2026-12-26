@@ -19,6 +19,7 @@ import pytest
 
 from app.contracts.time import dt
 from app.planner.landscape import (
+    WakingSample,
     evaluate_waking_weight,
     intent_objective_for_evaluation,
     sample_landscape_window,
@@ -63,6 +64,18 @@ def _session(fixture, **kwargs):
     return PlannerToolSession(
         deepcopy(fixture['snapshot']),
         reference_time_utc=fixture['snapshot']['now_utc'],
+        horizon_hours=fixture['horizon'],
+        **kwargs,
+    )
+
+
+def _session_with_events(fixture, extra_events, **kwargs):
+    snapshot = deepcopy(fixture['snapshot'])
+    snapshot['events'] = list(snapshot.get('events') or []) + deepcopy(
+        list(extra_events))
+    return PlannerToolSession(
+        snapshot,
+        reference_time_utc=snapshot['now_utc'],
         horizon_hours=fixture['horizon'],
         **kwargs,
     )
@@ -340,14 +353,18 @@ def test_modify_landscape_crud_slope_presets_and_conflict_rejection(fixture):
     assert conflict['written'] is False
     assert conflict['landscape_unchanged'] is True
     diagnostic = conflict['conflict_diagnostic']
-    assert diagnostic['code'] == 'target_fully_inside_hard_forbidden_zone'
+    assert diagnostic['code'] == 'outside_personal_waking_domain'
+    assert 'personal waking domain' in diagnostic['message']
     assert diagnostic['coverage_fraction'] == 1.0
+    assert diagnostic['covered_us'] == _h(2)
+    assert diagnostic['target_us'] == _h(2)
     assert any(span['id'] == 'steady-duty-day-1'
                for span in diagnostic['hard_spans'])
     assert session.landscape == before
     assert session.landscape.pulls == ()
 
-    # Partial overlap is allowed (only 100%-covered targets are blocked).
+    # Partial overlap is allowed (only 100%-covered targets are blocked),
+    # writes the full requested window intact and reports coverage.
     partial = session.modify_landscape({
         'action': 'upsert_pull', 'pull_id': 'edge-pull',
         'start_utc': '2026-06-01T08:00:00Z',
@@ -355,8 +372,265 @@ def test_modify_landscape_crud_slope_presets_and_conflict_rejection(fixture):
         'target_pct': 200,
     })
     assert partial['ok'] is True
+    assert partial['written'] is True
     assert any(p.pull_id == 'edge-pull'
                for p in session.landscape.pulls)
+    partial_diag = partial['partial_coverage_diagnostic']
+    assert partial['partial_coverage'] == partial_diag
+    assert partial['coverage_diagnostic'] == partial_diag
+    assert partial_diag['code'] == 'partial_non_personal_overlap'
+    assert partial_diag['coverage_fraction'] == pytest.approx(0.5)
+    assert partial_diag['covered_us'] == _h(1)
+    assert partial_diag['target_us'] == _h(2)
+    assert partial_diag['uncovered_us'] == _h(1)
+    assert partial_diag['truncated'] is False
+    edge_pull = next(p for p in session.landscape.pulls
+                     if p.pull_id == 'edge-pull')
+    assert (edge_pull.start_us, edge_pull.end_us) == (_h(1), _h(3))
+    assert (partial['pull']['start_us'], partial['pull']['end_us']) == (
+        _h(1), _h(3))
+
+
+def test_modify_landscape_allows_fixed_commitment_peak_and_valley_but_gate_blocks_sleep(
+        fixture):
+    fixed = {
+        'id': 'fixed-evening-appointment',
+        'kind': 'commitment', 'locked': True,
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T20:00:00Z',
+        'timezone': 'UTC',
+    }
+    session = _session_with_events(fixture, [fixed])
+    observed = session.observe()
+    assert any(item['id'] == 'fixed-evening-appointment'
+               for item in observed['schedule']['fixed_commitments'])
+
+    peak = session.modify_landscape({
+        'action': 'upsert_pull', 'pull_id': 'fixed-peak',
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T20:00:00Z',
+        'target_pct': 180, 'slope': 'medium',
+    })
+    assert peak['ok'] is True
+    assert peak['status'] == 'created'
+    assert peak['written'] is True
+    valley = session.modify_landscape({
+        'action': 'upsert_pull', 'pull_id': 'fixed-valley',
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T20:00:00Z',
+        'target_pct': 30, 'slope': 'medium',
+    })
+    assert valley['ok'] is True
+    assert valley['status'] == 'created'
+    assert valley['written'] is True
+    assert {pull.pull_id for pull in session.landscape.pulls} == {
+        'fixed-peak', 'fixed-valley'}
+    # Fixed Commitment remains visible in observe after landscape edits.
+    assert any(
+        item['id'] == 'fixed-evening-appointment'
+        for item in session.observe()['schedule']['fixed_commitments'])
+
+    # A Sleep Block in the same fixed Commitment still fails the Layer 2 gate.
+    draft = session.modify_sleep({
+        'blocks': [{
+            'start_utc': '2026-06-01T18:00:00Z',
+            'end_utc': '2026-06-01T20:00:00Z',
+            'role': 'main',
+        }],
+    })
+    assert draft['ok'] is True
+    sleep = session.observe()['sleep_and_gate']
+    assert sleep['has_sleep_plan'] is True
+    assert sleep['gate_passed'] is False
+    assert 'fixed_commitment_overlap' in sleep['failure_codes']
+    direct = session.kernel.evaluate([{
+        'id': 'sleep-draft-1',
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T20:00:00Z',
+        'role': 'main',
+        'timezone': 'UTC',
+    }])
+    assert direct.gate_passed is False
+    assert any('fixed_commitment_overlap' in codes
+               for codes in direct.block_failure_codes)
+
+
+def test_modify_landscape_rejects_duty_commute_union_atomically(fixture):
+    commute = {
+        'id': 'evening-commute',
+        'kind': 'commute',
+        'start_utc': '2026-06-01T17:00:00Z',
+        'end_utc': '2026-06-01T18:00:00Z',
+        'timezone': 'UTC',
+    }
+    session = _session_with_events(fixture, [commute])
+    created = session.modify_landscape({
+        'action': 'upsert_pull', 'pull_id': 'existing-pull',
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T19:00:00Z',
+        'target_pct': 120, 'slope': 'medium',
+    })
+    assert created['ok'] is True
+    before = session.landscape
+
+    # 16:00-17:30Z is covered by the adjacent Duty [09,17) + Commute [17,18)
+    # union though neither single span covers it alone. Updating an existing
+    # pull_id is rejected atomically and preserves the old pull.
+    rejected = session.modify_landscape({
+        'action': 'upsert_pull', 'pull_id': 'existing-pull',
+        'start_utc': '2026-06-01T16:00:00Z',
+        'end_utc': '2026-06-01T17:30:00Z',
+        'target_pct': 200, 'slope': 'sharp',
+    })
+    assert rejected['ok'] is False
+    assert rejected['status'] == 'conflict'
+    assert rejected['written'] is False
+    assert rejected['landscape_unchanged'] is True
+    diagnostic = rejected['conflict_diagnostic']
+    assert rejected['conflict'] == diagnostic
+    assert diagnostic['code'] == 'outside_personal_waking_domain'
+    assert diagnostic['coverage_fraction'] == 1.0
+    assert diagnostic['covered_us'] == _h(1.5)
+    assert diagnostic['target_us'] == _h(1.5)
+    assert {span['id'] for span in diagnostic['hard_spans']} == {
+        'steady-duty-day-1', 'evening-commute'}
+    assert {span['hard_reason'] for span in diagnostic['hard_spans']} == {
+        'duty', 'commute'}
+    assert session.landscape == before
+    existing = next(p for p in session.landscape.pulls
+                    if p.pull_id == 'existing-pull')
+    assert (existing.start_us, existing.end_us) == (_h(11), _h(12))
+    assert existing.target_pct == pytest.approx(120.0)
+
+
+def test_mixed_duty_and_fixed_commitment_window_is_not_rejected(fixture):
+    fixed = {
+        'id': 'fixed-evening',
+        'kind': 'commitment', 'locked': True,
+        'start_utc': '2026-06-01T17:00:00Z',
+        'end_utc': '2026-06-01T19:00:00Z',
+        'timezone': 'UTC',
+    }
+    session = _session_with_events(fixture, [fixed])
+    # 16:00-18:00Z: half is Duty [09,17), half is fixed Commitment [17,19).
+    # Fixed Commitment is not merged into the rejection set, so only partial
+    # Duty overlap is reported and the intact window is written.
+    result = session.modify_landscape({
+        'action': 'upsert_pull', 'pull_id': 'mixed-window',
+        'start_utc': '2026-06-01T16:00:00Z',
+        'end_utc': '2026-06-01T18:00:00Z',
+        'target_pct': 150, 'slope': 'medium',
+    })
+    assert result['ok'] is True
+    assert result['written'] is True
+    assert result['status'] == 'created'
+    partial = result['partial_coverage_diagnostic']
+    assert result['partial_coverage'] == partial
+    assert partial['code'] == 'partial_non_personal_overlap'
+    assert partial['coverage_fraction'] == pytest.approx(0.5)
+    assert partial['covered_us'] == _h(1)
+    assert partial['target_us'] == _h(2)
+    assert partial['uncovered_us'] == _h(1)
+    assert partial['truncated'] is False
+    assert {span['id'] for span in partial['hard_spans']} == {
+        'steady-duty-day-1'}
+    pull = next(p for p in session.landscape.pulls
+                if p.pull_id == 'mixed-window')
+    assert (pull.start_us, pull.end_us) == (_h(9), _h(11))
+    assert result['pull']['start_us'] == _h(9)
+    assert result['pull']['end_us'] == _h(11)
+
+
+def test_fixed_commitment_pulls_change_intent_but_not_raw_metrics_or_gate(
+        fixture):
+    fixed = {
+        'id': 'fixed-daytime',
+        'kind': 'commitment', 'locked': True,
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T20:00:00Z',
+        'timezone': 'UTC',
+    }
+    session = _session_with_events(fixture, [fixed])
+    raw_blocks = [{
+        'id': 'sleep-draft-1',
+        'start_utc': '2026-06-01T23:00:00Z',
+        'end_utc': '2026-06-02T07:00:00Z',
+        'role': 'main',
+        'timezone': 'UTC',
+    }]
+    before = session.kernel.evaluate([dict(block) for block in raw_blocks])
+    assert before.gate_passed is True
+    raw_before = (
+        float(before.w_eff),
+        float(before.supra_exceedance_hours),
+        float(before.reserve_score[-1]),
+    )
+    intent_before = intent_objective_for_evaluation(
+        before, session.landscape, session.geometry)
+
+    fixed_start, fixed_end = _h(11), _h(13)
+    positive_q_samples = []
+    for start, end, rt in zip(
+            before.sample_starts_us, before.sample_ends_us,
+            before.sample_rt_ms):
+        if max(int(start), fixed_start) < min(int(end), fixed_end):
+            sample = WakingSample(
+                start_us=int(start), end_us=int(end), rt_ms=float(rt))
+            if sample.preference_weight > 0.0:
+                positive_q_samples.append(sample.preference_weight)
+    assert positive_q_samples
+
+    peak = session.modify_landscape({
+        'action': 'upsert_pull', 'pull_id': 'fixed-shift',
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T20:00:00Z',
+        'target_pct': 190, 'slope': 'medium',
+    })
+    assert peak['ok'] is True
+    after_peak = session.kernel.evaluate([dict(block) for block in raw_blocks])
+    assert after_peak.gate_passed == before.gate_passed
+    assert after_peak.gate_criteria == before.gate_criteria
+    assert after_peak.block_failure_codes == before.block_failure_codes
+    assert after_peak.w_eff == pytest.approx(before.w_eff, abs=1e-12)
+    assert after_peak.supra_exceedance_hours == pytest.approx(
+        before.supra_exceedance_hours, abs=1e-12)
+    assert after_peak.supra_auc_ms_hours == pytest.approx(
+        before.supra_auc_ms_hours, abs=1e-12)
+    assert list(after_peak.reserve_score) == pytest.approx(
+        list(before.reserve_score), abs=1e-12)
+    assert list(after_peak.sample_rt_ms) == pytest.approx(
+        list(before.sample_rt_ms), abs=1e-12)
+    assert (
+        float(after_peak.w_eff),
+        float(after_peak.supra_exceedance_hours),
+        float(after_peak.reserve_score[-1]),
+    ) == pytest.approx(raw_before, abs=1e-12)
+    intent_peak = intent_objective_for_evaluation(
+        after_peak, session.landscape, session.geometry)
+    assert intent_peak[1:] == pytest.approx(intent_before[1:], abs=1e-12)
+    assert intent_peak[0] > intent_before[0]
+
+    valley = session.modify_landscape({
+        'action': 'upsert_pull', 'pull_id': 'fixed-shift',
+        'start_utc': '2026-06-01T18:00:00Z',
+        'end_utc': '2026-06-01T20:00:00Z',
+        'target_pct': 30, 'slope': 'medium',
+    })
+    assert valley['ok'] is True
+    assert valley['replaced'] is True
+    after_valley = session.kernel.evaluate([dict(block) for block in raw_blocks])
+    assert after_valley.gate_passed == before.gate_passed
+    assert after_valley.gate_criteria == before.gate_criteria
+    assert after_valley.block_failure_codes == before.block_failure_codes
+    assert after_valley.w_eff == pytest.approx(before.w_eff, abs=1e-12)
+    assert after_valley.supra_exceedance_hours == pytest.approx(
+        before.supra_exceedance_hours, abs=1e-12)
+    assert list(after_valley.reserve_score) == pytest.approx(
+        list(before.reserve_score), abs=1e-12)
+    intent_valley = intent_objective_for_evaluation(
+        after_valley, session.landscape, session.geometry)
+    assert intent_valley[1:] == pytest.approx(intent_before[1:], abs=1e-12)
+    assert intent_valley[0] < intent_before[0]
 
 
 def test_modify_sleep_sets_draft_and_pins_without_touching_landscape(fixture):

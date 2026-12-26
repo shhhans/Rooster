@@ -8,7 +8,7 @@ exposes exactly five tools:
   plan/gate, objective metrics, severe-fatigue periods and Waking Landscape;
 - ``inspect_landscape``: 15-minute local-window terrain sampling;
 - ``modify_landscape``: named reversible pull CRUD plus baseline changes with
-  adversarial hard-forbidden-zone conflict rejection;
+  outside-personal-waking-domain conflict rejection;
 - ``modify_sleep``: set/update the sleep draft seed (optimization initial
   value only; never changes the landscape);
 - ``search``: landscape-guided deterministic solver, defaulting to warm start
@@ -168,9 +168,12 @@ TOOL_SCHEMAS = [
             'description': (
                 'Modify the Waking Landscape: upsert or remove a named '
                 'SmoothPull, reset all pulls, or set baseline parameters. '
-                'A pull whose target window is 100% covered by hard '
-                'non-sleepable duty/flight/commute/fixed commitment spans '
-                'is rejected with an explicit conflict diagnostic.'),
+                'A pull whose target window is 100% covered by the union of '
+                'Duty/Flight/Commute spans is rejected with an explicit '
+                'outside_personal_waking_domain conflict diagnostic. Fixed '
+                'Commitments stay inside the personal waking domain and '
+                'accept peak/valley pulls; partial Duty/Flight/Commute '
+                'overlap is written intact with a coverage diagnostic.'),
             'parameters': {
                 'type': 'object',
                 'properties': {
@@ -1049,56 +1052,96 @@ class PlannerToolSession:
     # ------------------------------------------------------------------
     # modify_landscape
     # ------------------------------------------------------------------
-    def _hard_events(self) -> list[dict[str, Any]]:
-        hard: list[dict[str, Any]] = []
+    def _non_personal_events(self) -> list[dict[str, Any]]:
+        """Return the deduplicated Duty/Flight/Commute rejection spans.
+
+        Only ``DUTY_EVENT_KINDS`` form the non-personal waking-domain
+        boundary for ``modify_landscape``. Fixed Commitments remain inside
+        the personal waking domain M and stay non-sleepable only in the
+        Physical Feasibility Gate.
+        """
+        events: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
+        horizon_us = int(self.kernel.horizon_us)
         for raw in self.kernel.events:
             kind = str(raw.get('kind', 'event'))
-            is_hard = (kind in DUTY_EVENT_KINDS
-                       or (kind == 'commitment' and raw.get('locked', True)))
-            if not is_hard:
+            if kind not in DUTY_EVENT_KINDS:
                 continue
             payload = _serialize_event_span(self.kernel, raw, kind)
-            if kind == 'commitment':
-                payload['hard_reason'] = 'fixed_commitment'
-            elif kind == 'commute':
-                payload['hard_reason'] = 'commute'
-            else:
-                payload['hard_reason'] = kind
-            hard.append(payload)
-        return hard
-
-    def _hard_conflict_diagnostic(self, start_us: int, end_us: int
-                                  ) -> dict[str, Any] | None:
-        hard = self._hard_events()
-        merged: list[tuple[int, int]] = []
-        for event in sorted(hard, key=lambda item: (item['start_us'],
-                                                    item['end_us'])):
-            if event['end_us'] <= event['start_us']:
+            payload['hard_reason'] = 'commute' if kind == 'commute' else kind
+            clipped_start = max(0, int(payload['start_us']))
+            clipped_end = min(horizon_us, int(payload['end_us']))
+            if clipped_end <= clipped_start:
                 continue
-            if merged and event['start_us'] <= merged[-1][1]:
-                merged[-1] = (merged[-1][0],
-                              max(merged[-1][1], event['end_us']))
+            key = (payload['id'], kind, payload['start_us'], payload['end_us'])
+            if key in seen:
+                continue
+            seen.add(key)
+            events.append(payload)
+        events.sort(key=lambda item: (item['start_us'], item['end_us'],
+                                      item['id']))
+        return events
+
+    def _duty_coverage(self, start_us: int, end_us: int
+                       ) -> dict[str, Any] | None:
+        """Half-open clipped coverage of a pull window by Duty/Flight/Commute.
+
+        Adjacent and overlapping spans are merged before union coverage is
+        measured, so a multi-span union can reach 100% while partial overlap
+        returns a coverage diagnostic. The target window is never truncated.
+        """
+        duty = self._non_personal_events()
+        duration_us = end_us - start_us
+        if not duty or duration_us <= 0:
+            return None
+        horizon_us = int(self.kernel.horizon_us)
+        merged: list[tuple[int, int]] = []
+        for event in duty:
+            a = max(0, int(event['start_us']))
+            b = min(horizon_us, int(event['end_us']))
+            if b <= a:
+                continue
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
             else:
-                merged.append((event['start_us'], event['end_us']))
+                merged.append((a, b))
         overlap_us = 0
         for a, b in merged:
             overlap_us += max(0, min(end_us, b) - max(start_us, a))
-        duration_us = end_us - start_us
-        if duration_us <= 0 or overlap_us < duration_us:
+        if overlap_us <= 0:
             return None
-        covering = [event for event in hard
-                    if max(start_us, event['start_us'])
-                    < min(end_us, event['end_us'])]
+        covering = [event for event in duty
+                    if max(start_us, int(event['start_us']))
+                    < min(end_us, int(event['end_us']))]
+        fraction = min(1.0, max(0.0, overlap_us / float(duration_us)))
+        if overlap_us >= duration_us:
+            return {
+                'code': 'outside_personal_waking_domain',
+                'message': (
+                    'rejected without writing: the target pull window lies '
+                    '100% outside the personal waking domain (covered by the '
+                    'union of non-personal Duty/Flight/Commute spans); fixed '
+                    'Commitments remain inside the personal waking domain'),
+                'coverage_fraction': 1.0,
+                'covered_us': overlap_us,
+                'target_us': duration_us,
+                'uncovered_us': 0,
+                'hard_spans': covering,
+                'overlapping_spans': covering,
+            }
         return {
-            'code': 'target_fully_inside_hard_forbidden_zone',
+            'code': 'partial_non_personal_overlap',
             'message': (
-                'rejected without writing: the target sleep/pull window is '
-                '100% covered by non-sleepable Duty/Flight/Commute/Fixed '
-                'Commitment hard spans'),
-            'coverage_fraction': 1.0,
+                'accepted intact without truncation: '
+                f'{fraction:.6f} of the target pull window overlaps '
+                'non-personal Duty/Flight/Commute spans'),
+            'coverage_fraction': fraction,
             'covered_us': overlap_us,
             'target_us': duration_us,
+            'uncovered_us': duration_us - overlap_us,
             'hard_spans': covering,
+            'overlapping_spans': covering,
+            'truncated': False,
         }
 
     def modify_landscape(self, arguments: Mapping[str, Any] | None = None,
@@ -1173,8 +1216,9 @@ class PlannerToolSession:
                 pull_id = f'pull-{candidate_index}'
             if not isinstance(pull_id, str) or not pull_id.strip():
                 raise ValueError('pull_id must be a non-empty string')
-            conflict = self._hard_conflict_diagnostic(start_us, end_us)
-            if conflict is not None:
+            coverage = self._duty_coverage(start_us, end_us)
+            if coverage is not None \
+                    and coverage['code'] == 'outside_personal_waking_domain':
                 serialized = _serialize_landscape(self.landscape)
                 return {
                     'ok': False,
@@ -1182,9 +1226,9 @@ class PlannerToolSession:
                     'action': action,
                     'status': 'conflict',
                     'written': False,
-                    'error': conflict['message'],
-                    'conflict': conflict,
-                    'conflict_diagnostic': conflict,
+                    'error': coverage['message'],
+                    'conflict': coverage,
+                    'conflict_diagnostic': coverage,
                     'landscape': serialized,
                     'landscape_unchanged': True,
                 }
@@ -1210,7 +1254,7 @@ class PlannerToolSession:
                 'start_utc': interval['start_utc'],
                 'end_utc': interval['end_utc'],
             })
-            return {
+            response = {
                 'ok': True,
                 'tool': 'modify_landscape',
                 'action': action,
@@ -1221,6 +1265,11 @@ class PlannerToolSession:
                 'landscape': _serialize_landscape(self.landscape),
                 'landscape_changed': True,
             }
+            if coverage is not None:
+                response['partial_coverage'] = coverage
+                response['partial_coverage_diagnostic'] = coverage
+                response['coverage_diagnostic'] = coverage
+            return response
         if action == 'remove_pull':
             pull_id = args.get('pull_id')
             if not isinstance(pull_id, str) or not pull_id.strip():

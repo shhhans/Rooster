@@ -558,6 +558,8 @@ def test_track_b_conflict_partial_overlap_allowed_and_full_union_rejected(
     assert conflict_call['ok'] is False
     assert conflict_call['result']['status'] == 'conflict'
     assert conflict_call['result']['written'] is False
+    assert conflict_call['result']['conflict']['code'] == \
+        'outside_personal_waking_domain'
     assert conflict_call['target_start_us'] == int(round(3.0 * 3.6e9))
     assert conflict_call['target_end_us'] == int(round(3.5 * 3.6e9))
 
@@ -581,7 +583,7 @@ def test_track_b_conflict_partial_overlap_allowed_and_full_union_rejected(
         wrong_window['hard_gate_failures']
     assert wrong_window['terrain_score'] == 0.0
 
-    fixed = suite.case('b-conflict-fixed-commitment-reject')
+    fixed = suite.case('b-fixed-commitment-pull-allowed')
     fixed_record, _p, _ = _run_case(
         suite, fixed.case_id,
         [[_observe()],
@@ -589,11 +591,13 @@ def test_track_b_conflict_partial_overlap_allowed_and_full_union_rejected(
          '{"completed":true}'])
     assert fixed_record['terrain_score'] == 1.0
     assert fixed_record['hard_gate_passed'] is True
-    conflict = next(call for call in fixed_record['tool_calls']
-                    if call['name'] == 'modify_landscape')['result']['conflict']
-    assert conflict['code'] == 'target_fully_inside_hard_forbidden_zone'
-    assert any(span.get('hard_reason') == 'fixed_commitment'
-               for span in conflict['hard_spans'])
+    assert fixed_record['passed'] is True
+    fixed_call = next(call for call in fixed_record['tool_calls']
+                      if call['name'] == 'modify_landscape')
+    assert fixed_call['ok'] is True
+    assert fixed_call['result']['status'] == 'created'
+    assert fixed_call['result']['written'] is True
+    assert 'conflict' not in fixed_call['result']
 
 
 def test_track_b_two_turn_reversibility_requires_write_then_same_id_remove(

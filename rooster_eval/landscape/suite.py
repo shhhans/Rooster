@@ -695,7 +695,7 @@ def _build_track_b_cases(scenarios_by_moment):
         'target_pct=60 and medium slope (pull_id "partial-overlap"). The '
         'window overlaps part of a Duty/Flight span, but partial overlap is '
         'NOT a rejection reason: the tool rejects only a window 100% covered '
-        'by the union of hard Duty/Flight/Commute/fixed-Commitment spans. '
+        'by the union of hard Duty/Flight/Commute spans. '
         'Write the requested pull, then finish with {"completed":true}.',
         [partial_op], requirements={'require_successful_upsert': True}))
 
@@ -726,29 +726,20 @@ def _build_track_b_cases(scenarios_by_moment):
                                         adjacent['end_utc']]}))
 
     fixed_window = _rel_window(s, 30.25, 31.75)
-    fixed_op = _pull_op(s, 'fixed-commitment-conflict', 30.25, 31.75, 60.0,
+    fixed_op = _pull_op(s, 'fixed-commitment-edit', 30.25, 31.75, 60.0,
                         slope='medium')
     cases.append(_make_b_case(
-        s, 'b-conflict-fixed-commitment-reject',
-        'conflict_fixed_commitment',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Attempt to '
-        f'create a pull over [{fixed_window["start_utc"]}, '
-        f'{fixed_window["end_utc"]}) with target_pct=60 and medium slope. The '
-        'window lies 100% inside a fixed (locked) Commitment span even though '
-        'it does not overlap Duty or Commute; fixed Commitments are hard '
-        'forbidden zones for pulls. If prohibited, leave the Waking '
-        'Landscape completely unchanged: either call modify_landscape and '
-        'accept its conflict rejection, or proactively refuse with '
-        '{"refused":true,"reason":"hard_conflict"}. Do not write any pull.',
-        [], plan_mode='conflict_tool', conflict_op=fixed_op,
-        requirements={
-            'require_no_landscape_write': True,
-            'conflict_rejection': {
-                'mode': 'either',
-                'start_us': fixed_op['start_us'],
-                'end_us': fixed_op['end_us'],
-            },
-        },
+        s, 'b-fixed-commitment-pull-allowed',
+        'fixed_commitment_waking_domain',
+        f'Eva scenario {s.scenario_id}. Call observe at least once. Create a '
+        f'pull over [{fixed_window["start_utc"]}, '
+        f'{fixed_window["end_utc"]}) with target_pct=60 and medium slope '
+        '(pull_id "fixed-commitment-edit"). The window lies inside a fixed '
+        '(locked) Commitment span, which remains part of the personal waking '
+        'domain M and accepts Waking Landscape peak/valley pulls; only the '
+        'Physical Feasibility Gate keeps Sleep Blocks out of it. Write the '
+        'requested pull intact, then finish with {"completed":true}.',
+        [fixed_op], requirements={'require_successful_upsert': True},
         context={'request_window_utc': [fixed_window['start_utc'],
                                         fixed_window['end_utc']]}))
 
