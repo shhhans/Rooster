@@ -117,25 +117,80 @@ slope (`tau`) stay independent parameters.
 reprojection integrates it deterministically over retained waking samples
 and leaves the raw objective untouched.
 
-### 3. Four-tool scheduling agent framework
+### 3. Six-tool scheduling agent framework (M1 MVP foundation)
 
 The user-facing agent interacts with the deterministic Layer 3 core through
-four explicit tools:
+six explicit tools over one shared in-memory **Session Draft**:
 
-- `observe` — read the timeline, physical feasibility, raw objective
-  frontier and current intent view;
-- `modify_landscape` — add, update or remove continuous Waking Landscape
-  primitives (`bands` / `attendance` remain discrete constraint-like intent
-  controls; `pulls` carry continuous preferences), including peak/valley pulls
-  over fixed Commitments; only 100%-covered non-personal Duty/Flight/Commute
-  windows are rejected;
-- `modify_sleep` — edit concrete Sleep Block draft seeds or pinned block
-  indices within explicit edit authority and pinned-block guards; never
-  modifies the Waking Landscape, and flexibly preferred nap windows remain
-  `modify_landscape` pulls;
+- `observe` — read the timeline, Commitments, physical feasibility, raw
+  objective frontier, active intent landscape and draft revision/sleep
+  conflict status (`needs_repair` / `pinned_sleep_conflict`);
+- `inspect_landscape` — sample the composed intent terrain over a local window;
+- `modify_commitment` — create, update or delete user-visible Commitments
+  (`timing = 'fixed' | 'flexible'`) with explicit absolute `target_pct` in
+  `[0%, 200%]` (default `150%`, no `alertness` field and no slope parameter);
+- `modify_landscape` — add, update or remove **independent** continuous Waking
+  Landscape pulls (`bands` / `attendance` remain discrete constraint-like
+  intent controls), including peak/valley pulls over fixed Commitments; only
+  100%-covered non-personal Duty/Flight/Commute windows are rejected; partial
+  overlap is written intact without truncating the window. Commitment-linked
+  peaks are single-writer owned by `modify_commitment` and are rejected by
+  independent `upsert_pull` / `remove_pull` and preserved by `reset`;
+- `modify_sleep` — edit concrete Sleep Block draft seeds with stable logical
+  `block_id`s and pins (`pinned_block_ids` or legacy `pinned` /
+  `pinned_block_indices`) within explicit edit authority and pinned-block
+  guards; never modifies the Waking Landscape, and flexibly preferred nap
+  windows remain `modify_landscape` pulls;
 - `search` — run the deterministic solver, defaulting to **Warm Start**
   when an accepted/draft plan exists (`Cold Start` otherwise, `Bounded
-  Repair` and `Continuous Polish` for authorized fixes).
+  Repair` and `Continuous Polish` for authorized fixes), preserving pinned
+  blocks by stable identity across warm-start, discrete search, polish and
+  cold-start.
+
+#### Commitment-linked peaks and fixed `τ = 0.5h`
+
+Every Commitment, whether `fixed` or `flexible`, automatically maintains one
+linked `SmoothPull` keyed by stable logical activity identity (`pull_id =
+commitment:<id>:peak`, `linked_commitment_id = <id>`) with fixed
+`τ = 0.5h` (`DEFAULT_COMMITMENT_TAU_HOURS = 0.5`) and absolute `target_pct`
+on the `0–200%` scale. Toggling `flexible ↔ fixed` changes only Physical
+Feasibility Gate authority and retains the same linked peak. Moving or
+changing height replaces the linked peak in place with zero old-peak residue;
+deleting a Commitment removes only its linked peak and never touches an
+independent `modify_landscape` pull in the same window. Acceptance of a
+Proposal defaults to keeping Commitment timing `flexible` (default-Flexible
+acceptance); explicit user locking/unlocking changes authority only.
+
+#### Deterministic conflict matrix and atomic session refresh
+
+All conflict intervals use UTC half-open `[start, end)` (touching endpoints
+are legal):
+
+- a `fixed` Commitment overlapping Duty/Flight/Commute or an existing `fixed`
+  Commitment is rejected with `code = 'schedule_overlap'`, structured
+  conflict IDs/kinds/overlap intervals and zero mutation (including a failed
+  `update` preserving the original state);
+- a `flexible` Commitment 100% covered by the union `Duty ∪ Commute ∪ fixed
+  Commitment` is rejected with `code = 'fully_covered_by_hard_spans'`; partial
+  overlap is accepted with a remaining-open diagnostic; `flexible` +
+  `flexible` overlap is allowed;
+- a new `fixed` Commitment overlapping an existing `flexible` Commitment is
+  accepted and reports the affected `flexible` window without moving or
+  deleting it;
+- a new/updated `fixed` Commitment overlapping an unpinned sleep draft stages
+  the Commitment, flags `sleep_status = 'needs_repair'`, and a subsequent
+  `search` repairs authorized sleep blocks to 0 conflicts; overlap with a
+  **Pinned Sleep Block** is explicitly flagged as `pinned_sleep_conflict` and
+  `search` refuses to silently move, shrink or drop the pinned block.
+
+Every successful `modify_commitment` mutation runs through one centralized
+atomic session-draft transaction: it synthesizes the updated snapshot from the
+immutable input snapshot plus current draft Commitments, rebuilds `FastKernel`,
+geometry and a fresh `snapshot_id`, increments the draft revision, re-validates
+the Waking Landscape and WarmStartSeed (including pinned block identity), and
+invalidates stale `last_search_result`. The caller's input `timeline_snapshot`
+and `.db` files are never mutated; all changes stay in memory until a future
+Proposal is accepted.
 
 The agent may propose a wide peak from vague language, but must mark it as an
 explicit inference hypothesis (`inferred=True`) and attach its `evidence_id`;
@@ -172,6 +227,18 @@ the 3D frontier above.
   while accepting Waking Landscape peaks and valleys; a valley only lowers
   waking-value priority and never permits sleep or waives severe-fatigue
   exceedance.
+- Every Commitment owns exactly one stable linked peak (`τ = 0.5h`) with
+  single-writer ownership, so rescheduling leaves no residue and independent
+  `modify_landscape` preferences are never destroyed by overlapping edits.
+- Session tools operate on an atomic in-memory Session Draft with a fresh
+  kernel/snapshot identity and stable pinned Sleep Block identity; no DB write
+  happens before Proposal acceptance.
+- Pinned Sleep Block conflicts are surfaced explicitly rather than silently
+  repaired, while unpinned sleep conflicts are flagged `needs_repair` and
+  repaired by the next authorized `search`.
+- The repository-root `EVAL.md` audit gate records the required blind first
+  pass, provider-boundary leak interception, deterministic mock acceptance,
+  and PR sign-off table for future evaluation slices.
 - Every candidate and pick remains auditable through the same Layer 2
   `SleepPlanReport`; the raw 3D frontier is invariant to every landscape.
 - Vague intent is represented honestly as inferred hypotheses rather than

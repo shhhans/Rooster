@@ -264,6 +264,9 @@ class SmoothPull:
     evidence_id: str
     pull_id: str
     inferred: bool = False
+    #: Stable owner commitment id for automatic commitment-linked peaks;
+    #: independent ``modify_landscape`` pulls keep ``None``.
+    linked_commitment_id: str | None = None
 
     def __post_init__(self) -> None:
         _require_int('SmoothPull.start_us', self.start_us, minimum=0)
@@ -276,6 +279,9 @@ class SmoothPull:
         _require_nonempty_str('SmoothPull.evidence_id', self.evidence_id)
         _require_nonempty_str('SmoothPull.pull_id', self.pull_id)
         _require_bool('SmoothPull.inferred', self.inferred)
+        if self.linked_commitment_id is not None:
+            _require_nonempty_str(
+                'SmoothPull.linked_commitment_id', self.linked_commitment_id)
         object.__setattr__(self, 'target_pct', float(self.target_pct))
 
 
@@ -390,7 +396,8 @@ class SchedulingLandscape:
         # is commutative, so order never changes the evaluated terrain.
         ordered_pulls = sorted(self.pulls, key=lambda pull: (
             pull.start_us, pull.end_us, pull.tau_us, pull.target_pct,
-            pull.evidence_id, pull.pull_id, pull.inferred))
+            pull.evidence_id, pull.pull_id, pull.inferred,
+            pull.linked_commitment_id or ''))
         object.__setattr__(self, 'pulls', tuple(ordered_pulls))
         seen_attendance: set[str] = set()
         for index, condition in enumerate(self.attendance):
@@ -862,7 +869,8 @@ def smooth_pull_kernel(pull: SmoothPull, at_us: int) -> float:
 def _canonical_pulls(pulls: Sequence[SmoothPull]) -> tuple[SmoothPull, ...]:
     return tuple(sorted(pulls, key=lambda pull: (
         pull.start_us, pull.end_us, pull.tau_us, pull.target_pct,
-        pull.evidence_id, pull.pull_id, pull.inferred)))
+        pull.evidence_id, pull.pull_id, pull.inferred,
+        pull.linked_commitment_id or '')))
 
 
 def smooth_pull_membership(pulls: Sequence[SmoothPull], at_us: int) -> float:
@@ -1492,6 +1500,11 @@ def upsert_pull(landscape: SchedulingLandscape,
     pulls = list(landscape.pulls)
     for index, existing in enumerate(pulls):
         if existing.pull_id == pull.pull_id:
+            if existing.linked_commitment_id != pull.linked_commitment_id:
+                raise ValueError(
+                    f'pull {pull.pull_id!r} is owned by '
+                    f'{existing.linked_commitment_id or "independent landscape"}; '
+                    'single-writer ownership forbids changing its source')
             pulls[index] = pull
             return replace(landscape, pulls=tuple(pulls))
     pulls.append(pull)
@@ -1518,17 +1531,22 @@ def reset_landscape(
     *,
     baseline_mode: Literal['local_daytime', 'home_daytime'] | None = None,
 ) -> SchedulingLandscape:
-    """Clear every pull and restore the pure baseline terrain.
+    """Clear independent pulls and restore the pure baseline terrain.
 
-    Bands/attendance and other intent fields are preserved; ``baseline_mode``
-    is reset to the requested selector when supplied.
+    Commitment-linked pulls (``linked_commitment_id is not None``) are owned by
+    their active commitment lifecycle and are preserved intact. Bands/attendance
+    and other intent fields are preserved; ``baseline_mode`` is reset to the
+    requested selector when supplied.
     """
     landscape = _require_landscape(landscape)
     if baseline_mode is not None and baseline_mode not in (
             'local_daytime', 'home_daytime'):
         raise ValueError(
             "baseline_mode must be 'local_daytime' or 'home_daytime'")
-    updates: dict[str, Any] = {'pulls': ()}
+    preserved_pulls = tuple(
+        pull for pull in landscape.pulls
+        if pull.linked_commitment_id is not None)
+    updates: dict[str, Any] = {'pulls': preserved_pulls}
     if baseline_mode is not None:
         updates['baseline_mode'] = baseline_mode
     return replace(landscape, **updates)

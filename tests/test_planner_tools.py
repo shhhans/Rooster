@@ -81,12 +81,12 @@ def _session_with_events(fixture, extra_events, **kwargs):
     )
 
 
-def test_openai_tool_schemas_expose_exactly_five_deterministic_tools():
+def test_openai_tool_schemas_expose_exactly_six_deterministic_tools():
     assert TOOL_NAMES == (
-        'observe', 'inspect_landscape', 'modify_landscape',
-        'modify_sleep', 'search')
+        'observe', 'inspect_landscape', 'modify_commitment',
+        'modify_landscape', 'modify_sleep', 'search')
     assert isinstance(TOOL_SCHEMAS, list)
-    assert len(TOOL_SCHEMAS) == 5
+    assert len(TOOL_SCHEMAS) == 6
     names = []
     for schema in TOOL_SCHEMAS:
         assert schema['type'] == 'function'
@@ -98,6 +98,14 @@ def test_openai_tool_schemas_expose_exactly_five_deterministic_tools():
         names.append(function['name'])
     assert tuple(names) == TOOL_NAMES
     assert set(TOOL_SCHEMA_BY_NAME) == set(TOOL_NAMES)
+    commitment_props = TOOL_SCHEMA_BY_NAME['modify_commitment'][
+        'function']['parameters']['properties']
+    assert 'target_pct' in commitment_props
+    assert 'timing' in commitment_props
+    # No alertness or per-activity slope/tau selection parameter is exposed.
+    assert 'alertness' not in commitment_props
+    assert 'slope' not in commitment_props
+    assert 'tau_hours' not in commitment_props
     # Deep copy: callers may mutate their returned list without touching ours.
     copied = get_tool_schemas()
     copied[0]['function']['name'] = 'mutated'

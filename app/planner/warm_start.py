@@ -159,6 +159,8 @@ class WarmStartBlock:
     start_utc: str
     end_utc: str
     role: Literal['main', 'nap'] = 'main'
+    #: Stable logical block identity (survives reordering / prepended naps).
+    block_id: str | None = None
 
     def __post_init__(self) -> None:
         start = dt(self.start_utc)
@@ -171,6 +173,8 @@ class WarmStartBlock:
             role = 'main'
         else:
             raise ValueError("WarmStartBlock.role must be 'main' or 'nap'")
+        if self.block_id is not None:
+            _require_nonempty_str('WarmStartBlock.block_id', self.block_id)
         object.__setattr__(self, 'start_utc', stamp(start))
         object.__setattr__(self, 'end_utc', stamp(end))
         object.__setattr__(self, 'role', role)
@@ -200,6 +204,8 @@ class WarmStartSeed:
     allow_delete: bool = False
     allow_role_change: bool = False
     min_continuous_main_minutes: float | None = None
+    #: Stable block identities of pinned blocks (complements legacy indices).
+    pinned_block_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _require_nonempty_str('WarmStartSeed.seed_id', self.seed_id)
@@ -209,6 +215,7 @@ class WarmStartSeed:
         _require_nonempty_str('WarmStartSeed.snapshot_id', self.snapshot_id)
         if not isinstance(self.blocks, tuple):
             raise ValueError('WarmStartSeed.blocks must be a tuple')
+        seen_block_ids: set[str] = set()
         for index, block in enumerate(self.blocks):
             if not isinstance(block, WarmStartBlock):
                 raise ValueError(
@@ -217,6 +224,11 @@ class WarmStartSeed:
                           < dt(self.blocks[index - 1].end_utc)):
                 raise ValueError(
                     'WarmStartSeed.blocks must be sorted and non-overlapping')
+            if block.block_id is not None:
+                if block.block_id in seen_block_ids:
+                    raise ValueError(
+                        f'duplicate WarmStartBlock.block_id {block.block_id!r}')
+                seen_block_ids.add(block.block_id)
         if not isinstance(self.pinned_block_indices, tuple):
             raise ValueError('WarmStartSeed.pinned_block_indices must be a tuple')
         seen: set[int] = set()
@@ -228,6 +240,39 @@ class WarmStartSeed:
             if index in seen:
                 raise ValueError(f'duplicate pinned block index {index}')
             seen.add(index)
+        if not isinstance(self.pinned_block_ids, tuple):
+            raise ValueError('WarmStartSeed.pinned_block_ids must be a tuple')
+        block_id_to_index: dict[str, int] = {}
+        for index, block in enumerate(self.blocks):
+            if block.block_id is not None:
+                block_id_to_index[block.block_id] = index
+        seen_ids: set[str] = set()
+        for value in self.pinned_block_ids:
+            block_id = _require_nonempty_str(
+                'WarmStartSeed.pinned_block_ids', value)
+            if block_id in seen_ids:
+                raise ValueError(
+                    f'duplicate pinned block id {block_id!r}')
+            if block_id not in block_id_to_index:
+                raise ValueError(
+                    f'pinned block id {block_id!r} is not present in seed blocks')
+            seen_ids.add(block_id)
+        derived_indices = tuple(sorted({
+            block_id_to_index[block_id] for block_id in self.pinned_block_ids}))
+        if self.pinned_block_ids and not self.pinned_block_indices:
+            object.__setattr__(self, 'pinned_block_indices', derived_indices)
+            seen = set(derived_indices)
+        elif self.pinned_block_ids and self.pinned_block_indices:
+            if tuple(sorted(seen)) != derived_indices:
+                raise ValueError(
+                    'pinned_block_indices and pinned_block_ids disagree')
+        elif self.pinned_block_indices and not self.pinned_block_ids:
+            pinned_blocks = [self.blocks[index] for index in sorted(seen)]
+            if all(block.block_id is not None for block in pinned_blocks):
+                object.__setattr__(
+                    self, 'pinned_block_ids', tuple(
+                        block.block_id for block in pinned_blocks
+                        if block.block_id is not None))
         for name in _AUTHORITY_FLAGS:
             _require_bool(f'WarmStartSeed.{name}', getattr(self, name))
         if self.min_continuous_main_minutes is not None:
@@ -261,7 +306,8 @@ def warm_blocks_from_dicts(blocks: Sequence[Mapping[str, Any]]) -> tuple[WarmSta
         result.append(WarmStartBlock(
             start_utc=stamp(block['start_utc']),
             end_utc=stamp(block['end_utc']),
-            role=canonical))
+            role=canonical,
+            block_id=block.get('block_id')))
     return tuple(sorted(result, key=lambda item: (item.start_utc, item.end_utc)))
 
 
@@ -335,7 +381,7 @@ def relocate_warm_start_seed(
                 clipped_pinned.append(index)
         new_blocks.append(WarmStartBlock(
             start_utc=stamp(clip_start), end_utc=stamp(clip_end),
-            role=block.role))
+            role=block.role, block_id=block.block_id))
     pinned_new = []
     for old_index in seed.pinned_block_indices:
         if old_index in dropped:
@@ -344,6 +390,11 @@ def relocate_warm_start_seed(
         # old index minus dropped preceding blocks.
         shift = sum(1 for value in dropped if value < old_index)
         pinned_new.append(old_index - shift)
+    pinned_new_ids = tuple(
+        new_blocks[index].block_id for index in pinned_new
+        if new_blocks[index].block_id is not None)
+    if len(pinned_new_ids) != len(pinned_new):
+        pinned_new_ids = ()
     relocated = WarmStartSeed(
         seed_id=seed.seed_id,
         source=seed.source,
@@ -356,6 +407,7 @@ def relocate_warm_start_seed(
         allow_delete=seed.allow_delete,
         allow_role_change=seed.allow_role_change,
         min_continuous_main_minutes=seed.min_continuous_main_minutes,
+        pinned_block_ids=pinned_new_ids,
     )
     relative_plan = tuple(sorted(
         (_relative_us(dt(block.start_utc), start_boundary),
@@ -1722,7 +1774,7 @@ def run_warm_start_search(
         validate_warm_start_seed(seed)
         seed_plan = _plan_of(_seed_plan_roles(kernel, seed))
         key = (seed.snapshot_id, seed_plan, seed.pinned_block_indices,
-               tuple(sorted(seed.authority.items())),
+               seed.pinned_block_ids, tuple(sorted(seed.authority.items())),
                seed.min_continuous_main_minutes)
         if key in seen_seed_keys:
             skipped_seeds += 1

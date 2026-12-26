@@ -1,16 +1,21 @@
 """Deterministic planner tool executors and OpenAI-compatible JSON schemas.
 
-This module is the pure deterministic tool layer for the upcoming scheduling
-agent and the ``understanding`` / ``landscape`` evaluation sandboxes.  It
-exposes exactly five tools:
+This module is the pure deterministic tool layer for the MVP scheduling agent
+and the ``understanding`` / ``landscape`` evaluation sandboxes.  It exposes
+exactly six tools:
 
 - ``observe``: five-block structured summary of the current timeline, sleep
   plan/gate, objective metrics, severe-fatigue periods and Waking Landscape;
 - ``inspect_landscape``: 15-minute local-window terrain sampling;
+- ``modify_commitment``: create / update / delete user-visible Commitments
+  (``fixed`` or ``flexible``) with automatic linked peaks (fixed
+  ``tau = 0.5h``) and deterministic conflict validation in the shared session
+  draft;
 - ``modify_landscape``: named reversible pull CRUD plus baseline changes with
-  outside-personal-waking-domain conflict rejection;
+  outside-personal-waking-domain conflict rejection (independent pulls only;
+  commitment-linked peaks belong to their commitment lifecycle);
 - ``modify_sleep``: set/update the sleep draft seed (optimization initial
-  value only; never changes the landscape);
+  value only; never changes the landscape) with stable pinned block identity;
 - ``search``: landscape-guided deterministic solver, defaulting to warm start
   (bounded repair -> discrete search -> continuous polish) when a sleep
   arrangement/draft exists, otherwise enhanced cold start.
@@ -23,7 +28,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 import math
 from typing import Any, Mapping, Sequence
@@ -73,6 +78,8 @@ __all__ = [
     'TOOL_SCHEMA_BY_NAME',
     'PLANNER_TOOL_SCHEMAS',
     'TOOL_EXECUTORS',
+    'DEFAULT_COMMITMENT_TAU_HOURS',
+    'DEFAULT_COMMITMENT_TARGET_PCT',
     'PlannerToolSession',
     'PlannerToolbox',
     'SchedulingToolbox',
@@ -84,11 +91,13 @@ __all__ = [
     'dispatch_tool',
     'observe',
     'inspect_landscape',
+    'modify_commitment',
     'modify_landscape',
     'modify_sleep',
     'search',
     'tool_observe',
     'tool_inspect_landscape',
+    'tool_modify_commitment',
     'tool_modify_landscape',
     'tool_modify_sleep',
     'tool_search',
@@ -97,6 +106,7 @@ __all__ = [
 TOOL_NAMES = (
     'observe',
     'inspect_landscape',
+    'modify_commitment',
     'modify_landscape',
     'modify_sleep',
     'search',
@@ -106,6 +116,10 @@ _US_PER_MINUTE = 60_000_000
 _US_PER_HOUR = 3_600_000_000
 _DEFAULT_MAX_EVALUATIONS = 240
 _DEFAULT_STEP_MINUTES = 15.0
+#: Locked MVP fixed tau for every commitment-linked SmoothPull peak.
+DEFAULT_COMMITMENT_TAU_HOURS = 0.5
+#: Neutral default absolute target height when create omits ``target_pct``.
+DEFAULT_COMMITMENT_TARGET_PCT = 150.0
 
 
 # ---------------------------------------------------------------------------
@@ -164,16 +178,68 @@ TOOL_SCHEMAS = [
     {
         'type': 'function',
         'function': {
+            'name': 'modify_commitment',
+            'description': (
+                'Create, update or delete a user-visible Commitment in the '
+                'shared session draft. timing=fixed makes it a Physical '
+                'Feasibility Gate hard boundary; timing=flexible keeps it '
+                'negotiable. Both timings automatically maintain one linked '
+                'SmoothPull peak at the fixed tau=0.5h with absolute '
+                'target_pct in [0, 200] (no slope or alertness parameter). '
+                'UTC half-open [start, end) conflict checks are deterministic '
+                'and rejections are atomic with zero mutation. A fixed '
+                'Commitment conflicting with an unpinned sleep draft flags '
+                'needs_repair; conflict with a Pinned Sleep Block is flagged '
+                'and never silently moved or dropped by search.'),
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'action': {
+                        'type': 'string',
+                        'enum': ['create', 'update', 'delete'],
+                    },
+                    'commitment_id': {'type': 'string'},
+                    'id': {'type': 'string'},
+                    'title': {'type': 'string'},
+                    'timing': {
+                        'type': 'string',
+                        'enum': ['fixed', 'flexible'],
+                    },
+                    'target_pct': {
+                        'type': 'number',
+                        'minimum': 0,
+                        'maximum': 200,
+                    },
+                    'timezone': {'type': 'string'},
+                    'start_local': {'type': 'string'},
+                    'end_local': {'type': 'string'},
+                    'start_utc': {'type': 'string'},
+                    'end_utc': {'type': 'string'},
+                    'start': {'type': 'string'},
+                    'end': {'type': 'string'},
+                    'start_us': {'type': 'integer'},
+                    'end_us': {'type': 'integer'},
+                },
+                'required': ['action'],
+                'additionalProperties': False,
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
             'name': 'modify_landscape',
             'description': (
                 'Modify the Waking Landscape: upsert or remove a named '
-                'SmoothPull, reset all pulls, or set baseline parameters. '
-                'A pull whose target window is 100% covered by the union of '
-                'Duty/Flight/Commute spans is rejected with an explicit '
-                'outside_personal_waking_domain conflict diagnostic. Fixed '
-                'Commitments stay inside the personal waking domain and '
-                'accept peak/valley pulls; partial Duty/Flight/Commute '
-                'overlap is written intact with a coverage diagnostic.'),
+                'independent SmoothPull, reset independent pulls, or set '
+                'baseline parameters. A pull whose target window is 100% '
+                'covered by the union of Duty/Flight/Commute spans is '
+                'rejected with an explicit outside_personal_waking_domain '
+                'conflict diagnostic. Fixed Commitments stay inside the '
+                'personal waking domain and accept peak/valley pulls; '
+                'partial Duty/Flight/Commute overlap is written intact with '
+                'a coverage diagnostic. Commitment-linked pulls are owned by '
+                'modify_commitment and are preserved by reset.'),
             'parameters': {
                 'type': 'object',
                 'properties': {
@@ -215,9 +281,11 @@ TOOL_SCHEMAS = [
         'function': {
             'name': 'modify_sleep',
             'description': (
-                'Set or update the sleep draft seed with optional pinned '
-                'block indices. The draft is an optimization warm-start '
-                'initial value only and never modifies the Waking Landscape.'),
+                'Set or update the sleep draft seed with stable block '
+                'identities (block_id) and optional pins via pinned_block_ids '
+                'or legacy pinned / pinned_block_indices. The draft is an '
+                'optimization warm-start initial value only and never '
+                'modifies the Waking Landscape.'),
             'parameters': {
                 'type': 'object',
                 'properties': {
@@ -226,6 +294,7 @@ TOOL_SCHEMAS = [
                         'items': {
                             'type': 'object',
                             'properties': {
+                                'block_id': {'type': 'string'},
                                 'start_utc': {'type': 'string'},
                                 'end_utc': {'type': 'string'},
                                 'start_local': {'type': 'string'},
@@ -249,6 +318,10 @@ TOOL_SCHEMAS = [
                     'pinned_block_indices': {
                         'type': 'array',
                         'items': {'type': 'integer', 'minimum': 0},
+                    },
+                    'pinned_block_ids': {
+                        'type': 'array',
+                        'items': {'type': 'string'},
                     },
                     'seed_id': {'type': 'string'},
                     'source': {
@@ -484,6 +557,10 @@ def _serialize_pull(pull: SmoothPull) -> dict[str, Any]:
         'target_pct': pull.target_pct,
         'evidence_id': pull.evidence_id,
         'inferred': pull.inferred,
+        'linked_commitment_id': pull.linked_commitment_id,
+        'ownership': ('commitment-linked'
+                      if pull.linked_commitment_id is not None
+                      else 'independent'),
     }
 
 
@@ -525,19 +602,26 @@ def _serialize_landscape(landscape: SchedulingLandscape) -> dict[str, Any]:
 
 
 def _serialize_seed(seed: WarmStartSeed) -> dict[str, Any]:
+    pinned_indices = set(seed.pinned_block_indices)
+    pinned_ids = set(seed.pinned_block_ids)
     return {
         'seed_id': seed.seed_id,
         'source': seed.source,
         'snapshot_id': seed.snapshot_id,
         'blocks': [
             {
+                'block_id': block.block_id,
                 'start_utc': block.start_utc,
                 'end_utc': block.end_utc,
                 'role': block.role,
+                'pinned': (index in pinned_indices
+                           or (block.block_id is not None
+                               and block.block_id in pinned_ids)),
             }
-            for block in seed.blocks
+            for index, block in enumerate(seed.blocks)
         ],
         'pinned_block_indices': list(seed.pinned_block_indices),
+        'pinned_block_ids': list(seed.pinned_block_ids),
         'authority': dict(seed.authority),
         'min_continuous_main_minutes': seed.min_continuous_main_minutes,
     }
@@ -707,12 +791,14 @@ def _extreme_pick(items: Sequence[Any], vector_of, dimensions: Sequence[int]
 # Stateful deterministic tool session
 # ---------------------------------------------------------------------------
 class PlannerToolSession:
-    """Deterministic stateful session for the five planner tools.
+    """Deterministic stateful session for the six planner tools.
 
-    The session owns the read-only timeline snapshot, the current Waking
-    Landscape and the current sleep draft/arrangement.  No tool mutates the
-    input snapshot and no tool calls an LLM, random source or the passive
-    instinctive simulator.
+    The session owns the immutable base timeline snapshot, the shared session
+    draft (Commitments, Waking Landscape and sleep draft), and the current
+    physiology kernel/geometry.  No tool mutates the caller's input snapshot
+    and no tool calls an LLM, random source or the passive instinctive
+    simulator.  Every Commitment mutation runs through one atomic internal
+    draft transaction that rebuilds the kernel and refreshes derived state.
     """
 
     def __init__(
@@ -730,19 +816,25 @@ class PlannerToolSession:
     ):
         if not isinstance(timeline_snapshot, Mapping):
             raise TypeError('timeline_snapshot must be a mapping')
-        self.timeline_snapshot = deepcopy(dict(timeline_snapshot))
+        self._base_snapshot = deepcopy(dict(timeline_snapshot))
+        self._physiology_config = physiology_config
+        self._enable_sleep_inertia = enable_sleep_inertia
+        # Public attribute remains an immutable copy of the caller's input.
+        self.timeline_snapshot = deepcopy(self._base_snapshot)
+        self._effective_snapshot = deepcopy(self._base_snapshot)
         if reference_time_utc is None:
             reference_time_utc = (
                 self.timeline_snapshot.get('now_utc')
                 or self.timeline_snapshot.get('reference_time_utc'))
         if reference_time_utc is None:
             raise ValueError('reference_time_utc is required')
+        horizon = (float(horizon_hours) if horizon_hours is not None
+                   else self._infer_horizon_hours(self._base_snapshot,
+                                                  reference_time_utc))
         self.kernel = FastKernel(
-            deepcopy(self.timeline_snapshot),
+            deepcopy(self._effective_snapshot),
             reference_time_utc=stamp(reference_time_utc),
-            horizon_hours=(float(horizon_hours) if horizon_hours is not None
-                           else self._infer_horizon_hours(timeline_snapshot,
-                                                          reference_time_utc)),
+            horizon_hours=horizon,
             physiology_config=physiology_config,
             enable_sleep_inertia=enable_sleep_inertia,
         )
@@ -755,6 +847,11 @@ class PlannerToolSession:
                        or str(self.timeline_snapshot.get('snapshot_id')
                               or 'local-snapshot'))
         self.snapshot_id = snapshot_id
+        self._base_snapshot_id = snapshot_id
+        self._draft_revision = 0
+        self._block_id_counter = 0
+        self._commitments: dict[str, dict[str, Any]] = {}
+        self._load_commitments(self._base_snapshot)
         if landscape is None:
             self.landscape = SchedulingLandscape(
                 version=1, snapshot_id=snapshot_id)
@@ -769,7 +866,8 @@ class PlannerToolSession:
         if sleep_draft is not None:
             if not isinstance(sleep_draft, WarmStartSeed):
                 raise TypeError('sleep_draft must be a WarmStartSeed')
-            self.sleep_draft = sleep_draft
+            self.sleep_draft = self._normalize_seed_ids(
+                sleep_draft, snapshot_id=self.snapshot_id)
         elif initial_sleep_blocks is not None:
             result = self._set_sleep_blocks(
                 blocks=list(initial_sleep_blocks),
@@ -792,6 +890,271 @@ class PlannerToolSession:
             if hours > 0:
                 return hours
         return 48.0
+
+    @property
+    def draft_revision(self) -> int:
+        return self._draft_revision
+
+    @property
+    def revision(self) -> int:
+        return self._draft_revision
+
+    # ------------------------------------------------------------------
+    # Shared session draft internals (commitments, links, atomic refresh)
+    # ------------------------------------------------------------------
+    def _base_event_ids(self) -> set[str]:
+        ids: set[str] = set()
+        for raw in self._base_snapshot.get('events') or ():
+            if isinstance(raw, Mapping) and isinstance(raw.get('id'), str):
+                ids.add(raw['id'])
+        return ids
+
+    def _next_commitment_id(self) -> str:
+        used = self._base_event_ids() | set(self._commitments)
+        index = len(self._commitments) + 1
+        while f'commitment-{index}' in used:
+            index += 1
+        return f'commitment-{index}'
+
+    def _new_block_id(self, used: set[str]) -> str:
+        while True:
+            self._block_id_counter += 1
+            candidate = f'sleep-block-{self._block_id_counter}'
+            if candidate not in used:
+                used.add(candidate)
+                return candidate
+
+    @staticmethod
+    def _linked_pull_id(commitment_id: str) -> str:
+        return f'commitment:{commitment_id}:peak'
+
+    @staticmethod
+    def _parse_commitment_interval(raw: Mapping[str, Any]
+                                   ) -> tuple[str, str]:
+        start = _parse_datetime_value(raw.get('start_utc'), timezone_name=None)
+        end = _parse_datetime_value(raw.get('end_utc'), timezone_name=None)
+        if end <= start:
+            raise ValueError('commitment requires start_utc < end_utc')
+        return stamp(start.astimezone(timezone.utc)), stamp(
+            end.astimezone(timezone.utc))
+
+    def _load_commitments(self, snapshot: Mapping[str, Any]) -> None:
+        reserved = {
+            'id', 'kind', 'locked', 'start_utc', 'end_utc', 'title',
+            'target_pct', 'timing', 'linked_pull_id', 'linked_commitment_id',
+        }
+        pending: list[dict[str, Any]] = []
+        for raw in snapshot.get('events') or ():
+            if not isinstance(raw, Mapping):
+                continue
+            if str(raw.get('kind', '')) != 'commitment':
+                continue
+            record: dict[str, Any] = {}
+            cid = raw.get('id')
+            if not isinstance(cid, str) or not cid.strip():
+                cid = None
+            record['id'] = cid
+            record['start_utc'], record['end_utc'] = \
+                self._parse_commitment_interval(raw)
+            record['timing'] = ('fixed' if bool(raw.get('locked', True))
+                                else 'flexible')
+            title = raw.get('title', raw.get('label', raw.get('name', '')))
+            record['title'] = (str(title).strip()
+                               if isinstance(title, str) else '')
+            target_raw = raw.get('target_pct')
+            if target_raw is not None:
+                if isinstance(target_raw, bool) or not isinstance(
+                        target_raw, (int, float)) or not math.isfinite(
+                            float(target_raw)) or not 0.0 <= float(
+                                target_raw) <= 200.0:
+                    raise ValueError('commitment target_pct must be in [0, 200]')
+                record['target_pct'] = float(target_raw)
+            else:
+                record['target_pct'] = None
+            record['metadata'] = {
+                key: deepcopy(value) for key, value in raw.items()
+                if key not in reserved
+            }
+            pending.append(record)
+        pending.sort(key=lambda item: (item['start_utc'], item['end_utc']))
+        for record in pending:
+            cid = record['id']
+            if cid is None or cid in self._commitments:
+                cid = self._next_commitment_id()
+            record['id'] = cid
+            self._commitments[cid] = record
+
+    def _synthesize_event(self, record: Mapping[str, Any]) -> dict[str, Any]:
+        event = deepcopy(dict(record.get('metadata') or {}))
+        event.update({
+            'id': record['id'],
+            'kind': 'commitment',
+            'locked': record['timing'] == 'fixed',
+            'start_utc': record['start_utc'],
+            'end_utc': record['end_utc'],
+            'timezone': str(event.get('timezone') or self.timezone_name),
+        })
+        if record.get('title'):
+            event['title'] = record['title']
+        if record.get('target_pct') is not None:
+            event['target_pct'] = float(record['target_pct'])
+        event.pop('linked_pull_id', None)
+        event.pop('linked_commitment_id', None)
+        return event
+
+    def _synthesize_snapshot(self, commitments: Mapping[str, Mapping[str, Any]],
+                             *, snapshot_id: str) -> dict[str, Any]:
+        snapshot = deepcopy(self._base_snapshot)
+        base_events = [
+            deepcopy(dict(raw)) for raw in
+            (self._base_snapshot.get('events') or ())
+            if isinstance(raw, Mapping)
+            and str(raw.get('kind', '')) != 'commitment'
+        ]
+        commitment_events = [
+            self._synthesize_event(record) for record in commitments.values()
+        ]
+        snapshot['events'] = base_events + commitment_events
+        snapshot['snapshot_id'] = snapshot_id
+        return snapshot
+
+    def _serialize_commitment(self, record: Mapping[str, Any],
+                              kernel: FastKernel | None = None
+                              ) -> dict[str, Any]:
+        active_kernel = kernel or self.kernel
+        start = dt(record['start_utc'])
+        end = dt(record['end_utc'])
+        cid = record['id']
+        linked_id = self._linked_pull_id(cid)
+        linked = next(
+            (pull for pull in self.landscape.pulls
+             if pull.linked_commitment_id == cid or pull.pull_id == linked_id),
+            None)
+        payload = {
+            'id': cid,
+            'commitment_id': cid,
+            'title': record.get('title', ''),
+            'kind': 'commitment',
+            'timing': record['timing'],
+            'locked': record['timing'] == 'fixed',
+            'start_utc': record['start_utc'],
+            'end_utc': record['end_utc'],
+            'start_us': _relative_us(start, active_kernel.t0),
+            'end_us': _relative_us(end, active_kernel.t0),
+            'duration_minutes': (end - start).total_seconds() / 60.0,
+            'target_pct': (None if record.get('target_pct') is None
+                           else float(record['target_pct'])),
+            'timezone': str(record.get('metadata', {}).get(
+                'timezone', self.timezone_name)),
+            'linked_pull_id': (linked.pull_id if linked is not None
+                               else (linked_id if record.get('target_pct')
+                                     is not None else None)),
+            'linked_peak_present': linked is not None,
+        }
+        for key, value in (record.get('metadata') or {}).items():
+            if key not in payload and key not in ('label', 'title'):
+                payload[key] = deepcopy(value)
+        return payload
+
+    def _linked_pull_for(self, commitment_id: str) -> SmoothPull | None:
+        pull_id = self._linked_pull_id(commitment_id)
+        for pull in self.landscape.pulls:
+            if pull.linked_commitment_id == commitment_id \
+                    or pull.pull_id == pull_id:
+                return pull
+        return None
+
+    def _make_linked_pull(self, record: Mapping[str, Any], *,
+                          start_us: int, end_us: int) -> SmoothPull:
+        cid = record['id']
+        target = record.get('target_pct')
+        if target is None:
+            target = DEFAULT_COMMITMENT_TARGET_PCT
+            record['target_pct'] = float(target)
+        return SmoothPull(
+            start_us=int(start_us),
+            end_us=int(end_us),
+            tau_us=int(round(DEFAULT_COMMITMENT_TAU_HOURS * _US_PER_HOUR)),
+            target_pct=float(target),
+            evidence_id=f'commitment:{cid}',
+            pull_id=self._linked_pull_id(cid),
+            inferred=False,
+            linked_commitment_id=cid,
+        )
+
+    def _normalize_seed_ids(self, seed: WarmStartSeed, *,
+                            snapshot_id: str) -> WarmStartSeed:
+        used: set[str] = {
+            block.block_id for block in seed.blocks
+            if block.block_id is not None
+        }
+        blocks: list[Any] = []
+        for block in seed.blocks:
+            block_id = block.block_id
+            if block_id is None:
+                block_id = self._new_block_id(used)
+            blocks.append(replace(block, block_id=block_id))
+        pinned_ids = tuple(
+            blocks[index].block_id for index in seed.pinned_block_indices)
+        return replace(
+            seed,
+            snapshot_id=snapshot_id,
+            blocks=tuple(blocks),
+            pinned_block_ids=tuple(
+                str(value) for value in pinned_ids
+                if value is not None),
+        )
+
+    def _apply_refreshed_draft(
+        self,
+        *,
+        commitments: Mapping[str, Mapping[str, Any]],
+        landscape: SchedulingLandscape,
+        sleep_draft: WarmStartSeed | None,
+        revision: int,
+    ) -> None:
+        """Atomically switch the session to a rebuilt, validated draft view."""
+        new_snapshot_id = (
+            f'{self._base_snapshot_id}-draft-r{revision}'
+            if self._base_snapshot_id
+            else f'local-snapshot-draft-r{revision}')
+        new_snapshot = self._synthesize_snapshot(
+            commitments, snapshot_id=new_snapshot_id)
+        new_kernel = FastKernel(
+            deepcopy(new_snapshot),
+            reference_time_utc=self.reference_time_utc,
+            horizon_hours=self.horizon_hours,
+            physiology_config=self._physiology_config,
+            enable_sleep_inertia=self._enable_sleep_inertia,
+        )
+        new_geometry = geometry_from_kernel(new_kernel)
+        effective_snapshot_id = (
+            new_geometry.snapshot_id or new_snapshot_id)
+        new_landscape = replace(
+            landscape, snapshot_id=effective_snapshot_id)
+        validate_landscape(new_landscape, new_geometry)
+        new_seed = sleep_draft
+        if new_seed is not None:
+            new_seed = replace(
+                new_seed, snapshot_id=effective_snapshot_id)
+            # Re-validate the full warm-start contract and pinned identity.
+            if any(index >= len(new_seed.blocks)
+                   for index in new_seed.pinned_block_indices):
+                raise ValueError('pinned block index drift during refresh')
+        # Atomic commit of the unified session draft.  The caller-facing
+        # ``timeline_snapshot`` copy stays byte-for-byte immutable.
+        self._effective_snapshot = new_snapshot
+        self.kernel = new_kernel
+        self.geometry = new_geometry
+        self.snapshot_id = effective_snapshot_id
+        self.landscape = new_landscape
+        self.sleep_draft = new_seed
+        self._commitments = {
+            cid: deepcopy(dict(record))
+            for cid, record in commitments.items()
+        }
+        self._draft_revision = revision
+        self.last_search_result = None
 
     # -- public method surface ---------------------------------------------
     def execute(self, tool_name: str,
@@ -837,6 +1200,32 @@ class PlannerToolSession:
                 else:
                     duty.append(payload)
             elif kind == 'commitment':
+                raw_id = str(raw.get('id', payload['id']))
+                record = self._commitments.get(raw_id)
+                if record is not None:
+                    payload.update({
+                        'commitment_id': raw_id,
+                        'title': record.get('title', ''),
+                        'timing': record['timing'],
+                        'locked': record['timing'] == 'fixed',
+                        'target_pct': (None if record.get('target_pct') is None
+                                       else float(record['target_pct'])),
+                        'linked_pull_id': (
+                            None if record.get('target_pct') is None
+                            else self._linked_pull_id(raw_id)),
+                    })
+                else:
+                    timing = ('fixed' if raw.get('locked', True)
+                              else 'flexible')
+                    payload.update({
+                        'commitment_id': raw_id,
+                        'timing': timing,
+                        'locked': timing == 'fixed',
+                    })
+                    if raw.get('title') is not None:
+                        payload['title'] = raw.get('title')
+                    if raw.get('target_pct') is not None:
+                        payload['target_pct'] = float(raw.get('target_pct'))
                 if raw.get('locked', True):
                     fixed.append(payload)
                 else:
@@ -846,6 +1235,11 @@ class PlannerToolSession:
             if kind == 'sleep_actual':
                 actual_sleep.append(payload)
         actual_sleep.sort(key=lambda item: (item['start_us'], item['id']))
+        commitments_payload = [
+            self._serialize_commitment(record)
+            for record in self._commitments.values()
+        ]
+        sleep_state = self._sleep_conflict_state()
         free_windows = [
             {
                 'start_us': int(start),
@@ -864,6 +1258,8 @@ class PlannerToolSession:
             'commute': commute,
             'flexible_commitments': flexible,
             'fixed_commitments': fixed,
+            'commitments': commitments_payload,
+            'commitment_count': len(commitments_payload),
             'other_events': other_events,
         }
 
@@ -871,19 +1267,24 @@ class PlannerToolSession:
         evaluation = None
         evaluation_error: str | None = None
         if self.sleep_draft is not None:
+            pinned_indices = set(self.sleep_draft.pinned_block_indices)
+            pinned_ids = set(self.sleep_draft.pinned_block_ids)
             for index, block in enumerate(self.sleep_draft.blocks):
                 start = dt(block.start_utc)
                 end = dt(block.end_utc)
                 sleep_blocks.append({
                     'index': index,
                     'id': f'sleep-draft-{index + 1}',
+                    'block_id': block.block_id,
                     'start_utc': block.start_utc,
                     'end_utc': block.end_utc,
                     'start_us': _relative_us(start, kernel.t0),
                     'end_us': _relative_us(end, kernel.t0),
                     'duration_minutes': (end - start).total_seconds() / 60.0,
                     'role': block.role,
-                    'pinned': index in self.sleep_draft.pinned_block_indices,
+                    'pinned': (index in pinned_indices
+                               or (block.block_id is not None
+                                   and block.block_id in pinned_ids)),
                 })
             raw_blocks = [
                 {
@@ -907,6 +1308,15 @@ class PlannerToolSession:
                             else bool(evaluation.gate_passed)),
             'failure_codes': [],
             'block_diagnostics': [],
+            'sleep_status': sleep_state['sleep_status'],
+            'needs_repair': sleep_state['needs_repair'],
+            'sleep_needs_repair': sleep_state['sleep_needs_repair'],
+            'requires_confirmation': sleep_state['requires_confirmation'],
+            'sleep_conflicts': sleep_state['sleep_conflicts'],
+            'conflicting_sleep_blocks': sleep_state[
+                'conflicting_sleep_blocks'],
+            'pinned_sleep_conflict': sleep_state['pinned_sleep_conflict'],
+            'conflict_count': sleep_state['conflict_count'],
         }
         if self.sleep_draft is not None:
             gate_block['seed'] = _serialize_seed(self.sleep_draft)
@@ -970,10 +1380,20 @@ class PlannerToolSession:
         }
         blocks = [schedule_block, gate_block, objective_block,
                   baseline_block, pulls_block]
+        session_draft = {
+            'revision': self._draft_revision,
+            'draft_revision': self._draft_revision,
+            'snapshot_id': self.snapshot_id,
+            'commitment_count': len(commitments_payload),
+            'commitments': commitments_payload,
+            **sleep_state,
+        }
         return {
             'ok': True,
             'tool': 'observe',
             'snapshot_id': self.snapshot_id,
+            'draft_revision': self._draft_revision,
+            'revision': self._draft_revision,
             'reference_time_utc': self.reference_time_utc,
             'horizon_hours': self.horizon_hours,
             'horizon_end_utc': stamp(kernel.end),
@@ -986,6 +1406,9 @@ class PlannerToolSession:
             'landscape_baseline': baseline_block,
             'landscape_pulls': pulls_block,
             'landscape': _serialize_landscape(landscape),
+            'commitments': commitments_payload,
+            'session_draft': session_draft,
+            **sleep_state,
         }
 
     # ------------------------------------------------------------------
@@ -1048,6 +1471,732 @@ class PlannerToolSession:
             'samples': payload,
             'landscape': _serialize_landscape(self.landscape),
         }
+
+    # ------------------------------------------------------------------
+    # modify_commitment
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _validate_target_pct(value: Any) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError('target_pct must be a finite number in [0, 200]')
+        number = float(value)
+        if not math.isfinite(number) or not 0.0 <= number <= 200.0:
+            raise ValueError('target_pct must be finite and in [0, 200]')
+        return number
+
+    @staticmethod
+    def _overlap_between(a_start: int, a_end: int, b_start: int,
+                         b_end: int) -> tuple[int, int] | None:
+        start = max(a_start, b_start)
+        end = min(a_end, b_end)
+        if start < end:
+            return start, end
+        return None
+
+    def _overlap_payload(self, a_start: int, a_end: int, b_start: int,
+                         b_end: int) -> dict[str, Any] | None:
+        overlap = self._overlap_between(a_start, a_end, b_start, b_end)
+        if overlap is None:
+            return None
+        start_us, end_us = overlap
+        overlap_us = end_us - start_us
+        return {
+            'overlap_start_us': start_us,
+            'overlap_end_us': end_us,
+            'overlap_start_utc': _iso_utc(self.kernel.t0, start_us),
+            'overlap_end_utc': _iso_utc(self.kernel.t0, end_us),
+            'overlap_us': overlap_us,
+            'overlap_minutes': overlap_us / _US_PER_MINUTE,
+            'overlap_hours': overlap_us / _US_PER_HOUR,
+        }
+
+    def _hard_duty_spans(self) -> list[dict[str, Any]]:
+        spans: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
+        for raw in self.kernel.events:
+            kind = str(raw.get('kind', 'event'))
+            if kind not in DUTY_EVENT_KINDS:
+                continue
+            start = dt(raw['start_utc'])
+            end = dt(raw['end_utc'])
+            start_us = _relative_us(start, self.kernel.t0)
+            end_us = _relative_us(end, self.kernel.t0)
+            event_id = str(raw.get('id', 'event'))
+            key = (event_id, kind, start_us, end_us)
+            if key in seen:
+                continue
+            seen.add(key)
+            spans.append({
+                'id': event_id,
+                'kind': kind,
+                'start_us': start_us,
+                'end_us': end_us,
+                'start_utc': stamp(start),
+                'end_utc': stamp(end),
+            })
+        spans.sort(key=lambda item: (item['start_us'], item['end_us'],
+                                      item['id']))
+        return spans
+
+    def _commitment_spans_us(self, record: Mapping[str, Any]
+                             ) -> tuple[int, int]:
+        start = dt(record['start_utc'])
+        end = dt(record['end_utc'])
+        return (_relative_us(start, self.kernel.t0),
+                _relative_us(end, self.kernel.t0))
+
+    def _union_coverage_diagnostic(self, start_us: int, end_us: int,
+                                   hard_spans: Sequence[Mapping[str, Any]]
+                                   ) -> dict[str, Any] | None:
+        duration_us = end_us - start_us
+        if duration_us <= 0 or not hard_spans:
+            return None
+        clipped: list[tuple[int, int, Mapping[str, Any]]] = []
+        for span in hard_spans:
+            span_start = max(start_us, int(span['start_us']))
+            span_end = min(end_us, int(span['end_us']))
+            if span_start < span_end:
+                clipped.append((span_start, span_end, span))
+        if not clipped:
+            return None
+        clipped.sort(key=lambda item: (item[0], item[1]))
+        merged: list[list[int]] = []
+        covering_ids: list[str] = []
+        for span_start, span_end, span in clipped:
+            if merged and span_start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], span_end)
+            else:
+                merged.append([span_start, span_end])
+            ident = f"{span.get('kind')}:{span.get('id')}"
+            if ident not in covering_ids:
+                covering_ids.append(ident)
+        covered_us = sum(end - start for start, end in merged)
+        if covered_us <= 0:
+            return None
+        if covered_us >= duration_us:
+            covering_spans = [
+                dict(span) for span in hard_spans
+                if max(start_us, int(span['start_us']))
+                < min(end_us, int(span['end_us']))
+            ]
+            return {
+                'code': 'fully_covered_by_hard_spans',
+                'message': (
+                    'rejected without writing: the flexible Commitment '
+                    'window is 100% covered by the union of Duty/Flight/'
+                    'Commute and fixed Commitment spans'),
+                'coverage_fraction': 1.0,
+                'covered_us': covered_us,
+                'target_us': duration_us,
+                'uncovered_us': 0,
+                'remaining_open_us': 0,
+                'remaining_open_spans': [],
+                'remaining_open_intervals': [],
+                'remaining_open': [],
+                'hard_spans': covering_spans,
+                'overlapping_spans': covering_spans,
+            }
+        remaining_pieces: list[tuple[int, int]] = []
+        cursor = start_us
+        for span_start, span_end in merged:
+            if span_start > cursor:
+                remaining_pieces.append((cursor, span_start))
+            cursor = max(cursor, span_end)
+        if cursor < end_us:
+            remaining_pieces.append((cursor, end_us))
+        remaining = [
+            {
+                'start_us': piece_start,
+                'end_us': piece_end,
+                'start_utc': _iso_utc(self.kernel.t0, piece_start),
+                'end_utc': _iso_utc(self.kernel.t0, piece_end),
+                'duration_minutes': (piece_end - piece_start) / _US_PER_MINUTE,
+            }
+            for piece_start, piece_end in remaining_pieces
+        ]
+        covering_spans = [
+            dict(span) for span in hard_spans
+            if max(start_us, int(span['start_us']))
+            < min(end_us, int(span['end_us']))
+        ]
+        uncovered_us = max(0, duration_us - covered_us)
+        return {
+            'code': 'partial_hard_span_overlap',
+            'message': (
+                'accepted intact: part of the flexible Commitment window '
+                'overlaps hard spans; remaining open portion is reported'),
+            'coverage_fraction': min(1.0, max(0.0, covered_us / duration_us)),
+            'covered_us': covered_us,
+            'target_us': duration_us,
+            'uncovered_us': uncovered_us,
+            'remaining_open_us': uncovered_us,
+            'remaining_open_spans': remaining,
+            'remaining_open_intervals': remaining,
+            'remaining_open': remaining,
+            'hard_spans': covering_spans,
+            'overlapping_spans': covering_spans,
+            'truncated': False,
+        }
+
+    def _evaluate_commitment_conflicts(
+        self,
+        candidate: Mapping[str, Any],
+        commitments: Mapping[str, Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        """Evaluate the deterministic conflict matrix for one candidate."""
+        start_us, end_us = self._commitment_spans_us(candidate)
+        duty_spans = self._hard_duty_spans()
+        fixed_spans: list[dict[str, Any]] = []
+        flexible_spans: list[dict[str, Any]] = []
+        for cid, record in commitments.items():
+            if cid == candidate['id']:
+                continue
+            other_start, other_end = self._commitment_spans_us(record)
+            payload = {
+                'id': cid,
+                'commitment_id': cid,
+                'kind': 'fixed_commitment'
+                if record['timing'] == 'fixed' else 'flexible_commitment',
+                'timing': record['timing'],
+                'title': record.get('title', ''),
+                'start_us': other_start,
+                'end_us': other_end,
+                'start_utc': record['start_utc'],
+                'end_utc': record['end_utc'],
+            }
+            if record['timing'] == 'fixed':
+                fixed_spans.append(payload)
+            else:
+                flexible_spans.append(payload)
+
+        if candidate['timing'] == 'fixed':
+            conflicts: list[dict[str, Any]] = []
+            for span in duty_spans:
+                overlap = self._overlap_payload(
+                    start_us, end_us, int(span['start_us']),
+                    int(span['end_us']))
+                if overlap is None:
+                    continue
+                item = {
+                    'kind': span['kind'],
+                    'type': span['kind'],
+                    'id': span['id'],
+                    'event_id': span['id'],
+                    'start_us': span['start_us'],
+                    'end_us': span['end_us'],
+                    'start_utc': span['start_utc'],
+                    'end_utc': span['end_utc'],
+                }
+                item.update(overlap)
+                conflicts.append(item)
+            for span in fixed_spans:
+                overlap = self._overlap_payload(
+                    start_us, end_us, int(span['start_us']),
+                    int(span['end_us']))
+                if overlap is None:
+                    continue
+                item = {
+                    'kind': 'fixed_commitment',
+                    'type': 'existing_fixed_commitment',
+                    'id': span['id'],
+                    'commitment_id': span['id'],
+                    'timing': 'fixed',
+                    'title': span.get('title', ''),
+                    'start_us': span['start_us'],
+                    'end_us': span['end_us'],
+                    'start_utc': span['start_utc'],
+                    'end_utc': span['end_utc'],
+                }
+                item.update(overlap)
+                conflicts.append(item)
+            if conflicts:
+                message = (
+                    'rejected without writing: the fixed Commitment '
+                    'overlaps an immovable Duty/Flight/Commute span or an '
+                    'existing fixed Commitment')
+                detail = {
+                    'code': 'schedule_overlap',
+                    'message': message,
+                    'conflicts': conflicts,
+                    'conflict_intervals': conflicts,
+                    'overlap_count': len(conflicts),
+                }
+                return {
+                    'rejected': True,
+                    'code': 'schedule_overlap',
+                    'message': message,
+                    'conflicts': conflicts,
+                    'conflict_intervals': conflicts,
+                    'conflict_details': detail,
+                    'affected_flexible': [],
+                    'coverage_diagnostic': None,
+                }
+            affected_flexible: list[dict[str, Any]] = []
+            for span in flexible_spans:
+                overlap = self._overlap_payload(
+                    start_us, end_us, int(span['start_us']),
+                    int(span['end_us']))
+                if overlap is None:
+                    continue
+                item = {
+                    'kind': 'flexible_commitment',
+                    'type': 'affected_flexible_commitment',
+                    'id': span['id'],
+                    'commitment_id': span['id'],
+                    'timing': 'flexible',
+                    'title': span.get('title', ''),
+                    'start_us': span['start_us'],
+                    'end_us': span['end_us'],
+                    'start_utc': span['start_utc'],
+                    'end_utc': span['end_utc'],
+                }
+                item.update(overlap)
+                affected_flexible.append(item)
+            return {
+                'rejected': False,
+                'conflicts': [],
+                'affected_flexible': affected_flexible,
+                'coverage_diagnostic': None,
+            }
+
+        # Flexible Commitment: 100%-covered by Duty/Commute/fixed Commitments
+        # is rejected; partial overlap is accepted with an open-portion
+        # diagnostic; flexible + flexible overlap is always allowed.
+        hard_spans = [
+            {**span, 'hard_reason': span.get('kind')}
+            for span in duty_spans
+        ] + fixed_spans
+        coverage = self._union_coverage_diagnostic(
+            start_us, end_us, hard_spans)
+        if coverage is not None and coverage['code'] == \
+                'fully_covered_by_hard_spans':
+            detail = {
+                'code': 'fully_covered_by_hard_spans',
+                'message': coverage['message'],
+                'conflicts': coverage['hard_spans'],
+                'conflict_intervals': coverage['hard_spans'],
+                'coverage_fraction': coverage['coverage_fraction'],
+                'covered_us': coverage['covered_us'],
+                'target_us': coverage['target_us'],
+                'uncovered_us': coverage['uncovered_us'],
+                'remaining_open_us': coverage['remaining_open_us'],
+                'remaining_open_spans': coverage['remaining_open_spans'],
+                'remaining_open': coverage['remaining_open_spans'],
+            }
+            return {
+                'rejected': True,
+                'code': 'fully_covered_by_hard_spans',
+                'message': coverage['message'],
+                'conflicts': coverage['hard_spans'],
+                'conflict_intervals': coverage['hard_spans'],
+                'conflict_details': detail,
+                'coverage_diagnostic': coverage,
+                'affected_flexible': [],
+            }
+        return {
+            'rejected': False,
+            'conflicts': [],
+            'affected_flexible': [],
+            'coverage_diagnostic': coverage,
+        }
+
+    def _sleep_conflict_entries(
+        self,
+        commitments: Mapping[str, Mapping[str, Any]],
+        sleep_draft: WarmStartSeed | None,
+    ) -> dict[str, Any]:
+        entries: list[dict[str, Any]] = []
+        if sleep_draft is not None:
+            pinned_indices = set(sleep_draft.pinned_block_indices)
+            pinned_ids = set(sleep_draft.pinned_block_ids)
+            fixed = [
+                record for record in commitments.values()
+                if record['timing'] == 'fixed'
+            ]
+            for cid, record in (
+                    (record['id'], record) for record in fixed):
+                c_start, c_end = self._commitment_spans_us(record)
+                for index, block in enumerate(sleep_draft.blocks):
+                    b_start = _relative_us(dt(block.start_utc),
+                                           self.kernel.t0)
+                    b_end = _relative_us(dt(block.end_utc),
+                                         self.kernel.t0)
+                    overlap = self._overlap_payload(
+                        c_start, c_end, b_start, b_end)
+                    if overlap is None:
+                        continue
+                    pinned = (index in pinned_indices
+                              or (block.block_id is not None
+                                  and block.block_id in pinned_ids))
+                    item = {
+                        'kind': 'sleep_block',
+                        'commitment_id': cid,
+                        'block_id': block.block_id,
+                        'sleep_index': index,
+                        'role': block.role,
+                        'pinned': pinned,
+                        'start_us': b_start,
+                        'end_us': b_end,
+                        'start_utc': block.start_utc,
+                        'end_utc': block.end_utc,
+                    }
+                    item.update(overlap)
+                    entries.append(item)
+        pinned_entries = [item for item in entries if item['pinned']]
+        unpinned_entries = [item for item in entries if not item['pinned']]
+        pinned_conflict: dict[str, Any] | None = None
+        if pinned_entries:
+            pinned_conflict = {
+                'code': 'pinned_sleep_conflict',
+                'status': 'pinned_sleep_conflict',
+                'message': (
+                    'fixed Commitment overlaps a Pinned Sleep Block; search '
+                    'will not silently move, shrink or drop pinned blocks'),
+                'requires_confirmation': True,
+                'conflicts': pinned_entries,
+                'blocks': pinned_entries,
+                'block_ids': sorted({
+                    item['block_id'] for item in pinned_entries
+                    if item['block_id'] is not None}),
+            }
+        if pinned_entries:
+            status = 'pinned_sleep_conflict'
+        elif unpinned_entries:
+            status = 'needs_repair'
+        else:
+            status = 'ok'
+        return {
+            'sleep_status': status,
+            'needs_repair': bool(unpinned_entries),
+            'sleep_needs_repair': bool(unpinned_entries),
+            'requires_confirmation': bool(pinned_entries),
+            'sleep_conflicts': entries,
+            'conflicting_sleep_blocks': entries,
+            'unpinned_sleep_conflicts': unpinned_entries,
+            'pinned_sleep_conflict': pinned_conflict,
+            'conflict_count': len(entries),
+            'pinned_conflict_count': len(pinned_entries),
+        }
+
+    def _sleep_conflict_state(self) -> dict[str, Any]:
+        return self._sleep_conflict_entries(
+            self._commitments, self.sleep_draft)
+
+    def modify_commitment(self, arguments: Mapping[str, Any] | None = None,
+                          **kwargs: Any) -> dict[str, Any]:
+        args = _merge_arguments(arguments, kwargs)
+        allowed = {
+            'action', 'commitment_id', 'id', 'title', 'timing',
+            'target_pct', 'timezone', 'start_local', 'end_local',
+            'start_utc', 'end_utc', 'start', 'end', 'start_us', 'end_us',
+        }
+        unknown = sorted(set(args) - allowed)
+        if unknown:
+            return {
+                'ok': False,
+                'tool': 'modify_commitment',
+                'status': 'invalid_arguments',
+                'error': f'unknown modify_commitment arguments: {unknown}',
+                'written': False,
+                'applied': False,
+                'draft_revision': self._draft_revision,
+                'snapshot_id': self.snapshot_id,
+                'error_detail': {
+                    'code': 'unknown_arguments', 'arguments': unknown,
+                },
+            }
+        action = args.get('action')
+        if action not in ('create', 'update', 'delete'):
+            return {
+                'ok': False,
+                'tool': 'modify_commitment',
+                'action': action,
+                'status': 'invalid_action',
+                'error': (
+                    "action must be one of 'create', 'update', 'delete'"),
+                'written': False,
+                'applied': False,
+                'draft_revision': self._draft_revision,
+                'snapshot_id': self.snapshot_id,
+            }
+        time_keys = (
+            'start', 'end', 'start_utc', 'end_utc', 'start_local',
+            'end_local', 'start_us', 'end_us',
+        )
+        try:
+            def error_result(status: str, error: str, **extra: Any
+                             ) -> dict[str, Any]:
+                payload = {
+                    'ok': False,
+                    'tool': 'modify_commitment',
+                    'action': action,
+                    'status': status,
+                    'error': error,
+                    'written': False,
+                    'applied': False,
+                    'draft_revision': self._draft_revision,
+                    'snapshot_id': self.snapshot_id,
+                    'landscape': _serialize_landscape(self.landscape),
+                }
+                payload.update(extra)
+                return payload
+
+            candidate_commitments: dict[str, dict[str, Any]] = {
+                cid: deepcopy(record)
+                for cid, record in self._commitments.items()
+            }
+            if action == 'create':
+                title = args.get('title')
+                if not isinstance(title, str) or not title.strip():
+                    return error_result(
+                        'invalid_arguments',
+                        'create requires a non-empty title')
+                timing = args.get('timing')
+                if timing not in ('fixed', 'flexible'):
+                    return error_result(
+                        'invalid_arguments',
+                        "create requires timing 'fixed' or 'flexible'")
+                if not any(key in args for key in time_keys):
+                    return error_result(
+                        'invalid_arguments',
+                        'create requires start/end interval arguments')
+                interval = _resolve_interval(
+                    self.kernel, args, default_timezone=self.timezone_name)
+                assert interval is not None
+                start_us = int(interval['start_us'])
+                end_us = int(interval['end_us'])
+                if end_us <= start_us:
+                    return error_result(
+                        'invalid_window',
+                        'commitment window requires start before end')
+                if start_us < 0 or end_us > self.kernel.horizon_us:
+                    return error_result(
+                        'out_of_horizon',
+                        'commitment window lies outside the planning horizon')
+                target = (DEFAULT_COMMITMENT_TARGET_PCT
+                          if 'target_pct' not in args
+                          or args.get('target_pct') is None
+                          else self._validate_target_pct(args.get('target_pct')))
+                provided_id = args.get('commitment_id', args.get('id'))
+                if provided_id is not None:
+                    if not isinstance(provided_id, str) \
+                            or not provided_id.strip():
+                        return error_result(
+                            'invalid_arguments',
+                            'commitment_id must be a non-empty string')
+                    cid = provided_id.strip()
+                    if cid in candidate_commitments \
+                            or cid in self._base_event_ids():
+                        return error_result(
+                            'duplicate_id',
+                            f'commitment id {cid!r} already exists')
+                else:
+                    cid = self._next_commitment_id()
+                metadata = {
+                    'timezone': str(interval.get('timezone')
+                                    or self.timezone_name),
+                }
+                record = {
+                    'id': cid,
+                    'title': title.strip(),
+                    'timing': timing,
+                    'start_utc': str(interval['start_utc']),
+                    'end_utc': str(interval['end_utc']),
+                    'target_pct': float(target),
+                    'metadata': metadata,
+                }
+                candidate_commitments[cid] = record
+            elif action == 'update':
+                cid_raw = args.get('commitment_id', args.get('id'))
+                if not isinstance(cid_raw, str) or not cid_raw.strip():
+                    return error_result(
+                        'invalid_arguments',
+                        'update requires commitment_id or id')
+                cid = cid_raw.strip()
+                if cid not in candidate_commitments:
+                    return error_result(
+                        'not_found',
+                        f'unknown editable commitment {cid!r}')
+                updates_present = any(
+                    key in args for key in (
+                        'title', 'timing', 'target_pct', *time_keys))
+                if not updates_present:
+                    return error_result(
+                        'invalid_arguments',
+                        'update requires at least one field to update')
+                record = candidate_commitments[cid]
+                if 'title' in args:
+                    title = args.get('title')
+                    if not isinstance(title, str) or not title.strip():
+                        return error_result(
+                            'invalid_arguments',
+                            'title must be a non-empty string')
+                    record['title'] = title.strip()
+                if 'timing' in args:
+                    timing = args.get('timing')
+                    if timing not in ('fixed', 'flexible'):
+                        return error_result(
+                            'invalid_arguments',
+                            "timing must be 'fixed' or 'flexible'")
+                    record['timing'] = timing
+                if 'target_pct' in args:
+                    record['target_pct'] = self._validate_target_pct(
+                        args.get('target_pct'))
+                if any(key in args for key in time_keys):
+                    interval = _resolve_interval(
+                        self.kernel, args,
+                        default_timezone=self.timezone_name)
+                    assert interval is not None
+                    start_us = int(interval['start_us'])
+                    end_us = int(interval['end_us'])
+                    if end_us <= start_us:
+                        return error_result(
+                            'invalid_window',
+                            'commitment window requires start before end')
+                    if start_us < 0 or end_us > self.kernel.horizon_us:
+                        return error_result(
+                            'out_of_horizon',
+                            'commitment window lies outside the planning '
+                            'horizon')
+                    record['start_utc'] = str(interval['start_utc'])
+                    record['end_utc'] = str(interval['end_utc'])
+                    metadata = dict(record.get('metadata') or {})
+                    metadata['timezone'] = str(
+                        interval.get('timezone') or self.timezone_name)
+                    record['metadata'] = metadata
+                candidate_commitments[cid] = record
+            else:
+                cid_raw = args.get('commitment_id', args.get('id'))
+                if not isinstance(cid_raw, str) or not cid_raw.strip():
+                    return error_result(
+                        'invalid_arguments',
+                        'delete requires commitment_id or id')
+                cid = cid_raw.strip()
+                if cid not in candidate_commitments:
+                    return error_result(
+                        'not_found',
+                        f'unknown editable commitment {cid!r}')
+                del candidate_commitments[cid]
+
+            if action != 'delete':
+                record = candidate_commitments[cid]
+                conflict_eval = self._evaluate_commitment_conflicts(
+                    record, candidate_commitments)
+                if conflict_eval['rejected']:
+                    code = conflict_eval['code']
+                    return error_result(
+                        'conflict',
+                        conflict_eval['message'],
+                        code=code,
+                        conflict_code=code,
+                        conflicts=conflict_eval['conflicts'],
+                        conflict_intervals=conflict_eval.get(
+                            'conflict_intervals', conflict_eval['conflicts']),
+                        conflict=conflict_eval['conflict_details'],
+                        conflict_details=conflict_eval['conflict_details'],
+                        coverage_diagnostic=conflict_eval.get(
+                            'coverage_diagnostic'),
+                        landscape_unchanged=True,
+                    )
+            else:
+                conflict_eval = {
+                    'conflicts': [],
+                    'affected_flexible': [],
+                    'coverage_diagnostic': None,
+                }
+
+            # Build candidate landscape: remove old linked peak (update/delete)
+            # and upsert the single linked peak for active commitments.
+            existing_linked = self._linked_pull_for(cid)
+            removed_linked_pull_id = (
+                existing_linked.pull_id
+                if existing_linked is not None and action == 'delete'
+                else None)
+            new_landscape = self.landscape
+            if action in ('update', 'delete'):
+                new_landscape = replace(
+                    new_landscape,
+                    pulls=tuple(
+                        pull for pull in new_landscape.pulls
+                        if pull.linked_commitment_id != cid
+                        and pull.pull_id != self._linked_pull_id(cid)))
+            if action in ('create', 'update'):
+                record = candidate_commitments[cid]
+                start_us, end_us = self._commitment_spans_us(record)
+                if start_us < 0 or end_us > self.kernel.horizon_us:
+                    return error_result(
+                        'out_of_horizon',
+                        'commitment window lies outside the planning horizon')
+                linked_pull = self._make_linked_pull(
+                    record, start_us=start_us, end_us=end_us)
+                new_landscape = upsert_pull(new_landscape, linked_pull)
+            revision = self._draft_revision + 1
+            self._apply_refreshed_draft(
+                commitments=candidate_commitments,
+                landscape=new_landscape,
+                sleep_draft=self.sleep_draft,
+                revision=revision,
+            )
+        except (ValueError, TypeError, KeyError, ZoneInfoNotFoundError) as exc:
+            return error_result('error', str(exc))
+
+        sleep_state = self._sleep_conflict_state()
+        linked_pull = (None if action == 'delete'
+                       else self._linked_pull_for(cid))
+        response: dict[str, Any] = {
+            'ok': True,
+            'tool': 'modify_commitment',
+            'action': action,
+            'status': {
+                'create': 'created',
+                'update': 'updated',
+                'delete': 'deleted',
+            }[action],
+            'written': True,
+            'applied': True,
+            'draft_revision': self._draft_revision,
+            'revision': self._draft_revision,
+            'snapshot_id': self.snapshot_id,
+            'commitment_id': cid,
+            'linked_commitment_id': None if action == 'delete' else cid,
+            'linked_pull_id': (None if linked_pull is None
+                               else linked_pull.pull_id),
+            'linked_pull': (None if linked_pull is None
+                            else _serialize_pull(linked_pull)),
+            'landscape': _serialize_landscape(self.landscape),
+            'landscape_validated': True,
+            'sleep_draft_validated': True,
+            'conflicts': [],
+            'affected_flexible': conflict_eval.get('affected_flexible', []),
+            'affected_flexible_commitments': conflict_eval.get(
+                'affected_flexible', []),
+            'affected_flexible_windows': conflict_eval.get(
+                'affected_flexible', []),
+            'coverage_diagnostic': conflict_eval.get('coverage_diagnostic'),
+            'partial_coverage': (
+                conflict_eval.get('coverage_diagnostic')
+                if (conflict_eval.get('coverage_diagnostic') or {}).get(
+                    'code') == 'partial_hard_span_overlap' else None),
+            **sleep_state,
+        }
+        if conflict_eval.get('coverage_diagnostic') is not None:
+            response['coverage'] = conflict_eval['coverage_diagnostic']
+            response['partial_overlap_diagnostic'] = conflict_eval[
+                'coverage_diagnostic']
+            response['remaining_open_spans'] = conflict_eval[
+                'coverage_diagnostic'].get('remaining_open_spans', [])
+            response['remaining_open'] = conflict_eval[
+                'coverage_diagnostic'].get('remaining_open_spans', [])
+        if action == 'delete':
+            response['deleted_commitment_id'] = cid
+            response['removed_commitment_id'] = cid
+            response['removed_linked_pull_id'] = removed_linked_pull_id
+            response['removed_pull_id'] = removed_linked_pull_id
+            response['commitment'] = None
+        else:
+            response['commitment'] = self._serialize_commitment(
+                self._commitments[cid])
+        return response
 
     # ------------------------------------------------------------------
     # modify_landscape
@@ -1216,6 +2365,34 @@ class PlannerToolSession:
                 pull_id = f'pull-{candidate_index}'
             if not isinstance(pull_id, str) or not pull_id.strip():
                 raise ValueError('pull_id must be a non-empty string')
+            owned = next(
+                (item for item in self.landscape.pulls
+                 if item.pull_id == pull_id
+                 and item.linked_commitment_id is not None),
+                None)
+            if owned is not None:
+                message = (
+                    f'pull {pull_id!r} is a commitment-linked peak owned by '
+                    f'{owned.linked_commitment_id!r}; edit it through '
+                    'modify_commitment or use an independent pull_id')
+                return {
+                    'ok': False,
+                    'tool': 'modify_landscape',
+                    'action': action,
+                    'status': 'conflict',
+                    'code': 'commitment_linked_peak',
+                    'conflict_code': 'commitment_linked_peak',
+                    'written': False,
+                    'error': message,
+                    'conflict': {
+                        'code': 'commitment_linked_peak',
+                        'message': message,
+                        'pull_id': pull_id,
+                        'linked_commitment_id': owned.linked_commitment_id,
+                    },
+                    'landscape': _serialize_landscape(self.landscape),
+                    'landscape_unchanged': True,
+                }
             coverage = self._duty_coverage(start_us, end_us)
             if coverage is not None \
                     and coverage['code'] == 'outside_personal_waking_domain':
@@ -1274,6 +2451,34 @@ class PlannerToolSession:
             pull_id = args.get('pull_id')
             if not isinstance(pull_id, str) or not pull_id.strip():
                 raise ValueError('remove_pull requires a non-empty pull_id')
+            owned = next(
+                (item for item in self.landscape.pulls
+                 if item.pull_id == pull_id
+                 and item.linked_commitment_id is not None),
+                None)
+            if owned is not None:
+                message = (
+                    f'pull {pull_id!r} is a commitment-linked peak owned by '
+                    f'{owned.linked_commitment_id!r}; delete or update the '
+                    'Commitment through modify_commitment instead')
+                return {
+                    'ok': False,
+                    'tool': 'modify_landscape',
+                    'action': action,
+                    'status': 'conflict',
+                    'code': 'commitment_linked_peak',
+                    'conflict_code': 'commitment_linked_peak',
+                    'written': False,
+                    'error': message,
+                    'conflict': {
+                        'code': 'commitment_linked_peak',
+                        'message': message,
+                        'pull_id': pull_id,
+                        'linked_commitment_id': owned.linked_commitment_id,
+                    },
+                    'landscape': _serialize_landscape(self.landscape),
+                    'landscape_unchanged': True,
+                }
             try:
                 new_landscape = remove_pull(self.landscape, pull_id)
             except ValueError as exc:
@@ -1304,6 +2509,14 @@ class PlannerToolSession:
             new_landscape = reset_landscape(
                 self.landscape, baseline_mode=baseline_mode)
             validate_landscape(new_landscape, self.geometry)
+            preserved_linked = [
+                pull.pull_id for pull in new_landscape.pulls
+                if pull.linked_commitment_id is not None
+            ]
+            removed_independent = [
+                pull.pull_id for pull in before.pulls
+                if pull.linked_commitment_id is None
+            ]
             self.landscape = new_landscape
             return {
                 'ok': True,
@@ -1311,7 +2524,9 @@ class PlannerToolSession:
                 'action': action,
                 'status': 'reset',
                 'written': True,
-                'removed_pull_count': len(before.pulls),
+                'removed_pull_count': len(removed_independent),
+                'removed_independent_pull_ids': removed_independent,
+                'preserved_linked_pull_ids': preserved_linked,
                 'landscape': _serialize_landscape(self.landscape),
                 'landscape_changed': True,
             }
@@ -1380,6 +2595,16 @@ class PlannerToolSession:
                 'start_us/end_us or start/end')
         return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
 
+    @staticmethod
+    def _canonical_sleep_role(role: Any, start: datetime,
+                              end: datetime) -> str:
+        if role in ('nap', 'strategic_nap'):
+            return 'nap'
+        if role in ('main', 'main_sleep'):
+            return 'main'
+        return ('nap' if (end - start).total_seconds() / 3600.0
+                <= 40.0 / 60.0 else 'main')
+
     def _set_sleep_blocks(self, *, blocks: Sequence[Mapping[str, Any]],
                           arguments: Mapping[str, Any], seed_id: str
                           ) -> dict[str, Any]:
@@ -1396,26 +2621,146 @@ class PlannerToolSession:
             start, end = self._block_interval(block, default_timezone)
             if end <= start:
                 raise ValueError(f'blocks[{index}] requires start < end')
+            explicit_id = block.get('block_id')
+            if explicit_id is not None and (
+                    not isinstance(explicit_id, str)
+                    or not explicit_id.strip()):
+                raise ValueError(
+                    f'blocks[{index}].block_id must be a non-empty string')
             converted.append({
                 'start_utc': stamp(start),
                 'end_utc': stamp(end),
-                'role': block.get('role', 'main'),
+                'role': self._canonical_sleep_role(
+                    block.get('role'), start, end),
+                'explicit_block_id': (explicit_id.strip()
+                                      if explicit_id is not None else None),
             })
         converted.sort(key=lambda item: (item['start_utc'], item['end_utc']))
-        pinned_raw = arguments.get(
-            'pinned',
-            arguments.get('pinned_block_indices',
-                          arguments.get('pinned_indices')))
-        if pinned_raw is None and self.sleep_draft is not None \
-                and len(self.sleep_draft.blocks) == len(converted):
-            pinned = self.sleep_draft.pinned_block_indices
-        elif pinned_raw is None:
-            pinned = ()
-        else:
-            if not isinstance(pinned_raw, Sequence) \
-                    or isinstance(pinned_raw, (str, bytes)):
+        old_seed = self.sleep_draft
+        old_blocks = list(old_seed.blocks) if old_seed is not None else []
+        used_ids: set[str] = set()
+        for item in converted:
+            if item['explicit_block_id'] is not None:
+                if item['explicit_block_id'] in used_ids:
+                    raise ValueError(
+                        f"duplicate block_id {item['explicit_block_id']!r}")
+                used_ids.add(item['explicit_block_id'])
+        matched_old: dict[int, int] = {}
+        old_matched: set[int] = set()
+        # Explicit IDs first, then exact stable (start, end, role) identity.
+        for new_index, item in enumerate(converted):
+            explicit = item['explicit_block_id']
+            if explicit is None:
+                continue
+            for old_index, old_block in enumerate(old_blocks):
+                if old_block.block_id == explicit:
+                    matched_old[new_index] = old_index
+                    old_matched.add(old_index)
+                    break
+        for new_index, item in enumerate(converted):
+            if item['explicit_block_id'] is not None:
+                item['block_id'] = item['explicit_block_id']
+                continue
+            found: int | None = None
+            for old_index, old_block in enumerate(old_blocks):
+                if old_index in old_matched:
+                    continue
+                if (old_block.start_utc == item['start_utc']
+                        and old_block.end_utc == item['end_utc']
+                        and old_block.role == item['role']):
+                    found = old_index
+                    break
+            if found is not None and old_blocks[found].block_id is not None:
+                item['block_id'] = old_blocks[found].block_id
+                matched_old[new_index] = found
+                old_matched.add(found)
+            else:
+                item['block_id'] = self._new_block_id(used_ids)
+                if found is not None:
+                    matched_old[new_index] = found
+                    old_matched.add(found)
+        # For explicit ids, record any same-identity old match for pin carry.
+        for new_index, item in enumerate(converted):
+            if new_index in matched_old:
+                continue
+            for old_index, old_block in enumerate(old_blocks):
+                if old_index in old_matched:
+                    continue
+                if (old_block.start_utc == item['start_utc']
+                        and old_block.end_utc == item['end_utc']
+                        and old_block.role == item['role']):
+                    matched_old[new_index] = old_index
+                    old_matched.add(old_index)
+                    break
+
+        pinned_indices_raw: Any = None
+        for key in ('pinned', 'pinned_block_indices', 'pinned_indices'):
+            if key in arguments and arguments.get(key) is not None:
+                pinned_indices_raw = arguments[key]
+                break
+        pinned_ids_raw: Any = None
+        for key in ('pinned_block_ids', 'pinned_ids'):
+            if key in arguments and arguments.get(key) is not None:
+                pinned_ids_raw = arguments[key]
+                break
+        pinned_index_set: set[int] = set()
+        if pinned_indices_raw is not None:
+            if not isinstance(pinned_indices_raw, Sequence) \
+                    or isinstance(pinned_indices_raw, (str, bytes)):
                 raise ValueError('pinned must be a list of block indices')
-            pinned = tuple(int(index) for index in pinned_raw)
+            block_id_to_new_index = {
+                item['block_id']: index
+                for index, item in enumerate(converted)
+            }
+            for value in pinned_indices_raw:
+                if isinstance(value, str):
+                    if value not in block_id_to_new_index:
+                        raise ValueError(
+                            f'unknown pinned block_id {value!r}')
+                    pinned_index_set.add(block_id_to_new_index[value])
+                    continue
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise ValueError(
+                        'pinned block indices must be integers')
+                if value < 0 or value >= len(converted):
+                    raise ValueError(
+                        f'pinned block index {value} is outside block range')
+                pinned_index_set.add(value)
+        if pinned_ids_raw is not None:
+            if not isinstance(pinned_ids_raw, Sequence) \
+                    or isinstance(pinned_ids_raw, (str, bytes)):
+                raise ValueError(
+                    'pinned_block_ids must be a list of block ids')
+            block_id_to_new_index = {
+                item['block_id']: index
+                for index, item in enumerate(converted)
+            }
+            for value in pinned_ids_raw:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(
+                        'pinned_block_ids entries must be non-empty strings')
+                if value not in block_id_to_new_index:
+                    raise ValueError(
+                        f'unknown pinned block_id {value!r}')
+                pinned_index_set.add(block_id_to_new_index[value])
+        if pinned_indices_raw is None and pinned_ids_raw is None \
+                and old_seed is not None:
+            old_pinned_ids = set(old_seed.pinned_block_ids)
+            for old_index in old_seed.pinned_block_indices:
+                old_block = old_seed.blocks[old_index]
+                for new_index, item in enumerate(converted):
+                    old_match = matched_old.get(new_index)
+                    if old_match == old_index or (
+                            old_block.block_id is not None
+                            and item['block_id'] == old_block.block_id) or (
+                            old_block.block_id is not None
+                            and old_block.block_id in old_pinned_ids
+                            and (item['start_utc'] == old_block.start_utc
+                                 and item['end_utc'] == old_block.end_utc
+                                 and item['role'] == old_block.role)):
+                        pinned_index_set.add(new_index)
+                        break
+        pinned = tuple(sorted(pinned_index_set))
         authority_block = arguments.get('authority')
         if authority_block is not None and not isinstance(
                 authority_block, Mapping):
@@ -1445,12 +2790,17 @@ class PlannerToolSession:
             'min_continuous_main_minutes',
             (self.sleep_draft.min_continuous_main_minutes
              if self.sleep_draft is not None else None))
+        parsed_blocks = warm_blocks_from_dicts(converted)
+        pinned_ids = tuple(
+            parsed_blocks[index].block_id for index in pinned
+            if parsed_blocks[index].block_id is not None)
         seed = WarmStartSeed(
             seed_id=str(arguments.get('seed_id') or seed_id),
             source=source,
             snapshot_id=self.snapshot_id,
-            blocks=warm_blocks_from_dicts(converted),
-            pinned_block_indices=tuple(sorted(set(pinned))),
+            blocks=parsed_blocks,
+            pinned_block_indices=pinned,
+            pinned_block_ids=pinned_ids,
             allow_shift=authority_flag('allow_shift', True),
             allow_resize=authority_flag('allow_resize', True),
             allow_split=authority_flag('allow_split', False),
@@ -1460,8 +2810,11 @@ class PlannerToolSession:
         )
         before_landscape = self.landscape
         self.sleep_draft = seed
+        self.last_search_result = None
         if self.landscape != before_landscape:  # pragma: no cover - invariant
             raise RuntimeError('modify_sleep must never modify the landscape')
+        sleep_state = self._sleep_conflict_state()
+        serialized_seed = _serialize_seed(seed)
         return {
             'ok': True,
             'tool': 'modify_sleep',
@@ -1469,11 +2822,15 @@ class PlannerToolSession:
             'optimization_seed_only': True,
             'landscape_modified': False,
             'landscape_unchanged': True,
-            'seed': _serialize_seed(seed),
-            'blocks': _serialize_seed(seed)['blocks'],
+            'draft_revision': self._draft_revision,
+            'snapshot_id': self.snapshot_id,
+            'seed': serialized_seed,
+            'blocks': serialized_seed['blocks'],
             'pinned_block_indices': list(seed.pinned_block_indices),
+            'pinned_block_ids': list(seed.pinned_block_ids),
             'authority': dict(seed.authority),
             'landscape': _serialize_landscape(self.landscape),
+            **sleep_state,
         }
 
     def modify_sleep(self, arguments: Mapping[str, Any] | None = None,
@@ -1535,7 +2892,8 @@ class PlannerToolSession:
     @staticmethod
     def _candidate_seed(kernel: FastKernel, blocks: Sequence[Mapping[str, Any]],
                         *, seed_id: str, snapshot_id: str,
-                        pinned_block_indices: Sequence[int] = ()
+                        pinned_block_indices: Sequence[int] = (),
+                        pinned_block_ids: Sequence[str] = ()
                         ) -> WarmStartSeed:
         return WarmStartSeed(
             seed_id=seed_id,
@@ -1543,6 +2901,193 @@ class PlannerToolSession:
             snapshot_id=snapshot_id,
             blocks=warm_blocks_from_dicts([dict(block) for block in blocks]),
             pinned_block_indices=tuple(pinned_block_indices),
+            pinned_block_ids=tuple(pinned_block_ids),
+            allow_shift=True,
+            allow_resize=True,
+            allow_split=False,
+            allow_delete=False,
+            allow_role_change=False,
+        )
+
+    def _pinned_descriptors(
+        self, seed: WarmStartSeed | None
+    ) -> list[dict[str, Any]]:
+        if seed is None:
+            return []
+        pinned_indices = set(seed.pinned_block_indices)
+        pinned_ids = set(seed.pinned_block_ids)
+        descriptors: list[dict[str, Any]] = []
+        for index, block in enumerate(seed.blocks):
+            is_pinned = (index in pinned_indices
+                         or (block.block_id is not None
+                             and block.block_id in pinned_ids))
+            if not is_pinned:
+                continue
+            start_us = _relative_us(dt(block.start_utc), self.kernel.t0)
+            end_us = _relative_us(dt(block.end_utc), self.kernel.t0)
+            descriptors.append({
+                'block_id': block.block_id,
+                'start_utc': block.start_utc,
+                'end_utc': block.end_utc,
+                'start_us': start_us,
+                'end_us': end_us,
+                'role': block.role,
+            })
+        return descriptors
+
+    def _candidate_block_identities(
+        self, candidate: EventCandidate
+    ) -> list[dict[str, Any]]:
+        identities: list[dict[str, Any]] = []
+        for raw in candidate.blocks:
+            start = dt(raw['start_utc'])
+            end = dt(raw['end_utc'])
+            start_us = _relative_us(start, self.kernel.t0)
+            end_us = _relative_us(end, self.kernel.t0)
+            identities.append({
+                'block_id': raw.get('block_id'),
+                'start_utc': stamp(start),
+                'end_utc': stamp(end),
+                'start_us': start_us,
+                'end_us': end_us,
+                'role': self._canonical_sleep_role(
+                    raw.get('role'), start, end),
+            })
+        identities.sort(key=lambda item: (item['start_us'], item['end_us']))
+        return identities
+
+    def _candidate_preserves_pinned(
+        self, candidate: EventCandidate,
+        pinned_descriptors: Sequence[Mapping[str, Any]],
+    ) -> bool:
+        if not pinned_descriptors:
+            return True
+        identities = self._candidate_block_identities(candidate)
+        for pinned in pinned_descriptors:
+            if not any(
+                    identity['start_us'] == pinned['start_us']
+                    and identity['end_us'] == pinned['end_us']
+                    and identity['role'] == pinned['role']
+                    for identity in identities):
+                return False
+        return True
+
+    def _candidate_pinned_indices(
+        self, candidate: EventCandidate,
+        pinned_descriptors: Sequence[Mapping[str, Any]],
+    ) -> tuple[int, ...] | None:
+        if not pinned_descriptors:
+            return ()
+        plan = tuple(sorted(candidate.plan))
+        identities = self._candidate_block_identities(candidate)
+        used: set[int] = set()
+        indices: list[int] = []
+        for pinned in pinned_descriptors:
+            match_index = None
+            for index, identity in enumerate(identities):
+                if index in used:
+                    continue
+                if (identity['start_us'] == pinned['start_us']
+                        and identity['end_us'] == pinned['end_us']
+                        and identity['role'] == pinned['role']):
+                    match_index = index
+                    break
+            if match_index is None:
+                return None
+            if plan[match_index] != (pinned['start_us'], pinned['end_us']):
+                # Map by interval in the canonical sorted plan instead.
+                for plan_index, span in enumerate(plan):
+                    if plan_index in used:
+                        continue
+                    if span == (pinned['start_us'], pinned['end_us']):
+                        match_index = plan_index
+                        break
+            used.add(match_index)
+            indices.append(match_index)
+        return tuple(sorted(indices))
+
+    def _seed_from_candidate(
+        self,
+        candidate: EventCandidate,
+        *,
+        seed_id: str,
+        previous_seed: WarmStartSeed | None,
+        pinned_descriptors: Sequence[Mapping[str, Any]],
+    ) -> WarmStartSeed:
+        entries = self._candidate_block_identities(candidate)
+        old_blocks = list(previous_seed.blocks) if previous_seed is not None else []
+        old_matched: set[int] = set()
+        new_block_ids: list[str | None] = [None] * len(entries)
+        # 1. Pinned blocks keep their exact stable block_id.
+        for pinned in pinned_descriptors:
+            pinned_id = pinned.get('block_id')
+            if pinned_id is None:
+                continue
+            for index, entry in enumerate(entries):
+                if new_block_ids[index] is not None:
+                    continue
+                if (entry['start_us'] == pinned['start_us']
+                        and entry['end_us'] == pinned['end_us']
+                        and entry['role'] == pinned['role']):
+                    new_block_ids[index] = str(pinned_id)
+                    break
+        # 2. Preserve other unchanged block identities.
+        for index, entry in enumerate(entries):
+            if new_block_ids[index] is not None:
+                continue
+            for old_index, old_block in enumerate(old_blocks):
+                if old_index in old_matched:
+                    continue
+                if (old_block.start_utc == entry['start_utc']
+                        and old_block.end_utc == entry['end_utc']
+                        and old_block.role == entry['role']
+                        and old_block.block_id is not None):
+                    new_block_ids[index] = old_block.block_id
+                    old_matched.add(old_index)
+                    break
+        # 3. Same-topology polish keeps logical block IDs positionally.
+        if previous_seed is not None and len(old_blocks) == len(entries):
+            for index, entry in enumerate(entries):
+                if new_block_ids[index] is not None:
+                    continue
+                old_block = old_blocks[index]
+                if old_block.block_id is not None \
+                        and old_block.block_id not in new_block_ids:
+                    new_block_ids[index] = old_block.block_id
+        used_ids = {
+            block_id for block_id in new_block_ids
+            if block_id is not None
+        }
+        for index in range(len(entries)):
+            if new_block_ids[index] is None:
+                new_block_ids[index] = self._new_block_id(used_ids)
+        blocks: list[dict[str, Any]] = []
+        for index, entry in enumerate(entries):
+            blocks.append({
+                'block_id': new_block_ids[index],
+                'start_utc': entry['start_utc'],
+                'end_utc': entry['end_utc'],
+                'role': entry['role'],
+            })
+        pinned_indices: list[int] = []
+        pinned_ids: list[str] = []
+        for pinned in pinned_descriptors:
+            for index, entry in enumerate(entries):
+                if (entry['start_us'] == pinned['start_us']
+                        and entry['end_us'] == pinned['end_us']
+                        and entry['role'] == pinned['role']):
+                    if index not in pinned_indices:
+                        pinned_indices.append(index)
+                        pinned_ids.append(str(new_block_ids[index]))
+                    break
+        return WarmStartSeed(
+            seed_id=seed_id,
+            source='model_draft',
+            snapshot_id=self.snapshot_id,
+            blocks=warm_blocks_from_dicts(blocks),
+            pinned_block_indices=tuple(sorted(pinned_indices)),
+            pinned_block_ids=tuple(
+                str(new_block_ids[index]) for index in sorted(pinned_indices)),
             allow_shift=True,
             allow_resize=True,
             allow_split=False,
@@ -1577,7 +3122,48 @@ class PlannerToolSession:
                 refine_evaluations, int) or refine_evaluations < 1:
             raise ValueError('refine_evaluations must be a positive integer')
 
+        sleep_state_before = self._sleep_conflict_state()
+        if sleep_state_before['pinned_sleep_conflict'] is not None:
+            conflict = sleep_state_before['pinned_sleep_conflict']
+            return {
+                'ok': False,
+                'tool': 'search',
+                'status': 'pinned_sleep_conflict',
+                'code': 'pinned_sleep_conflict',
+                'conflict_code': 'pinned_sleep_conflict',
+                'error': (
+                    'search refused: a fixed Commitment conflicts with a '
+                    'Pinned Sleep Block; pinned blocks are never silently '
+                    'moved, shrunk or dropped'),
+                'blocked': True,
+                'main': None,
+                'recommendation': None,
+                'alternatives': [],
+                'deduplicated_alternatives': [],
+                'lifestyle_picks': {
+                    'more_daytime': None,
+                    'less_fatigue': None,
+                    'reserve_first': None,
+                },
+                'policy_picks': {
+                    'balanced': None, 'more_daytime': None,
+                    'less_fatigue': None, 'reserve_first': None,
+                },
+                'pinned_sleep_conflict': conflict,
+                'conflicts': sleep_state_before['sleep_conflicts'],
+                'sleep_conflicts': sleep_state_before['sleep_conflicts'],
+                'draft_revision': self._draft_revision,
+                'snapshot_id': self.snapshot_id,
+                'sleep_status': sleep_state_before['sleep_status'],
+                'needs_repair': sleep_state_before['needs_repair'],
+                'sleep_needs_repair': sleep_state_before['needs_repair'],
+                'sleep_draft': (None if self.sleep_draft is None
+                                else _serialize_seed(self.sleep_draft)),
+                'landscape': _serialize_landscape(self.landscape),
+            }
+
         seed = self.sleep_draft
+        pinned_descriptors = self._pinned_descriptors(seed)
         use_warm = seed is not None and not cold_start
         mode = 'warm' if use_warm else 'cold'
         polish_info: dict[str, Any] | None = None
@@ -1596,8 +3182,38 @@ class PlannerToolSession:
                 clip_to_spontaneous=True,
                 max_proposals_per_parent=int(max_proposals),
             )
+            cold_initial_blocks: list[list[dict[str, Any]]] = []
+            if pinned_descriptors:
+                pinned_seed_blocks = [
+                    {
+                        'id': str(descriptor.get('block_id')
+                                  or f'sleep-pin-{index + 1}'),
+                        'block_id': descriptor.get('block_id'),
+                        'start_utc': descriptor['start_utc'],
+                        'end_utc': descriptor['end_utc'],
+                        'role': descriptor['role'],
+                        'timezone': self.timezone_name,
+                    }
+                    for index, descriptor in enumerate(pinned_descriptors)
+                ]
+                cold_initial_blocks.append(pinned_seed_blocks)
+                if seed is not None and len(seed.blocks) > len(
+                        pinned_descriptors):
+                    cold_initial_blocks.append([
+                        {
+                            'id': block.block_id or f'sleep-seed-{index + 1}',
+                            'block_id': block.block_id,
+                            'start_utc': block.start_utc,
+                            'end_utc': block.end_utc,
+                            'role': block.role,
+                            'timezone': self.timezone_name,
+                        }
+                        for index, block in enumerate(seed.blocks)
+                    ])
             result = run_event_search(
-                self.kernel, config=config, landscape=landscape)
+                self.kernel, config=config,
+                initial_blocks=cold_initial_blocks,
+                landscape=landscape)
 
         candidates_by_plan: dict[tuple[tuple[int, int], ...], EventCandidate] = {
             candidate.plan: candidate for candidate in result.valid_pool
@@ -1612,16 +3228,10 @@ class PlannerToolSession:
                 fresh, landscape, self.geometry)
             return float(intent[0])
 
-        if use_warm and seed is not None and seed.pinned_block_indices:
-            seed_plan = tuple(sorted(
-                (
-                    _relative_us(dt(block.start_utc), self.kernel.t0),
-                    _relative_us(dt(block.end_utc), self.kernel.t0),
-                )
-                for block in seed.blocks))
+        if pinned_descriptors:
             for plan in list(candidates_by_plan):
-                if any(index >= len(plan) or plan[index] != seed_plan[index]
-                       for index in seed.pinned_block_indices):
+                if not self._candidate_preserves_pinned(
+                        candidates_by_plan[plan], pinned_descriptors):
                     del candidates_by_plan[plan]
 
         if use_warm and candidates_by_plan:
@@ -1631,12 +3241,14 @@ class PlannerToolSession:
             polished_seed = _pick_balanced(
                 _frontier_items(pool_list, intent_vector), intent_vector)
             if polished_seed is not None:
+                mapped_pins = self._candidate_pinned_indices(
+                    polished_seed, pinned_descriptors)
                 refine = continuous_cooperative_refine(
                     self.kernel, polished_seed.plan, landscape=landscape,
                     config=CooperativeRefinementConfig(
                         max_evaluations=int(refine_evaluations)),
-                    pinned_block_indices=(
-                        seed.pinned_block_indices if seed is not None else ()),
+                    pinned_block_indices=(mapped_pins
+                                          if mapped_pins is not None else ()),
                 )
                 polish_info = {
                     'status': refine.status,
@@ -1647,6 +3259,8 @@ class PlannerToolSession:
                     'initial_plan': [list(span) for span in refine.initial_plan],
                     'best_plan': (None if refine.best_plan is None
                                   else [list(span) for span in refine.best_plan]),
+                    'pinned_block_indices': (
+                        list(mapped_pins) if mapped_pins is not None else None),
                 }
                 if (refine.best_plan is not None
                         and refine.best_blocks is not None
@@ -1667,7 +3281,9 @@ class PlannerToolSession:
                             source='continuous_polish',
                             intent_waking_hours=float(intent[0]),
                         )
-                        candidates_by_plan[polished.plan] = polished
+                        if self._candidate_preserves_pinned(
+                                polished, pinned_descriptors):
+                            candidates_by_plan[polished.plan] = polished
 
         candidates = sorted(candidates_by_plan.values(),
                             key=lambda candidate: candidate.plan)
@@ -1741,19 +3357,23 @@ class PlannerToolSession:
         # The current arrangement for the next turn becomes the returned main
         # plan (so a following default search warm-starts from it).
         if main_candidate is not None:
-            preserved_pins: tuple[int, ...] = ()
-            if seed is not None and len(seed.blocks) == len(main_candidate.plan):
-                preserved_pins = seed.pinned_block_indices
             try:
-                self.sleep_draft = self._candidate_seed(
-                    self.kernel, main_candidate.blocks,
+                self.sleep_draft = self._seed_from_candidate(
+                    main_candidate,
                     seed_id=f'search-result-{self._turn + 1}',
-                    snapshot_id=self.snapshot_id,
-                    pinned_block_indices=preserved_pins)
+                    previous_seed=seed,
+                    pinned_descriptors=pinned_descriptors)
             except ValueError:
                 pass
         self.last_search_result = result
         self._turn += 1
+        sleep_state = self._sleep_conflict_state()
+        preserved_pinned_ids = (
+            list(self.sleep_draft.pinned_block_ids)
+            if self.sleep_draft is not None else [])
+        preserved_pinned_indices = (
+            list(self.sleep_draft.pinned_block_indices)
+            if self.sleep_draft is not None else [])
         return {
             'ok': True,
             'tool': 'search',
@@ -1761,6 +3381,8 @@ class PlannerToolSession:
             'warm_started': mode == 'warm',
             'cold_start': mode == 'cold',
             'cold_start_requested': bool(cold_start),
+            'draft_revision': self._draft_revision,
+            'snapshot_id': self.snapshot_id,
             'main': main_payload,
             'recommendation': main_payload,
             'alternatives': alternatives,
@@ -1793,6 +3415,20 @@ class PlannerToolSession:
             'polish': polish_info,
             'sleep_draft': (None if self.sleep_draft is None
                             else _serialize_seed(self.sleep_draft)),
+            'pinned_block_ids': preserved_pinned_ids,
+            'pinned_block_indices': preserved_pinned_indices,
+            'pinned_blocks_preserved': bool(
+                len(preserved_pinned_ids) == len(pinned_descriptors)),
+            'conflicts': sleep_state['sleep_conflicts'],
+            'sleep_conflicts': sleep_state['sleep_conflicts'],
+            'conflicting_sleep_blocks': sleep_state[
+                'conflicting_sleep_blocks'],
+            'conflict_count': sleep_state['conflict_count'],
+            'hard_conflicts': sleep_state['sleep_conflicts'],
+            'resolved_sleep_conflicts': (
+                len(sleep_state_before['sleep_conflicts'])
+                - len(sleep_state['sleep_conflicts'])),
+            **sleep_state,
         }
 
 
@@ -1834,6 +3470,12 @@ def inspect_landscape(session: PlannerToolSession,
     return session.inspect_landscape(arguments, **kwargs)
 
 
+def modify_commitment(session: PlannerToolSession,
+                      arguments: Mapping[str, Any] | None = None,
+                      **kwargs: Any) -> dict[str, Any]:
+    return session.modify_commitment(arguments, **kwargs)
+
+
 def modify_landscape(session: PlannerToolSession,
                      arguments: Mapping[str, Any] | None = None,
                      **kwargs: Any) -> dict[str, Any]:
@@ -1854,6 +3496,7 @@ def search(session: PlannerToolSession,
 
 tool_observe = observe
 tool_inspect_landscape = inspect_landscape
+tool_modify_commitment = modify_commitment
 tool_modify_landscape = modify_landscape
 tool_modify_sleep = modify_sleep
 tool_search = search

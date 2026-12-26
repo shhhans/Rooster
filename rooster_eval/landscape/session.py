@@ -119,6 +119,14 @@ def create_landscape_session(scenario: Scenario,
     base = _base_session(scenario, augmentation)
     session = PlannerToolSession.__new__(PlannerToolSession)
     session.timeline_snapshot = deepcopy(base.timeline_snapshot)
+    session._base_snapshot = deepcopy(base._base_snapshot)
+    session._effective_snapshot = deepcopy(base._effective_snapshot)
+    session._physiology_config = base._physiology_config
+    session._enable_sleep_inertia = base._enable_sleep_inertia
+    session._base_snapshot_id = base._base_snapshot_id
+    session._draft_revision = base._draft_revision
+    session._block_id_counter = base._block_id_counter
+    session._commitments = deepcopy(base._commitments)
     session.kernel = base.kernel
     session.reference_time_utc = base.reference_time_utc
     session.horizon_hours = base.horizon_hours
