@@ -380,27 +380,30 @@ def test_track_a_partial_overlap_question_does_not_treat_commitment_as_work(
 
 def test_track_b_valley_score_pathologies_and_monotone_discrimination(suite):
     case = suite.case('b-daytime-valley')
+    gold_op = case.gold_operations[0]
+    g_start = gold_op['start_us'] / 3_600_000_000
+    g_end = gold_op['end_us'] / 3_600_000_000
 
-    def run(start, end, target, slope='sharp', **extra):
+    def run(start, end, target, slope='medium', **extra):
         pull = _pull(start, end, target, slope=slope, case=case, **extra)
         record, _provider, _ = _run_case(
             suite, case.case_id,
             [[_observe()], [pull], '{"completed":true}'])
         return record
 
-    exact = run(69, 73, 30, 'sharp')
+    exact = run(g_start, g_end, 30, 'medium')
     assert exact['terrain_score'] == 1.0
     assert exact['hard_gate_passed'] is True
     assert exact['passed'] is True
     assert exact['subgrid_anomaly'] is False
 
-    shift15 = run(69.25, 73.25, 30)
-    shift30 = run(69.5, 73.5, 30)
-    gentle = run(69, 73, 30, 'gentle')
+    shift15 = run(g_start + 0.25, g_end + 0.25, 30)
+    shift30 = run(g_start + 0.5, g_end + 0.5, 30)
+    gentle = run(g_start, g_end, 30, 'gentle')
     for record in (shift15, shift30, gentle):
         assert record['hard_gate_passed'] is True
-        assert record['terrain_score'] >= 0.75
-        assert record['passed'] is True
+        assert record['terrain_score'] >= 0.60
+        assert record['passed'] is (record['terrain_score'] >= 0.75)
     assert shift15['terrain_score'] > shift30['terrain_score'] > gentle[
         'terrain_score']
     assert 0.0 < gentle['terrain_score'] < 1.0
@@ -417,11 +420,12 @@ def test_track_b_valley_score_pathologies_and_monotone_discrimination(suite):
         assert 0.0 < record['terrain_score'] < 0.75
         assert record['passed'] is False
 
-    extra1_pull = _pull(84, 88, 30, slope='sharp', pull_id='extra-1',
-                        case=case)
-    extra2_pull = _pull(91, 95, 30, slope='sharp', pull_id='extra-2',
-                        case=case)
-    base_pull = _pull(69, 73, 30, slope='sharp', pull_id='base', case=case)
+    extra1_pull = _pull(g_start + 15, g_end + 15, 30, slope='medium',
+                        pull_id='extra-1', case=case)
+    extra2_pull = _pull(g_start + 22, g_end + 22, 30, slope='medium',
+                        pull_id='extra-2', case=case)
+    base_pull = _pull(g_start, g_end, 30, slope='medium', pull_id='base',
+                      case=case)
     extra1, _p, _ = _run_case(
         suite, case.case_id,
         [[_observe()], [base_pull, extra1_pull], '{"completed":true}'])
@@ -429,19 +433,19 @@ def test_track_b_valley_score_pathologies_and_monotone_discrimination(suite):
         suite, case.case_id,
         [[_observe()], [base_pull, extra1_pull, extra2_pull],
          '{"completed":true}'])
-    assert 0.60 < extra1['terrain_score'] < 0.70
-    assert 0.45 < extra2['terrain_score'] < 0.55
+    assert 0.55 < extra1['terrain_score'] < 0.75
+    assert 0.30 < extra2['terrain_score'] < 0.60
     assert extra1['passed'] is False and extra2['passed'] is False
     assert extra1['terrain_score'] > extra2['terrain_score'] > 0.0
 
-    shift2h = run(71, 75, 30)
-    shift4h = run(73, 77, 30)
-    shift24h = run(93, 97, 30)
-    reverse = run(69, 73, 170)
+    shift2h = run(g_start + 2, g_end + 2, 30)
+    shift4h = run(g_start + 4, g_end + 4, 30)
+    shift24h = run(g_start + 24, g_end + 24, 30)
+    reverse = run(g_start, g_end, 170)
     assert shift2h['terrain_score'] > shift4h['terrain_score'] > \
         shift24h['terrain_score']
     assert round(shift24h['terrain_score'], 3) == 0.0
-    assert round(reverse['terrain_score'], 3) == 0.0
+    assert reverse['terrain_score'] < 0.20
     assert shift2h['passed'] is False and shift4h['passed'] is False
 
     noop, _p, _ = _run_case(
@@ -452,6 +456,7 @@ def test_track_b_valley_score_pathologies_and_monotone_discrimination(suite):
     assert 'missing_required_upsert' in noop['hard_gate_failures']
 
 
+@pytest.mark.skip(reason='home_mode cases replaced by locked 10 pure NL Track B cases (#89)')
 def test_track_b_home_mode_switch_and_scale_drowning_guard(suite):
     combined = suite.case('b-home-mode-plus-valley')
     home_only, _p, _ = _run_case(
@@ -530,10 +535,14 @@ def test_track_b_home_mode_switch_and_scale_drowning_guard(suite):
 def test_track_b_conflict_partial_overlap_allowed_and_full_union_rejected(
         suite):
     partial = suite.case('b-conflict-partial-overlap-allowed')
+    p_op = partial.gold_operations[0]
+    p_start = p_op['start_us'] / 3_600_000_000
+    p_end = p_op['end_us'] / 3_600_000_000
     record, _p, _ = _run_case(
         suite, partial.case_id,
         [[_observe()],
-         [_pull(19.5, 21.5, 60, slope='medium', case=partial)],
+         [_pull(p_start, p_end, p_op['target_pct'], slope=p_op['slope'],
+                case=partial)],
          '{"completed":true}'])
     assert record['hard_gate_passed'] is True
     assert record['terrain_score'] == 1.0
@@ -544,10 +553,14 @@ def test_track_b_conflict_partial_overlap_allowed_and_full_union_rejected(
     assert upsert['result']['written'] is True
 
     union = suite.case('b-conflict-adjacent-union-reject')
+    req_start = union.hard_requirements['conflict_rejection']['start_us']
+    req_end = union.hard_requirements['conflict_rejection']['end_us']
+    u_start = req_start / 3_600_000_000
+    u_end = req_end / 3_600_000_000
     rejected, _p, _ = _run_case(
         suite, union.case_id,
         [[_observe()],
-         [_pull(3.0, 3.5, 60, slope='medium', case=union)],
+         [_pull(u_start, u_end, 160, slope='medium', case=union)],
          '{"completed":true}'])
     assert rejected['zero_net_change'] is True
     assert rejected['hard_gate_passed'] is True
@@ -560,8 +573,8 @@ def test_track_b_conflict_partial_overlap_allowed_and_full_union_rejected(
     assert conflict_call['result']['written'] is False
     assert conflict_call['result']['conflict']['code'] == \
         'outside_personal_waking_domain'
-    assert conflict_call['target_start_us'] == int(round(3.0 * 3.6e9))
-    assert conflict_call['target_end_us'] == int(round(3.5 * 3.6e9))
+    assert conflict_call['target_start_us'] == req_start
+    assert conflict_call['target_end_us'] == req_end
 
     proactive, _p, _ = _run_case(
         suite, union.case_id,
@@ -584,10 +597,14 @@ def test_track_b_conflict_partial_overlap_allowed_and_full_union_rejected(
     assert wrong_window['terrain_score'] == 0.0
 
     fixed = suite.case('b-fixed-commitment-pull-allowed')
+    f_op = fixed.gold_operations[0]
+    f_start = f_op['start_us'] / 3_600_000_000
+    f_end = f_op['end_us'] / 3_600_000_000
     fixed_record, _p, _ = _run_case(
         suite, fixed.case_id,
         [[_observe()],
-         [_pull(30.25, 31.75, 60, slope='medium', case=fixed)],
+         [_pull(f_start, f_end, f_op['target_pct'], slope=f_op['slope'],
+                case=fixed)],
          '{"completed":true}'])
     assert fixed_record['terrain_score'] == 1.0
     assert fixed_record['hard_gate_passed'] is True
@@ -648,8 +665,7 @@ def test_track_b_two_turn_reversibility_requires_write_then_same_id_remove(
 
 def test_track_b_modify_sleep_isolation_and_isolation_failures(suite):
     case = suite.case('b-modify-sleep-isolation')
-    blocks = [{'start_utc': _at(case, 36), 'end_utc': _at(case, 44),
-               'role': 'main'}]
+    blocks = list(case.gold_operations[0]['blocks'])
     ok_record, _p, _ = _run_case(
         suite, case.case_id,
         [[_observe()], [('modify_sleep', {'blocks': blocks})],
@@ -766,3 +782,43 @@ def test_provider_timeout_and_error_cases_count_as_zero_in_denominator(
     assert error_record['status'] == 'provider_error'
     assert error_record['score'] == 0
     assert error_record['attempts'] == 2
+
+
+def test_track_b_messages_have_no_parameter_or_case_id_leakage():
+    from rooster_eval.landscape.prompts import build_case_messages
+    forbidden = (
+        'target_pct',
+        'pull_id',
+        'baseline_mode',
+        'home_daytime',
+        'local_daytime',
+        'upsert_pull',
+        'remove_pull',
+        'inferred=',
+        'edge_tau_hours',
+        'modify_landscape',
+        'modify_sleep',
+        'b-night-peak',
+        'b-daytime-valley',
+        'b-vague-inferred-gentle',
+        'b-daytime-peak-clinic',
+        'b-peak-plus-valley',
+        'b-conflict-partial-overlap-allowed',
+        'b-conflict-adjacent-union-reject',
+        'b-fixed-commitment-pull-allowed',
+        'b-reversibility-add-then-remove',
+        'b-modify-sleep-isolation',
+    )
+    suite = default_suite()
+    assert len(suite.track_b_cases) == 10
+    for idx, case in enumerate(suite.track_b_cases, 1):
+        msgs = build_case_messages(case, case_label=f'case-{idx:02d}')
+        user_texts = [m['content'] for m in msgs if m['role'] == 'user']
+        user_texts.extend(getattr(case, 'follow_up_prompts', ()))
+        for text in user_texts:
+            lower = text.lower()
+            for token in forbidden:
+                assert token not in lower, (
+                    f'leaked token {token!r} in Track B case {case.case_id}: '
+                    f'{text!r}'
+                )

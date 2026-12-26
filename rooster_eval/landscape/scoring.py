@@ -337,6 +337,23 @@ def score_track_b_case(case, *, landscape, sleep_draft, geometry,
             for pull in landscape.pulls)
         if not (trace_tau_ok and final_tau_ok):
             hard_failures.append('required_tau_hours_mismatch')
+    min_tau = requirements.get('require_min_tau_hours')
+    if min_tau is not None:
+        min_tau = float(min_tau)
+        trace_min_tau_ok = any(
+            isinstance((call.get('result') or {}).get('pull'), dict)
+            and (call.get('result') or {})['pull'].get('inferred') is True
+            and isinstance((call.get('result') or {}).get('pull').get('tau_hours'),
+                           (int, float))
+            and float((call.get('result') or {})['pull']['tau_hours'])
+            >= min_tau - 1e-9
+            for call in upserts)
+        final_min_tau_ok = any(
+            pull.inferred is True
+            and pull.tau_us / float(US_PER_HOUR) >= min_tau - 1e-9
+            for pull in landscape.pulls)
+        if not (trace_min_tau_ok and final_min_tau_ok):
+            hard_failures.append('required_min_tau_hours_not_met')
 
     if requirements.get('require_no_landscape_write') and _landscape_writes(tool_trace):
         hard_failures.append('unexpected_landscape_write')
@@ -367,21 +384,26 @@ def score_track_b_case(case, *, landscape, sleep_draft, geometry,
                 hard_failures.append('missing_conflict_rejection')
 
     reversal = requirements.get('reversibility')
-    if reversal:
-        required_id = str(reversal['pull_id'])
+    if reversal is not None and isinstance(reversal, dict):
+        required_id = reversal.get('pull_id')
         upsert_round = None
         remove_round = None
         remove_seen_other = False
+        chosen_id = str(required_id) if required_id is not None else None
         for call in upserts:
             result = call.get('result') or {}
             pull = result.get('pull') or {}
-            if (pull.get('pull_id') == required_id
-                    and result.get('status') in ('created', 'updated')):
+            pid = pull.get('pull_id')
+            if (result.get('status') in ('created', 'updated')
+                    and pid is not None
+                    and (chosen_id is None or pid == chosen_id)):
                 if upsert_round is None:
                     upsert_round = call.get('round_index')
+                    chosen_id = str(pid)
         for call in _successful_removes(tool_trace):
             result = call.get('result') or {}
-            if result.get('removed_pull_id') == required_id:
+            removed_id = result.get('removed_pull_id')
+            if chosen_id is not None and removed_id == chosen_id:
                 if remove_round is None:
                     remove_round = call.get('round_index')
             else:

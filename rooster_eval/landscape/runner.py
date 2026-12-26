@@ -156,6 +156,7 @@ def _run_case(case, provider, max_turns, threshold):
     initial_sleep_state = canonical_sleep_state(session.sleep_draft)
     state_before = _state_digest(session)
     messages = build_case_messages(case)
+    follow_ups = list(getattr(case, 'follow_up_prompts', ()) or ())
     is_a = not hasattr(case, 'gold_landscape')
     allowed_tools = TRACK_A_TOOLS if is_a else TRACK_B_TOOLS
     tools = [deepcopy(TOOL_SCHEMA_BY_NAME[name])
@@ -227,6 +228,10 @@ def _run_case(case, provider, max_turns, threshold):
             'error_kind': None,
         })
         if not normalized_calls:
+            if follow_ups:
+                messages.append({'role': 'assistant', 'content': content})
+                messages.append({'role': 'user', 'content': follow_ups.pop(0)})
+                continue
             got_final = True
             final_content = content
             break

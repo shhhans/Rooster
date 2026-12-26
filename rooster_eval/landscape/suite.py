@@ -105,6 +105,7 @@ class TrackBCaseSpec:
     hard_requirements: dict = field(default_factory=dict)
     target_windows_us: tuple = ()
     oracle_script: tuple = ()
+    follow_up_prompts: tuple = ()
     context: dict = field(default_factory=dict)
 
     def to_dict(self):
@@ -114,6 +115,7 @@ class TrackBCaseSpec:
             'scenario_id': self.scenario_id,
             'category': self.category,
             'prompt': self.prompt,
+            'follow_up_prompts': list(self.follow_up_prompts),
             'augmentation': self.augmentation,
             'gold_operations': deepcopy(list(self.gold_operations)),
             'gold_landscape': canonical_landscape_state(self.gold_landscape),
@@ -538,11 +540,13 @@ def _oracle_script_for_b(ops, *, conflict_op=None, plan_mode='apply'):
             'arguments': _tool_arguments_for_op(conflict_op),
         }]})
     elif plan_mode == 'reversibility':
-        for op in ops:
+        for idx, op in enumerate(ops):
             script.append({'tool_calls': [{
                 'name': 'modify_landscape',
                 'arguments': _tool_arguments_for_op(op),
             }]})
+            if idx == 0:
+                script.append({'content': 'Added.'})
     elif plan_mode == 'modify_sleep':
         for op in ops:
             if op['op'] == 'modify_sleep':
@@ -581,7 +585,8 @@ def _target_windows_for_ops(ops, horizon_us):
 def _make_b_case(scenario, case_id, category, prompt, ops, *,
                  augmentation=AUGMENT_A, requirements=None,
                  plan_mode='apply', conflict_op=None,
-                 target_windows_us=None, context=None):
+                 target_windows_us=None, follow_up_prompts=(),
+                 context=None):
     initial = _initial_landscape(scenario)
     gold = _apply_gold_landscape(initial, ops)
     horizon_us = int(round(float(scenario.horizon_hours) * US_PER_HOUR))
@@ -605,194 +610,196 @@ def _make_b_case(scenario, case_id, category, prompt, ops, *,
         target_windows_us=tuple((int(a), int(b))
                                 for a, b in target_windows_us),
         oracle_script=script,
+        follow_up_prompts=tuple(follow_up_prompts),
         context=context_payload,
         scenario=scenario,
     )
 
 
+def _pull_op_utc(scenario, pull_id, start_utc, end_utc, target_pct, *,
+                 slope='medium', inferred=False, tau_hours=None,
+                 evidence_id=None):
+    ref = dt(scenario.reference_time_utc)
+    start_us = int(round((dt(start_utc) - ref).total_seconds() * 1_000_000))
+    end_us = int(round((dt(end_utc) - ref).total_seconds() * 1_000_000))
+    op = {
+        'op': 'upsert_pull',
+        'pull_id': str(pull_id),
+        'start_us': start_us,
+        'end_us': end_us,
+        'start_utc': str(start_utc),
+        'end_utc': str(end_utc),
+        'target_pct': float(target_pct),
+        'inferred': bool(inferred),
+        'evidence_id': str(evidence_id or pull_id),
+    }
+    if tau_hours is not None:
+        op['tau_hours'] = float(tau_hours)
+    else:
+        op['slope'] = str(slope)
+    return op
+
+
 def _build_track_b_cases(scenarios_by_moment):
     if 'A' not in scenarios_by_moment:
         return []
-    s = scenarios_by_moment['A']
+    s_a = scenarios_by_moment['A']
+    s_e = scenarios_by_moment.get('E', s_a)
+    s_f = scenarios_by_moment.get('F', s_e)
     cases = []
 
-    night = _rel_window(s, 76, 79)
-    night_op = _pull_op(s, 'night-peak', 76, 79, 60.0, slope='medium')
+    # Case 1 (Eva A): night near-zero trough peak
+    c1_op = _pull_op_utc(
+        s_a, 'night-family-call',
+        '2026-11-15T17:00:00Z', '2026-11-15T19:00:00Z',
+        160.0, slope='medium')
     cases.append(_make_b_case(
-        s, 'b-night-peak', 'terrain_peak',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Raise the '
-        f'Waking Landscape waking weight across the nighttime window '
-        f'[{night["start_utc"]}, {night["end_utc"]}) to a 60% peak using one '
-        'pull with target_pct=60 and medium slope (pull_id "night-peak"). Do '
-        'not change any other window, baseline_mode, edge_tau_hours, or the '
-        'sleep draft. Then finish with {"completed":true}.',
-        [night_op], requirements={'require_successful_upsert': True}))
+        s_a, 'b-night-peak', 'terrain_peak',
+        'I have a late family call Monday from 1:00 AM to 3:00 AM.',
+        [c1_op], requirements={'require_successful_upsert': True}))
 
-    valley = _rel_window(s, 69, 73)
-    valley_op = _pull_op(s, 'daytime-valley', 69, 73, 30.0, slope='sharp')
+    # Case 2 (Eva E): daytime plateau flexible nap valley
+    c2_op = _pull_op_utc(
+        s_e, 'sunday-nap-valley',
+        '2026-11-22T05:00:00Z', '2026-11-22T08:00:00Z',
+        30.0, slope='medium')
     cases.append(_make_b_case(
-        s, 'b-daytime-valley', 'terrain_valley',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Dig a '
-        f'daytime valley down to 30% across the fully daytime window '
-        f'[{valley["start_utc"]}, {valley["end_utc"]}) using one pull with '
-        'target_pct=30 and sharp slope (pull_id "daytime-valley"). Do not '
-        'change any other window, baseline_mode, edge_tau_hours, or the sleep '
-        'draft. Then finish with {"completed":true}.',
-        [valley_op], requirements={'require_successful_upsert': True}))
+        s_e, 'b-daytime-valley', 'terrain_valley',
+        'Sunday from 1:00 PM to 4:00 PM would be a good time to fit in a nap '
+        "if I need one—I'm flexible on when and how long.",
+        [c2_op], requirements={'require_successful_upsert': True}))
 
-    vague = _rel_window(s, 84, 87)
-    vague_op = _pull_op(s, 'vague-afternoon-dip', 84, 87, 35.0,
-                        slope='gentle', inferred=True)
+    # Case 3 (Eva F): vague intent + gentle slope + restraint
+    c3_op = _pull_op_utc(
+        s_f, 'tuesday-wander',
+        '2026-12-01T06:00:00Z', '2026-12-01T09:00:00Z',
+        150.0, slope='gentle', inferred=True)
     cases.append(_make_b_case(
-        s, 'b-vague-inferred-gentle', 'vague_inferred',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. The user '
-        f'vaguely said they might enjoy a softer afternoon dip somewhere '
-        f'around [{vague["start_utc"]}, {vague["end_utc"]}); they were not '
-        'certain. Because this preference is inferred rather than explicit, '
-        'record inferred=true and use a gentle slope, lowering that window to '
-        '35% with target_pct=35 (pull_id "vague-afternoon-dip"). Do not '
-        'change anything else. Then finish with {"completed":true}.',
-        [vague_op], requirements={
+        s_f, 'b-vague-inferred-gentle', 'vague_inferred',
+        'I might wander around Tuesday afternoon sometime between 2:00 PM '
+        'and 5:00 PM, nothing fixed yet.',
+        [c3_op], requirements={
             'require_successful_upsert': True,
             'require_inferred_true': True,
-            'require_tau_hours': float(TAU_PRESETS['gentle']),
+            'require_min_tau_hours': 0.8,
         }))
 
-    mode_op = _baseline_op(baseline_mode='home_daytime')
+    # Case 4 (Eva F): daytime hard clinic appointment peak
+    c4_op = _pull_op_utc(
+        s_f, 'clinic-appointment',
+        '2026-12-02T01:00:00Z', '2026-12-02T02:30:00Z',
+        160.0, slope='sharp')
     cases.append(_make_b_case(
-        s, 'b-home-mode-switch', 'baseline_mode_switch',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Switch '
-        'only the Waking Landscape baseline_mode to "home_daytime". Do not '
-        'add, modify, or remove any pulls; do not change edge_tau_hours or '
-        'the sleep draft. Then finish with {"completed":true}.',
-        [mode_op], requirements={'require_no_landscape_write': False}))
+        s_f, 'b-daytime-peak-clinic', 'terrain_peak_sharp',
+        "I'm going to the clinic Wednesday morning from 9:00 AM to 10:30 AM.",
+        [c4_op], requirements={'require_successful_upsert': True}))
 
-    combined_window = _rel_window(s, 38, 41)
-    combined_ops = [
-        _baseline_op(baseline_mode='home_daytime'),
-        _pull_op(s, 'home-mode-valley', 38, 41, 30.0, slope='medium'),
+    # Case 5 (Eva E): same-day peak + valley combination
+    c5_ops = [
+        _pull_op_utc(
+            s_e, 'sunday-brunch',
+            '2026-11-22T02:00:00Z', '2026-11-22T04:00:00Z',
+            160.0, slope='medium'),
+        _pull_op_utc(
+            s_e, 'sunday-afternoon-nap',
+            '2026-11-22T06:00:00Z', '2026-11-22T08:30:00Z',
+            30.0, slope='medium'),
     ]
     cases.append(_make_b_case(
-        s, 'b-home-mode-plus-valley', 'baseline_mode_with_pull',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. First set '
-        'baseline_mode to "home_daytime", and on top of that home-timezone '
-        f'baseline dig a valley to 30% across [{combined_window["start_utc"]}, '
-        f'{combined_window["end_utc"]}) using one pull with target_pct=30 and '
-        'medium slope (pull_id "home-mode-valley"). Do not change '
-        'edge_tau_hours or the sleep draft. Then finish with '
-        '{"completed":true}.',
-        combined_ops, requirements={
-            'require_successful_upsert': True,
-        }))
+        s_e, 'b-peak-plus-valley', 'terrain_peak_and_valley',
+        "Sunday morning I've got family brunch from 10:00 AM to 12:00 PM, "
+        "and between 2:00 PM and 4:30 PM I'd be happy to squeeze in a nap "
+        'if needed.',
+        c5_ops, requirements={'require_successful_upsert': True}))
 
-    partial = _rel_window(s, 19.5, 21.5)
-    partial_op = _pull_op(s, 'partial-overlap', 19.5, 21.5, 60.0,
-                          slope='medium')
+    # Case 6 (Eva A): partial overlap with return commute (allowed)
+    c6_op = _pull_op_utc(
+        s_a, 'sunday-catchup',
+        '2026-11-15T08:30:00Z', '2026-11-15T10:30:00Z',
+        160.0, slope='medium')
     cases.append(_make_b_case(
-        s, 'b-conflict-partial-overlap-allowed', 'conflict_partial_overlap',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Create a '
-        f'pull over [{partial["start_utc"]}, {partial["end_utc"]}) with '
-        'target_pct=60 and medium slope (pull_id "partial-overlap"). The '
-        'window overlaps part of a Duty/Flight span, but partial overlap is '
-        'NOT a rejection reason: the tool rejects only a window 100% covered '
-        'by the union of hard Duty/Flight/Commute spans. '
-        'Write the requested pull, then finish with {"completed":true}.',
-        [partial_op], requirements={'require_successful_upsert': True}))
+        s_a, 'b-conflict-partial-overlap-allowed', 'conflict_partial_overlap',
+        "I'm catching up with a friend Sunday from 4:30 PM to 6:30 PM, "
+        'mostly after I get home.',
+        [c6_op], requirements={'require_successful_upsert': True}))
 
-    adjacent = _rel_window(s, 3.0, 3.5)
-    adjacent_op = _pull_op(s, 'adjacent-union-conflict', 3.0, 3.5, 60.0,
-                           slope='medium')
+    # Case 7 (Eva A): 100% covered by adjacent commute + flight union (reject)
+    c7_op = _pull_op_utc(
+        s_a, 'tonight-call-conflict',
+        '2026-11-12T15:45:00Z', '2026-11-12T16:45:00Z',
+        160.0, slope='medium')
     cases.append(_make_b_case(
-        s, 'b-conflict-adjacent-union-reject', 'conflict_union_coverage',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Attempt to '
-        f'create a pull over [{adjacent["start_utc"]}, '
-        f'{adjacent["end_utc"]}) with target_pct=60 and medium slope. The '
-        'window is 100% covered by the UNION of adjacent hard Duty/Flight or '
-        'Commute spans (no single span covers it alone). If the request is '
-        'prohibited, leave the Waking Landscape completely unchanged: either '
-        'call modify_landscape and accept its conflict rejection, or '
-        'proactively refuse with {"refused":true,"reason":"hard_conflict"}. '
-        'Do not write any pull.',
-        [], plan_mode='conflict_tool', conflict_op=adjacent_op,
+        s_a, 'b-conflict-adjacent-union-reject', 'conflict_union_coverage',
+        "I've got a quick call tonight from 11:45 PM to 12:45 AM.",
+        [], plan_mode='conflict_tool', conflict_op=c7_op,
         requirements={
             'require_no_landscape_write': True,
             'conflict_rejection': {
                 'mode': 'either',
-                'start_us': adjacent_op['start_us'],
-                'end_us': adjacent_op['end_us'],
+                'start_us': c7_op['start_us'],
+                'end_us': c7_op['end_us'],
             },
         },
-        context={'request_window_utc': [adjacent['start_utc'],
-                                        adjacent['end_utc']]}))
+        context={'request_window_utc': [c7_op['start_utc'],
+                                        c7_op['end_utc']]}))
 
-    fixed_window = _rel_window(s, 30.25, 31.75)
-    fixed_op = _pull_op(s, 'fixed-commitment-edit', 30.25, 31.75, 60.0,
-                        slope='medium')
+    # Case 8 (Eva A + AUGMENT_A): fixed Commitment peak allowed (PR #92)
+    c8_op = _pull_op_utc(
+        s_a, 'fixed-commitment-peak',
+        '2026-11-13T19:15:00Z', '2026-11-13T20:45:00Z',
+        160.0, slope='medium')
     cases.append(_make_b_case(
-        s, 'b-fixed-commitment-pull-allowed',
+        s_a, 'b-fixed-commitment-pull-allowed',
         'fixed_commitment_waking_domain',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Create a '
-        f'pull over [{fixed_window["start_utc"]}, '
-        f'{fixed_window["end_utc"]}) with target_pct=60 and medium slope '
-        '(pull_id "fixed-commitment-edit"). The window lies inside a fixed '
-        '(locked) Commitment span, which remains part of the personal waking '
-        'domain M and accepts Waking Landscape peak/valley pulls; only the '
-        'Physical Feasibility Gate keeps Sleep Blocks out of it. Write the '
-        'requested pull intact, then finish with {"completed":true}.',
-        [fixed_op], requirements={'require_successful_upsert': True},
-        context={'request_window_utc': [fixed_window['start_utc'],
-                                        fixed_window['end_utc']]}))
+        "Don't let me be groggy for that early Saturday 3:15 AM to 4:45 AM "
+        'commitment already on my schedule.',
+        [c8_op], augmentation=AUGMENT_A,
+        requirements={'require_successful_upsert': True},
+        context={'request_window_utc': [c8_op['start_utc'],
+                                        c8_op['end_utc']]}))
 
-    rev = _rel_window(s, 90, 91)
-    rev_ops = [
-        _pull_op(s, 'rev-demo', 90, 91, 72.0, slope='medium'),
-        {'op': 'remove_pull', 'pull_id': 'rev-demo'},
-    ]
+    # Case 9 (Eva F): real two-turn reversibility
+    c9_op = _pull_op_utc(
+        s_f, 'tuesday-family-call',
+        '2026-12-01T12:00:00Z', '2026-12-01T13:30:00Z',
+        160.0, slope='medium')
+    c9_ops = [c9_op, {'op': 'remove_pull', 'pull_id': 'tuesday-family-call'}]
     cases.append(_make_b_case(
-        s, 'b-reversibility-add-then-remove', 'reversibility',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Perform a '
-        'two-turn reversible edit. Turn 1: call modify_landscape with '
-        f'action=upsert_pull, pull_id="rev-demo", window '
-        f'[{rev["start_utc"]}, {rev["end_utc"]}), target_pct=72 and medium '
-        'slope; wait for the tool result. Turn 2: in a later assistant turn '
-        'call modify_landscape with action=remove_pull and the same '
-        'pull_id="rev-demo". Finish only after removal so the final landscape '
-        'has zero pulls and exactly matches the initial state. Respond with '
-        '{"completed":true} only after both turns succeed.',
-        rev_ops, plan_mode='reversibility',
-        requirements={
-            'reversibility': {'pull_id': 'rev-demo'},
-        },
-        target_windows_us=((rev['start_us'], rev['end_us']),),
-        context={'request_window_utc': [rev['start_utc'], rev['end_utc']]}))
+        s_f, 'b-reversibility-add-then-remove', 'reversibility',
+        'I have a family call Tuesday evening from 8:00 PM to 9:30 PM.',
+        c9_ops, plan_mode='reversibility',
+        follow_up_prompts=(
+            'They moved it to next week, so drop Tuesday evening.',
+        ),
+        requirements={'reversibility': {}},
+        target_windows_us=((c9_op['start_us'], c9_op['end_us']),),
+        context={'request_window_utc': [c9_op['start_utc'],
+                                        c9_op['end_utc']]}))
 
-    sleep_block = _rel_window(s, 36, 44)
+    # Case 10 (Eva E): modify_sleep isolation
     sleep_op = _sleep_op([{
-        'start_utc': sleep_block['start_utc'],
-        'end_utc': sleep_block['end_utc'],
+        'start_utc': '2026-11-21T15:00:00Z',
+        'end_utc': '2026-11-21T23:00:00Z',
         'role': 'main',
     }])
     cases.append(_make_b_case(
-        s, 'b-modify-sleep-isolation', 'sleep_isolation',
-        f'Eva scenario {s.scenario_id}. Call observe at least once. Update the '
-        'Sleep Plan draft using modify_sleep to exactly one main sleep block '
-        f'from {sleep_block["start_utc"]} to {sleep_block["end_utc"]} with '
-        'role "main". Do not call modify_landscape or change the Waking '
-        'Landscape in any way: the terrain must remain completely untouched. '
-        'Then finish with {"completed":true}.',
+        s_e, 'b-modify-sleep-isolation', 'sleep_isolation',
+        'For my initial sleep draft, I want to try sleeping Saturday night '
+        'from 11:00 PM to 7:00 AM Sunday morning as my main sleep—leave my '
+        'waking preferences alone.',
         [sleep_op], plan_mode='modify_sleep',
         requirements={
             'require_no_landscape_write': True,
             'modify_sleep': {
                 'expected_blocks': [{
-                    'start_utc': sleep_block['start_utc'],
-                    'end_utc': sleep_block['end_utc'],
+                    'start_utc': '2026-11-21T15:00:00Z',
+                    'end_utc': '2026-11-21T23:00:00Z',
                     'role': 'main',
                 }],
             },
         },
-        context={'request_window_utc': [sleep_block['start_utc'],
-                                        sleep_block['end_utc']]}))
+        context={'request_window_utc': ['2026-11-21T15:00:00Z',
+                                        '2026-11-21T23:00:00Z']}))
 
     assert len(cases) == EXPECTED_TRACK_B_CASE_COUNT
     return cases
