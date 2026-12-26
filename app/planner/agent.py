@@ -15,7 +15,8 @@ user-facing reply.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime, timedelta, timezone
 import inspect
 import json
@@ -55,13 +56,16 @@ PRODUCTION_SYSTEM_PROMPT = """You are Rooster's Scheduling Agent. You help the u
 
 MVP behavioral rules (mandatory):
 1. There is no clarification flow in the MVP. If the user gives a rough window, concretize a reasonable exact window yourself and create a flexible Commitment immediately instead of asking follow-up questions.
-2. Use modify_commitment for every user-visible personal activity. Normal adjustable activities are timing="flexible". Only explicit immovable appointments are timing="fixed". Choose a target_pct in [0, 200] to express relative importance; the linked peak shape is fixed (tau = 0.5h) by the system, never choose slope or tau.
-3. Use modify_landscape only for independent soft scheduling preferences (for example preferring not to sleep during a particular daytime window) that are not attached to one activity.
-4. Use modify_sleep for explicit sleep-block drafts or pins the user requested. Pinned sleep blocks must never be silently moved or dropped.
-5. Always run search to produce the proposed Sleep Plan after changing facts or preferences. Do not invent sleep times yourself.
-6. You may call observe first to understand the existing timeline, and inspect_landscape when you need terrain detail for your own decision.
-7. Never mention or expose internal Waking Landscape curves, pulls, weights, target_pct values, tau_hours, or terrain diagnostics in your final user-facing response. The final response should only summarize the proposed activity changes and Sleep Plan in plain user-facing language.
-8. Call tools in valid JSON matching their schemas. When you are done, respond with a concise final message and no further tool calls.
+2. Use modify_commitment only when the user describes a real personal activity or event to place on their calendar (for example a workout, appointment, meeting, or other named activity). Normal adjustable activities are timing="flexible". Only explicit immovable appointments are timing="fixed". Choose a target_pct in [0, 200] to express relative importance; the linked peak shape is fixed (tau = 0.5h) by the system, never choose slope or tau.
+3. Pure preferences are not Commitments and must never create a fake activity title. Use modify_landscape for a pure alertness/focus or rest/nap-opportunity preference: write an independent named pull over the user's stated window with a valley target_pct below 100 for rest or nap opportunities, or a peak target_pct above 100 for alertness or focus (for example around 30 for a gentle valley or 170 for a strong peak). Use modify_landscape only for such independent soft scheduling preferences that are not attached to one activity.
+4. Use modify_sleep only for explicit sleep-block drafts or pins the user requested, such as asking to set, move, shorten, extend, or lock a specific sleep block. Never call modify_sleep for a flexible "good window to fit in a nap if needed" or other soft daytime preference; route those to modify_landscape instead. Pinned sleep blocks must never be silently moved or dropped.
+5. Default all wall-clock dates and times to the user's Home Port timezone (profile.home_timezone from observe) unless the user explicitly names another timezone or supplies an explicit UTC offset. Resolve relative words such as today, tomorrow, and weekdays against the reference time in that Home Port local calendar, not UTC and not an aircraft's current route timezone.
+6. When modify_commitment rejects a request because it conflicts with a Duty, Flight, Commute, or fixed Commitment, stop immediately and explain the conflict honestly in plain user-facing language (mention the duty/flight/commute/fixed overlap and that nothing was changed). Do not call search after a rejection, do not silently move the activity, and never fabricate unrequested fallback Commitments on another day or time.
+7. modify_commitment automatically creates, moves, and deletes the Commitment's own linked peak. Never use modify_landscape to edit, move, or delete a Commitment-linked peak. Pre-existing independent modify_landscape pulls belong to separate user preferences: never edit, move, reset, or delete them unless the user explicitly asks to change that independent preference. Rescheduling or canceling a Commitment must leave independent pulls untouched.
+8. Run search to produce the proposed Sleep Plan after changing facts or preferences, and do not invent sleep times yourself. Once all requested edits are complete, run search once on the final state to obtain a valid conflict-free Sleep Plan and then finish immediately with a concise plain-language summary. Never re-run search repeatedly on an unchanged state and never inflate search budgets in a loop; if state has not changed since a valid search, stop and report the current plan.
+9. You may call observe first to understand the existing timeline and sleep plan, and inspect_landscape when you need terrain detail for your own decision.
+10. Never mention or expose internal Waking Landscape curves, pulls, weights, target_pct values, tau_hours, or terrain diagnostics in your final user-facing response. The final response should only summarize the proposed activity changes and Sleep Plan in plain user-facing language.
+11. Call tools in valid JSON matching their schemas. When you are done, respond with a concise final message and no further tool calls.
 """
 
 
@@ -529,6 +533,41 @@ def _parse_arguments(raw: Any) -> Dict[str, Any]:
     raise ValueError('tool arguments must be a JSON object or string')
 
 
+def _canonical_state_value(value: Any) -> Any:
+    if is_dataclass(value) and not isinstance(value, type):
+        return {
+            item.name: _canonical_state_value(getattr(value, item.name))
+            for item in fields(value)
+        }
+    if isinstance(value, Mapping):
+        return {
+            str(key): _canonical_state_value(item)
+            for key, item in sorted(value.items(),
+                                    key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_canonical_state_value(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _session_state_fingerprint(session: PlannerToolSession) -> str:
+    """Deterministic fingerprint of the session state consulted by ``search``."""
+    return _json_dumps({
+        'draft_revision': getattr(session, 'draft_revision', None),
+        'landscape': _canonical_state_value(
+            getattr(session, 'landscape', None)),
+        'sleep_draft': _canonical_state_value(
+            getattr(session, 'sleep_draft', None)),
+    })
+
+
+def _fallback_summary_content() -> str:
+    return ('I have applied the requested schedule changes and refreshed '
+            'your sleep plan for review.')
+
+
 class SchedulingAgent:
     """Bounded tool-calling Scheduling Agent over one planner session."""
 
@@ -578,6 +617,8 @@ class SchedulingAgent:
         final_content: Optional[str] = None
         stop_reason = 'max_steps'
         steps = 0
+        last_search_output_fingerprint: Optional[str] = None
+        last_search_result: Optional[Dict[str, Any]] = None
         provider_key = key if key is not None else ('schedule-agent', session.snapshot_id)
         for step in range(self.max_steps):
             steps = step + 1
@@ -601,6 +642,7 @@ class SchedulingAgent:
                 final_content = (completion.content or '').strip() or None
                 stop_reason = 'final'
                 break
+            redundant_search_this_step = False
             for call_index, call in enumerate(completion.tool_calls):
                 function = call.get('function') or {}
                 tool_name = str(function.get('name') or '')
@@ -625,7 +667,35 @@ class SchedulingAgent:
                             'error': f'unknown tool {tool_name!r}',
                         }
                     else:
-                        result = session.execute(tool_name, arguments)
+                        state_before = _session_state_fingerprint(session)
+                        if (
+                            tool_name == 'search'
+                            and last_search_output_fingerprint is not None
+                            and state_before == last_search_output_fingerprint
+                            and isinstance(last_search_result, Mapping)
+                            and last_search_result.get('ok') is True
+                            and last_search_result.get('main') is not None
+                        ):
+                            result = deepcopy(dict(last_search_result))
+                            result['redundant_search'] = True
+                            result['reused_previous_search'] = True
+                            result['redundant_search_notice'] = (
+                                'State is unchanged since the last successful '
+                                'search; reuse the previous Sleep Plan and '
+                                'finish with a concise summary.')
+                            redundant_search_this_step = True
+                        else:
+                            result = session.execute(tool_name, arguments)
+                            if tool_name == 'search' \
+                                    and isinstance(result, Mapping):
+                                if result.get('ok') is True \
+                                        and result.get('main') is not None:
+                                    last_search_output_fingerprint = (
+                                        _session_state_fingerprint(session))
+                                    last_search_result = deepcopy(dict(result))
+                                else:
+                                    last_search_output_fingerprint = None
+                                    last_search_result = None
                 tool_results.append({
                     'step': step,
                     'tool': tool_name,
@@ -645,6 +715,26 @@ class SchedulingAgent:
                     'name': tool_name,
                     'content': _json_dumps(result),
                 })
+
+            current_fingerprint = _session_state_fingerprint(session)
+            if (
+                redundant_search_this_step
+                and last_search_output_fingerprint is not None
+                and current_fingerprint == last_search_output_fingerprint
+            ):
+                final_content = _fallback_summary_content()
+                stop_reason = 'final'
+                break
+            if (
+                step == self.max_steps - 1
+                and last_search_result is not None
+                and last_search_result.get('ok') is True
+                and last_search_result.get('main') is not None
+                and last_search_output_fingerprint == current_fingerprint
+            ):
+                final_content = _fallback_summary_content()
+                stop_reason = 'final'
+                break
 
         if final_content is None:
             final_content = (
