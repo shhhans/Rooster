@@ -41,3 +41,7 @@ export interface RenderableTimelineItem extends TimelineItem {
   heightPx: number
   visible: boolean
 }
+
+export interface ActionOutcome {
+  ok: boolean
+}

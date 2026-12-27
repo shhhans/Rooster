@@ -1,6 +1,8 @@
 import type {
   BackendProfilePayload,
   BaselineResult,
+  CommitmentMutationResult,
+  CommitmentPatch,
   CommuteSettingsResult,
   ConfirmRosterInput,
   ImportResult,
@@ -11,6 +13,7 @@ import type {
   RosterUnresolvedItem,
   RosterWarning,
   ScheduleState,
+  SleepBlockMutationResult,
   TimelineEvent,
 } from './types'
 
@@ -56,6 +59,42 @@ export interface RoosterApi {
     onProgress?: (progress: RosterParseProgress) => void,
   ): Promise<RosterPreview>
   confirmRoster(input: ConfirmRosterInput): Promise<ImportResult>
+  lockCommitment(
+    commitmentId: string,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<CommitmentMutationResult>
+  unlockCommitment(
+    commitmentId: string,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<CommitmentMutationResult>
+  patchCommitment(
+    commitmentId: string,
+    patch: CommitmentPatch,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<CommitmentMutationResult>
+  deleteCommitment(
+    commitmentId: string,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<CommitmentMutationResult>
+  lockSleepBlock(
+    blockId: string,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<SleepBlockMutationResult>
+  unlockSleepBlock(
+    blockId: string,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<SleepBlockMutationResult>
+  deleteSleepBlock(
+    blockId: string,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<SleepBlockMutationResult>
 }
 
 interface RosterPreviewPayload {
@@ -124,6 +163,27 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(`后端返回空响应 (${response.status})`)
   }
   return payload as T
+}
+
+function mutationRequest<T>(
+  path: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  fields: Record<string, unknown>,
+  inputRevision: number,
+  idempotencyKey: string,
+): Promise<T> {
+  return request<T>(path, {
+    method,
+    headers: {
+      'Idempotency-Key': idempotencyKey,
+      'X-Input-Revision': String(inputRevision),
+    },
+    body: JSON.stringify({
+      ...fields,
+      input_revision: inputRevision,
+      idempotency_key: idempotencyKey,
+    }),
+  })
 }
 
 async function previewRosterStream(
@@ -282,5 +342,79 @@ export const roosterApi: RoosterApi = {
         profile: input.profile,
       }),
     })
+  },
+
+  lockCommitment(commitmentId, inputRevision, idempotencyKey) {
+    return mutationRequest<CommitmentMutationResult>(
+      `/api/v1/commitments/${encodeURIComponent(commitmentId)}/lock`,
+      'POST',
+      {},
+      inputRevision,
+      idempotencyKey,
+    )
+  },
+
+  unlockCommitment(commitmentId, inputRevision, idempotencyKey) {
+    return mutationRequest<CommitmentMutationResult>(
+      `/api/v1/commitments/${encodeURIComponent(commitmentId)}/unlock`,
+      'POST',
+      {},
+      inputRevision,
+      idempotencyKey,
+    )
+  },
+
+  patchCommitment(commitmentId, patch, inputRevision, idempotencyKey) {
+    const body: Record<string, unknown> = {}
+    if (patch.startUtc !== undefined) body.start_utc = patch.startUtc
+    if (patch.endUtc !== undefined) body.end_utc = patch.endUtc
+    if (patch.title !== undefined) body.title = patch.title
+    return mutationRequest<CommitmentMutationResult>(
+      `/api/v1/commitments/${encodeURIComponent(commitmentId)}`,
+      'PATCH',
+      body,
+      inputRevision,
+      idempotencyKey,
+    )
+  },
+
+  deleteCommitment(commitmentId, inputRevision, idempotencyKey) {
+    return mutationRequest<CommitmentMutationResult>(
+      `/api/v1/commitments/${encodeURIComponent(commitmentId)}`,
+      'DELETE',
+      {},
+      inputRevision,
+      idempotencyKey,
+    )
+  },
+
+  lockSleepBlock(blockId, inputRevision, idempotencyKey) {
+    return mutationRequest<SleepBlockMutationResult>(
+      `/api/v1/sleep/blocks/${encodeURIComponent(blockId)}/lock`,
+      'POST',
+      {},
+      inputRevision,
+      idempotencyKey,
+    )
+  },
+
+  unlockSleepBlock(blockId, inputRevision, idempotencyKey) {
+    return mutationRequest<SleepBlockMutationResult>(
+      `/api/v1/sleep/blocks/${encodeURIComponent(blockId)}/unlock`,
+      'POST',
+      {},
+      inputRevision,
+      idempotencyKey,
+    )
+  },
+
+  deleteSleepBlock(blockId, inputRevision, idempotencyKey) {
+    return mutationRequest<SleepBlockMutationResult>(
+      `/api/v1/sleep/blocks/${encodeURIComponent(blockId)}`,
+      'DELETE',
+      {},
+      inputRevision,
+      idempotencyKey,
+    )
   },
 }

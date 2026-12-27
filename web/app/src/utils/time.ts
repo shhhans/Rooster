@@ -139,6 +139,28 @@ export function formatTimeHM(iso: string, timeZone: string): string {
   return `${pad2(parts.hour)}:${pad2(parts.minute)}`
 }
 
+export function formatDatetimeLocal(iso: string, timeZone: string): string {
+  const ms = parseInstant(iso, timeZone)
+  if (ms === null) return ''
+  const parts = getZonedParts(ms, timeZone)
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}`
+}
+
+export function parseDatetimeLocal(value: string, timeZone: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
+  if (!match) return null
+  const ms = zonedWallTimeToUtcMs(
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+    timeZone,
+  )
+  if (!Number.isFinite(ms)) return null
+  return new Date(ms + Number(match[6] ?? '0') * 1000).toISOString()
+}
+
 export function formatRange(startIso: string, endIso: string, timeZone: string): string {
   return `${formatTimeHM(startIso, timeZone)} – ${formatTimeHM(endIso, timeZone)}`
 }

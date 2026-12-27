@@ -79,6 +79,58 @@ export interface ScheduleState {
   sleep_blocks: SleepBlockRecord[]
 }
 
+export interface MutationMeta {
+  input_revision?: number
+  base_revision?: number
+  previous_input_revision?: number
+  pending_replan_segments?: PendingReplanSegment[]
+  pending_replan?: PendingReplanSummary
+  replan_required?: boolean
+  applied?: boolean
+  written?: boolean
+  deleted?: boolean
+}
+
+export interface CommitmentMutationResult extends MutationMeta {
+  id: string
+  commitment_id?: string
+  title?: string
+  kind?: string
+  timing?: 'fixed' | 'flexible'
+  locked?: boolean
+  flexible?: boolean
+  start_utc?: string | null
+  end_utc?: string | null
+  duration_minutes?: number
+  timezone?: string
+  linked_peak_id?: string | null
+}
+
+export interface SleepBlockMutationResult extends MutationMeta {
+  id: string
+  event_id?: string
+  block_id?: string
+  track?: 'sleep'
+  title?: string
+  role?: string
+  timing?: 'fixed' | 'flexible'
+  locked?: boolean
+  flexible?: boolean
+  pinned?: boolean
+  start_utc?: string | null
+  end_utc?: string | null
+  duration_minutes?: number
+  timezone?: string
+  realization?: 'planned' | 'actual' | string
+  source?: string | null
+}
+
+export interface CommitmentPatch {
+  startUtc?: string
+  endUtc?: string
+  title?: string
+}
+
 export interface TimelineEvent {
   event_id: string
   track: 'schedule' | 'sleep' | string

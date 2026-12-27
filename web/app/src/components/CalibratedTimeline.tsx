@@ -1,16 +1,19 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { motion } from 'motion/react'
-import { BriefcaseBusiness, Clock, Compass, Moon, Plane } from 'lucide-react'
-import type { TimelineCategory, TimelineItem, VisualState } from '../types/schedule'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Compass } from 'lucide-react'
+import type {
+  ActionOutcome,
+  TimelineCategory,
+  TimelineItem,
+  VisualState,
+} from '../types/schedule'
+import { TinderSwipeCard } from './TinderSwipeCard'
 import {
   HOUR_MS,
   HOUR_PIXEL_HEIGHT,
   MIN_STRIP_HEIGHT,
   TOTAL_HOURS,
-  formatDuration,
   formatMonthDay,
   formatRange,
-  formatTimeHM,
   getZonedParts,
   localDateString,
   parseInstant,
@@ -25,6 +28,15 @@ interface CalibratedTimelineProps {
   timeZone: string
   jumpRequest?: number
   onVisibleRangeChange?: (startMs: number, endMs: number) => void
+  onLockItem?: (item: TimelineItem) => Promise<ActionOutcome>
+  onDeleteItem?: (item: TimelineItem) => Promise<ActionOutcome>
+  onDragItem?: (
+    item: TimelineItem,
+    startUtc: string,
+    endUtc: string,
+  ) => Promise<ActionOutcome>
+  onUnlockItem?: (item: TimelineItem) => Promise<ActionOutcome>
+  onOpenDetail?: (item: TimelineItem) => void
 }
 
 interface RenderableItem extends TimelineItem {
@@ -39,6 +51,9 @@ interface CardLayout {
   top: number
   lane: number
 }
+
+const LONG_PRESS_MS = 320
+const LONG_PRESS_MOVE_CANCEL_PX = 10
 
 function stripClass(item: TimelineItem): string {
   if (item.actual) return 'strip-fixed-sleep'
@@ -66,26 +81,124 @@ function stripZIndex(state: VisualState): number {
   return 10
 }
 
-function CardIcon({ item }: { item: TimelineItem }) {
-  if (item.category === 'sleep') return <Moon className="h-4 w-4" aria-hidden="true" />
-  if (item.rawKind === 'flight') return <Plane className="h-4 w-4" aria-hidden="true" />
-  if (item.rawKind === 'duty') return <BriefcaseBusiness className="h-4 w-4" aria-hidden="true" />
-  return <Clock className="h-4 w-4" aria-hidden="true" />
+function hapticFeedback() {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(30)
+  }
 }
 
-function cardTone(item: TimelineItem): { icon: string; border: string; badge: string } {
-  if (item.category === 'sleep') {
-    return {
-      icon: 'bg-[#0891B2]/10 text-[#0E7490]',
-      border: 'border-[#0891B2]/30',
-      badge: 'bg-[#0891B2]/10 text-[#0E7490]',
+interface TimelineStripProps {
+  item: RenderableItem
+  timeZone: string
+  style: React.CSSProperties
+  className: string
+  canLongPressUnlock: boolean
+  onUnlock: (item: TimelineItem) => void
+  onOpenDetail: (item: TimelineItem) => void
+}
+
+const TimelineStrip: React.FC<TimelineStripProps> = ({
+  item,
+  timeZone,
+  style,
+  className,
+  canLongPressUnlock,
+  onUnlock,
+  onOpenDetail,
+}) => {
+  const timerRef = useRef<number | null>(null)
+  const startRef = useRef<{ x: number; y: number } | null>(null)
+  const longPressFiredRef = useRef(false)
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearTimer, [clearTimer])
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    longPressFiredRef.current = false
+    if (!canLongPressUnlock) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    clearTimer()
+    startRef.current = { x: event.clientX, y: event.clientY }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      longPressFiredRef.current = true
+      hapticFeedback()
+      onUnlock(item)
+    }, LONG_PRESS_MS)
+  }
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = startRef.current
+    if (!start) return
+    if (
+      Math.abs(event.clientX - start.x) > LONG_PRESS_MOVE_CANCEL_PX ||
+      Math.abs(event.clientY - start.y) > LONG_PRESS_MOVE_CANCEL_PX
+    ) {
+      clearTimer()
+      startRef.current = null
     }
   }
-  return {
-    icon: 'bg-[#C5A059]/15 text-[#8A5A10]',
-    border: 'border-[#C5A059]/40',
-    badge: 'bg-[#C5A059]/15 text-[#8A5A10]',
+
+  const endPointer = () => {
+    clearTimer()
+    startRef.current = null
   }
+
+  const handlePointerCancel = () => {
+    const wasArmed = timerRef.current !== null || startRef.current !== null
+    endPointer()
+    if (!canLongPressUnlock || !wasArmed) return
+    // A cancelled long-press pointer must not fall through as a drawer tap.
+    longPressFiredRef.current = true
+  }
+
+  const handleClick = () => {
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false
+      return
+    }
+    onOpenDetail(item)
+  }
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${item.title} ${formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)}${canLongPressUnlock ? ' 长按解锁' : ''}`}
+      title={`${item.title} · ${formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)}`}
+      data-testid={`timeline-strip-${item.id}`}
+      data-state={item.visualState}
+      data-category={item.category}
+      data-kind={item.rawKind}
+      data-external={item.external ? 'true' : 'false'}
+      data-locked={item.locked ? 'true' : 'false'}
+      data-unlockable={item.unlockable ? 'true' : 'false'}
+      data-cropped={item.cropped}
+      data-long-press-unlockable={canLongPressUnlock ? 'true' : 'false'}
+      style={{ ...style, touchAction: 'pan-y' }}
+      className={className}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endPointer}
+      onPointerCancel={handlePointerCancel}
+      onClick={handleClick}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          handleClick()
+        }
+      }}
+      onContextMenu={(event) => {
+        if (canLongPressUnlock) event.preventDefault()
+      }}
+    />
+  )
 }
 
 export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
@@ -97,11 +210,66 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
   timeZone,
   jumpRequest = 0,
   onVisibleRangeChange,
+  onLockItem,
+  onDeleteItem,
+  onDragItem,
+  onUnlockItem,
+  onOpenDetail,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null)
   const initialized = useRef(false)
   const onRangeRef = useRef(onVisibleRangeChange)
   onRangeRef.current = onVisibleRangeChange
+
+  const [cardBlocked, setCardBlocked] = useState(false)
+  const blockCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(
+    () => () => {
+      blockCleanupRef.current?.()
+    },
+    [],
+  )
+
+  const beginUnlockPointerGate = useCallback(() => {
+    if (typeof window === 'undefined') return
+    blockCleanupRef.current?.()
+    setCardBlocked(true)
+    const clear = () => {
+      setCardBlocked(false)
+      window.removeEventListener('pointerup', clear)
+      window.removeEventListener('pointercancel', clear)
+      blockCleanupRef.current = null
+    }
+    blockCleanupRef.current = clear
+    window.addEventListener('pointerup', clear)
+    window.addEventListener('pointercancel', clear)
+  }, [])
+
+  const handleUnlock = useCallback(
+    (item: TimelineItem) => {
+      // Unlock pops the card up while the finger is still down; block drag/swipe
+      // on the new card until lift so unlocking never collides with dragging.
+      beginUnlockPointerGate()
+      void onUnlockItem?.(item)
+    },
+    [beginUnlockPointerGate, onUnlockItem],
+  )
+
+  const noopOutcome = useCallback(async (): Promise<ActionOutcome> => ({ ok: false }), [])
+  const lockItem = useCallback(
+    (item: TimelineItem) => onLockItem?.(item) ?? noopOutcome(),
+    [noopOutcome, onLockItem],
+  )
+  const deleteItem = useCallback(
+    (item: TimelineItem) => onDeleteItem?.(item) ?? noopOutcome(),
+    [noopOutcome, onDeleteItem],
+  )
+  const dragItem = useCallback(
+    (item: TimelineItem, startUtc: string, endUtc: string) =>
+      onDragItem?.(item, startUtc, endUtc) ?? noopOutcome(),
+    [noopOutcome, onDragItem],
+  )
 
   const totalTimelineHeight = TOTAL_HOURS * HOUR_PIXEL_HEIGHT
   const originEndMs = originMs + TOTAL_HOURS * HOUR_MS
@@ -204,7 +372,7 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
         lane = laneEnds.length
         laneEnds.push(0)
       }
-      laneEnds[lane] = top + 92
+      laneEnds[lane] = top + 128
       cards.push({ item, top, lane })
     }
     return cards
@@ -281,6 +449,12 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
           >
             {renderableItems.map((item) => {
               const column = stripColumn(item)
+              const canLongPressUnlock =
+                item.visualState === 'fixed' &&
+                item.unlockable &&
+                !item.external &&
+                !item.actual &&
+                (item.category === 'commitment' || item.category === 'sleep')
               return (
                 <React.Fragment key={item.id}>
                   {item.ghostTopPx !== null && item.ghostHeightPx !== null && (
@@ -299,18 +473,9 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
                       className="absolute rounded-full strip-cropped-ghost"
                     />
                   )}
-                  <div
-                    role="img"
-                    aria-label={`${item.title} ${formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)}`}
-                    title={`${item.title} · ${formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)}`}
-                    data-testid={`timeline-strip-${item.id}`}
-                    data-state={item.visualState}
-                    data-category={item.category}
-                    data-kind={item.rawKind}
-                    data-external={item.external ? 'true' : 'false'}
-                    data-locked={item.locked ? 'true' : 'false'}
-                    data-unlockable={item.unlockable ? 'true' : 'false'}
-                    data-cropped={item.cropped}
+                  <TimelineStrip
+                    item={item}
+                    timeZone={timeZone}
                     style={{
                       top: `${item.topPx}px`,
                       height: `${item.heightPx}px`,
@@ -318,7 +483,10 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
                       width: `${column.width}px`,
                       zIndex: stripZIndex(item.visualState),
                     }}
-                    className={`absolute rounded-full timeline-strip ${stripClass(item)}`}
+                    className={`absolute rounded-full timeline-strip cursor-pointer ${stripClass(item)}`}
+                    canLongPressUnlock={canLongPressUnlock}
+                    onUnlock={handleUnlock}
+                    onOpenDetail={onOpenDetail ?? (() => {})}
                   />
                 </React.Fragment>
               )
@@ -341,62 +509,20 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
 
           {/* Floating card slots for Flexible items only */}
           <div className="absolute left-[112px] right-1 top-0 bottom-0 overflow-hidden pointer-events-none">
-            {cardLayouts.map(({ item, top, lane }) => {
-              const tone = cardTone(item)
-              return (
-                <motion.div
-                  key={`card-${item.id}`}
-                  data-testid={`flexible-card-${item.id}`}
-                  data-state="flexible"
-                  data-category={item.category}
-                  data-kind={item.rawKind}
-                  data-cropped={item.cropped}
-                  role="group"
-                  aria-label={`可调整 ${item.title} ${formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)}`}
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.18, ease: 'easeOut' }}
-                  style={{
-                    top: `${top}px`,
-                    marginLeft: `${Math.min(lane, 2) * 14}px`,
-                  }}
-                  className={`glass-card-elevated absolute inset-x-0 rounded-2xl border ${tone.border} p-2.5 flex items-start gap-2`}
-                >
-                  <div
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${tone.icon}`}
-                  >
-                    <CardIcon item={item} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <p className="truncate text-xs font-semibold text-[#1E2625]">{item.title}</p>
-                      <span
-                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${tone.badge}`}
-                      >
-                        Flexible
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] font-mono-numbers text-[#006564]">
-                      {formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)} ·{' '}
-                      {formatDuration(item.durationMinutes)}
-                    </p>
-                    {item.cropped !== 'none' && item.cropInfo && (
-                      <p
-                        data-testid={`crop-info-${item.id}`}
-                        className="mt-1 text-[10px] leading-snug text-amber-800"
-                      >
-                        原 {formatRange(item.cropInfo.originalStartUtc, item.cropInfo.originalEndUtc, timeZone)} · 可见{' '}
-                        {formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)}
-                      </p>
-                    )}
-                    <p className="mt-0.5 truncate text-[10px] text-neutral-500">
-                      {item.kindLabel} ·{' '}
-                      {formatTimeHM(item.visibleStartUtc, timeZone)} 起可调整
-                    </p>
-                  </div>
-                </motion.div>
-              )
-            })}
+            {cardLayouts.map(({ item, top, lane }) => (
+              <TinderSwipeCard
+                key={`card-${item.id}`}
+                item={item}
+                timeZone={timeZone}
+                topPx={top}
+                lane={lane}
+                blocked={cardBlocked}
+                onSwipeRight={lockItem}
+                onSwipeLeft={deleteItem}
+                onDrag={dragItem}
+                onOpenDetail={onOpenDetail}
+              />
+            ))}
           </div>
         </div>
       </div>

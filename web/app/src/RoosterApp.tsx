@@ -1,22 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { Check, X } from 'lucide-react'
-import { roosterApi, toBackendProfile, type RoosterApi } from './api/client'
+import { AlertTriangle, Check, X } from 'lucide-react'
+import {
+  RoosterApiError,
+  roosterApi,
+  toBackendProfile,
+  type RoosterApi,
+} from './api/client'
 import type {
+  CommitmentMutationResult,
+  CommitmentRecord,
   ImportResult,
+  MutationMeta,
   RoosterProfile,
   RosterParseProgress,
   RosterParsingState,
   RosterPreview,
   ScheduleState,
+  SleepBlockMutationResult,
+  SleepBlockRecord,
+  TimelineEvent,
 } from './api/types'
 import { AppMenuDrawer } from './components/AppMenuDrawer'
 import { CalibratedTimeline } from './components/CalibratedTimeline'
+import { DetailDrawer } from './components/DetailDrawer'
 import { MobileHeader } from './components/MobileHeader'
 import { RosterParsingStatus } from './components/RosterParsingStatus'
 import { RosterPreviewModal } from './components/RosterPreviewModal'
 import { buildTimelineItems } from './timeline/buildTimelineItems'
-import type { TimelineCategory, TimelineItem } from './types/schedule'
+import type { ActionOutcome, TimelineCategory, TimelineItem } from './types/schedule'
 import {
   DAY_MS,
   HOUR_MS,
@@ -51,7 +63,284 @@ export interface RoosterAppProps {
 
 interface HydratedTimeline {
   state: ScheduleState | null
-  items: TimelineItem[]
+  scheduleEvents: TimelineEvent[]
+  sleepEvents: TimelineEvent[]
+}
+
+interface ToastState {
+  message: string
+  tone: 'success' | 'error'
+}
+
+function makeIdempotencyKey(action: string): string {
+  const random =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return `${action}-${random}`
+}
+
+function applyMutationMeta(state: ScheduleState | null, response: MutationMeta): ScheduleState | null {
+  if (!state) return state
+  const next: ScheduleState = { ...state }
+  if (typeof response.input_revision === 'number') {
+    next.input_revision = response.input_revision
+  }
+  if (response.pending_replan) {
+    next.pending_replan = response.pending_replan
+  }
+  if (Array.isArray(response.pending_replan_segments)) {
+    next.pending_replan_segments = response.pending_replan_segments
+    next.has_pending_replan = response.pending_replan
+      ? Boolean(response.pending_replan.active)
+      : response.pending_replan_segments.length > 0
+  } else if (typeof response.replan_required === 'boolean') {
+    next.has_pending_replan = response.replan_required
+  }
+  return next
+}
+
+function mergeCommitmentRecord(
+  previous: CommitmentRecord | undefined,
+  response: CommitmentMutationResult,
+  item: TimelineItem,
+): CommitmentRecord {
+  const fallback: CommitmentRecord = previous ?? {
+    id: response.id || item.id,
+    commitment_id: response.commitment_id ?? response.id ?? item.eventId,
+    title: response.title ?? item.title,
+    kind: 'commitment',
+    timing: response.timing ?? 'flexible',
+    locked: response.locked ?? response.timing === 'fixed',
+    flexible: response.flexible ?? response.timing !== 'fixed',
+    start_utc: response.start_utc ?? item.startUtc,
+    end_utc: response.end_utc ?? item.endUtc,
+    duration_minutes: response.duration_minutes ?? item.durationMinutes,
+    timezone: response.timezone ?? item.timezone,
+  }
+  const merged: CommitmentRecord = { ...fallback }
+  if (response.id) merged.id = response.id
+  if (response.commitment_id) merged.commitment_id = response.commitment_id
+  if (response.title !== undefined) merged.title = response.title
+  const timing =
+    response.timing ??
+    (typeof response.locked === 'boolean'
+      ? response.locked
+        ? 'fixed'
+        : 'flexible'
+      : merged.timing)
+  merged.timing = timing
+  merged.locked = response.locked ?? timing === 'fixed'
+  merged.flexible = response.flexible ?? timing === 'flexible'
+  if (response.start_utc) merged.start_utc = response.start_utc
+  if (response.end_utc) merged.end_utc = response.end_utc
+  if (typeof response.duration_minutes === 'number') {
+    merged.duration_minutes = response.duration_minutes
+  }
+  if (response.timezone) merged.timezone = response.timezone
+  return merged
+}
+
+function mergeSleepBlockRecord(
+  previous: SleepBlockRecord | undefined,
+  response: SleepBlockMutationResult,
+  item: TimelineItem,
+): SleepBlockRecord {
+  const fallback: SleepBlockRecord = previous ?? {
+    id: response.id || item.id,
+    event_id: response.event_id ?? response.id ?? item.eventId,
+    block_id: response.block_id ?? response.id ?? item.id,
+    track: 'sleep',
+    title: response.title ?? 'sleep',
+    role: response.role ?? item.role ?? 'main',
+    timing: response.timing ?? 'flexible',
+    locked: response.locked ?? response.timing === 'fixed',
+    flexible: response.flexible ?? response.timing !== 'fixed',
+    pinned: response.pinned ?? false,
+    start_utc: response.start_utc ?? item.startUtc,
+    end_utc: response.end_utc ?? item.endUtc,
+    duration_minutes: response.duration_minutes ?? item.durationMinutes,
+    timezone: response.timezone ?? item.timezone,
+    realization: response.realization ?? 'planned',
+    source: response.source ?? item.source,
+  }
+  const merged: SleepBlockRecord = { ...fallback }
+  if (response.id) merged.id = response.id
+  if (response.event_id) merged.event_id = response.event_id
+  if (response.block_id) merged.block_id = response.block_id
+  if (response.title) merged.title = response.title
+  if (response.role) merged.role = response.role
+  const timing =
+    response.timing ??
+    (typeof response.locked === 'boolean'
+      ? response.locked
+        ? 'fixed'
+        : 'flexible'
+      : merged.timing)
+  merged.timing = timing
+  merged.locked = response.locked ?? timing === 'fixed'
+  merged.flexible = response.flexible ?? timing === 'flexible'
+  if (typeof response.pinned === 'boolean') {
+    merged.pinned = response.pinned
+  } else if (timing === 'fixed') {
+    merged.pinned = true
+  } else if (timing === 'flexible') {
+    merged.pinned = false
+  }
+  if (response.start_utc) merged.start_utc = response.start_utc
+  if (response.end_utc) merged.end_utc = response.end_utc
+  if (typeof response.duration_minutes === 'number') {
+    merged.duration_minutes = response.duration_minutes
+  }
+  if (response.timezone) merged.timezone = response.timezone
+  if (response.realization) merged.realization = response.realization
+  if (response.source !== undefined) merged.source = response.source
+  return merged
+}
+
+function updateCommitmentHydration(
+  hydrated: HydratedTimeline,
+  item: TimelineItem,
+  response: CommitmentMutationResult,
+  mode: 'upsert' | 'remove',
+): HydratedTimeline {
+  const nextState = applyMutationMeta(hydrated.state, response)
+  if (!nextState) return hydrated
+  if (mode === 'remove') {
+    return {
+      state: {
+        ...nextState,
+        commitments: nextState.commitments.filter(
+          (record) =>
+            record.id !== item.id &&
+            record.commitment_id !== item.id &&
+            record.id !== item.eventId,
+        ),
+      },
+      scheduleEvents: hydrated.scheduleEvents.filter(
+        (event) => event.event_id !== item.id && event.event_id !== item.eventId,
+      ),
+      sleepEvents: hydrated.sleepEvents,
+    }
+  }
+  const index = nextState.commitments.findIndex(
+    (record) =>
+      record.id === item.id ||
+      record.commitment_id === item.id ||
+      record.id === item.eventId ||
+      record.commitment_id === item.eventId,
+  )
+  const previous = index >= 0 ? nextState.commitments[index] : undefined
+  const merged = mergeCommitmentRecord(previous, response, item)
+  const commitments =
+    index >= 0
+      ? nextState.commitments.map((record, i) => (i === index ? merged : record))
+      : [...nextState.commitments, merged]
+  return {
+    ...hydrated,
+    state: { ...nextState, commitments },
+  }
+}
+
+function updateSleepHydration(
+  hydrated: HydratedTimeline,
+  item: TimelineItem,
+  response: SleepBlockMutationResult,
+  mode: 'upsert' | 'remove',
+): HydratedTimeline {
+  const nextState = applyMutationMeta(hydrated.state, response)
+  if (!nextState) return hydrated
+  if (mode === 'remove') {
+    return {
+      state: {
+        ...nextState,
+        sleep_blocks: nextState.sleep_blocks.filter(
+          (block) =>
+            block.id !== item.id &&
+            block.event_id !== item.id &&
+            block.block_id !== item.id &&
+            block.id !== item.eventId &&
+            block.event_id !== item.eventId,
+        ),
+      },
+      scheduleEvents: hydrated.scheduleEvents,
+      sleepEvents: hydrated.sleepEvents.filter(
+        (event) => event.event_id !== item.id && event.event_id !== item.eventId,
+      ),
+    }
+  }
+  const index = nextState.sleep_blocks.findIndex(
+    (block) =>
+      block.id === item.id ||
+      block.event_id === item.id ||
+      block.block_id === item.id ||
+      block.id === item.eventId ||
+      block.event_id === item.eventId,
+  )
+  const previous = index >= 0 ? nextState.sleep_blocks[index] : undefined
+  const merged = mergeSleepBlockRecord(previous, response, item)
+  const sleepBlocks =
+    index >= 0
+      ? nextState.sleep_blocks.map((block, i) => (i === index ? merged : block))
+      : [...nextState.sleep_blocks, merged]
+  return {
+    ...hydrated,
+    state: { ...nextState, sleep_blocks: sleepBlocks },
+  }
+}
+
+function describeConflictItem(conflict: Record<string, unknown>): string {
+  const kind = typeof conflict.kind === 'string' ? conflict.kind : ''
+  if (kind === 'duty') return '执勤'
+  if (kind === 'commute') return '通勤'
+  if (kind === 'flight') {
+    return typeof conflict.flight_id === 'string' ? `航班 ${conflict.flight_id}` : '航班'
+  }
+  if (kind === 'fixed_commitment' || kind === 'existing_fixed_commitment') {
+    return typeof conflict.title === 'string' && conflict.title
+      ? `「${conflict.title}」`
+      : '固定日程'
+  }
+  if (kind === 'sleep_block') return '睡眠安排'
+  if (typeof conflict.title === 'string' && conflict.title) return conflict.title
+  return '其它安排'
+}
+
+function classifyWriteError(
+  error: unknown,
+  fallback: string,
+): { message: string; stale: boolean } {
+  if (error instanceof RoosterApiError) {
+    const payload =
+      error.payload && typeof error.payload === 'object'
+        ? (error.payload as Record<string, unknown>)
+        : undefined
+    const detail =
+      payload && payload.detail && typeof payload.detail === 'object'
+        ? (payload.detail as Record<string, unknown>)
+        : payload
+    const code =
+      (typeof detail?.error_code === 'string' ? detail.error_code : undefined) ??
+      error.code
+    if (code === 'stale_input_revision' || /stale/i.test(error.message)) {
+      return { message: '输入版本已过期，已刷新，请重试', stale: true }
+    }
+    const conflicts = detail && Array.isArray(detail.conflicts)
+      ? (detail.conflicts as unknown[]).filter(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry) && typeof entry === 'object',
+        )
+      : []
+    if (conflicts.length > 0) {
+      const names = [...new Set(conflicts.map(describeConflictItem))]
+      return { message: `与${names.join('、')}冲突，已回弹`, stale: false }
+    }
+    if (error.status === 409) {
+      return { message: `${error.message || '时间冲突'}，已回弹`, stale: false }
+    }
+    return { message: error.message || fallback, stale: false }
+  }
+  return { message: error instanceof Error ? error.message : fallback, stale: false }
 }
 
 function loadStoredProfile(): RoosterProfile {
@@ -103,9 +392,14 @@ export function RoosterApp({
   const [selectedCategory, setSelectedCategory] = useState<TimelineCategory | 'all'>('all')
   const [menuOpen, setMenuOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
-  const [hydrated, setHydrated] = useState<HydratedTimeline>({ state: null, items: [] })
+  const [hydrated, setHydrated] = useState<HydratedTimeline>({
+    state: null,
+    scheduleEvents: [],
+    sleepEvents: [],
+  })
   const [timelineStatus, setTimelineStatus] = useState('')
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [toast, setToast] = useState<ToastState | null>(null)
+  const [detailItemId, setDetailItemId] = useState<string | null>(null)
   const [rosterParsing, setRosterParsing] = useState<RosterParsingState | null>(null)
   const [rosterPreview, setRosterPreview] = useState<RosterPreview | null>(null)
   const [previewCoverageMonth, setPreviewCoverageMonth] = useState<string | null>(null)
@@ -118,6 +412,8 @@ export function RoosterApp({
   const [jumpRequest, setJumpRequest] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const toastTimer = useRef<number | null>(null)
+  const hydrationRef = useRef(hydrated)
+  hydrationRef.current = hydrated
 
   const userId = profile.userId.trim()
   const timeZone = profile.homeTimezone || 'UTC'
@@ -146,11 +442,33 @@ export function RoosterApp({
     [originMs],
   )
 
-  const showToast = useCallback((message: string) => {
-    setToastMessage(message)
-    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setToastMessage(null), 3500)
-  }, [])
+  const showToast = useCallback(
+    (message: string, tone: 'success' | 'error' = 'success') => {
+      setToast({ message, tone })
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+      toastTimer.current = window.setTimeout(() => setToast(null), 3500)
+    },
+    [],
+  )
+
+  const timelineItems = useMemo(
+    () =>
+      buildTimelineItems({
+        scheduleEvents: hydrated.scheduleEvents,
+        sleepEvents: hydrated.sleepEvents,
+        state: hydrated.state,
+      }),
+    [hydrated],
+  )
+
+  const detailItem = useMemo(
+    () => (detailItemId ? timelineItems.find((item) => item.id === detailItemId) ?? null : null),
+    [detailItemId, timelineItems],
+  )
+
+  useEffect(() => {
+    if (detailItemId && !detailItem) setDetailItemId(null)
+  }, [detailItemId, detailItem])
 
   useEffect(
     () => () => {
@@ -178,7 +496,7 @@ export function RoosterApp({
   // Hydrate the live timeline from the real schedule state + schedule/sleep tracks.
   useEffect(() => {
     if (!userId) {
-      setHydrated({ state: null, items: [] })
+      setHydrated({ state: null, scheduleEvents: [], sleepEvents: [] })
       setTimelineStatus('请在设置中填写用户 ID')
       return
     }
@@ -191,15 +509,12 @@ export function RoosterApp({
     ])
       .then(([state, scheduleEvents, sleepEvents]) => {
         if (!live) return
-        setHydrated({
-          state,
-          items: buildTimelineItems({ scheduleEvents, sleepEvents, state }),
-        })
+        setHydrated({ state, scheduleEvents, sleepEvents })
         setTimelineStatus('')
       })
       .catch((error: unknown) => {
         if (!live) return
-        setHydrated({ state: null, items: [] })
+        setHydrated({ state: null, scheduleEvents: [], sleepEvents: [] })
         setTimelineStatus(`读取失败：${errorMessage(error, '无法连接后端')}`)
       })
     return () => {
@@ -367,6 +682,121 @@ export function RoosterApp({
     }
   }
 
+  const failWrite = useCallback(
+    (error: unknown, fallback: string): ActionOutcome => {
+      const { message, stale } = classifyWriteError(error, fallback)
+      showToast(message, 'error')
+      if (stale) setRefreshKey((value) => value + 1)
+      return { ok: false }
+    },
+    [showToast],
+  )
+
+  const handleLockItem = useCallback(
+    async (item: TimelineItem): Promise<ActionOutcome> => {
+      const revision = hydrationRef.current.state?.input_revision ?? 0
+      const isSleep = item.category === 'sleep'
+      const key = makeIdempotencyKey(isSleep ? 'lock-sleep' : 'lock-commitment')
+      try {
+        if (isSleep) {
+          const response = await api.lockSleepBlock(item.id, revision, key)
+          setHydrated((previous) => updateSleepHydration(previous, item, response, 'upsert'))
+        } else {
+          const response = await api.lockCommitment(item.id, revision, key)
+          setHydrated((previous) => updateCommitmentHydration(previous, item, response, 'upsert'))
+        }
+        showToast('已锁定并沉底')
+        return { ok: true }
+      } catch (error: unknown) {
+        return failWrite(error, '锁定失败')
+      }
+    },
+    [api, failWrite, showToast],
+  )
+
+  const handleUnlockItem = useCallback(
+    async (item: TimelineItem): Promise<ActionOutcome> => {
+      const revision = hydrationRef.current.state?.input_revision ?? 0
+      const isSleep = item.category === 'sleep'
+      const key = makeIdempotencyKey(isSleep ? 'unlock-sleep' : 'unlock-commitment')
+      try {
+        if (isSleep) {
+          const response = await api.unlockSleepBlock(item.id, revision, key)
+          setHydrated((previous) => updateSleepHydration(previous, item, response, 'upsert'))
+        } else {
+          const response = await api.unlockCommitment(item.id, revision, key)
+          setHydrated((previous) => updateCommitmentHydration(previous, item, response, 'upsert'))
+        }
+        showToast('已解锁为可调整')
+        return { ok: true }
+      } catch (error: unknown) {
+        return failWrite(error, '解锁失败')
+      }
+    },
+    [api, failWrite, showToast],
+  )
+
+  const handleDeleteItem = useCallback(
+    async (item: TimelineItem): Promise<ActionOutcome> => {
+      const revision = hydrationRef.current.state?.input_revision ?? 0
+      const isSleep = item.category === 'sleep'
+      const key = makeIdempotencyKey(isSleep ? 'delete-sleep' : 'delete-commitment')
+      try {
+        if (isSleep) {
+          const response = await api.deleteSleepBlock(item.id, revision, key)
+          setHydrated((previous) => updateSleepHydration(previous, item, response, 'remove'))
+        } else {
+          const response = await api.deleteCommitment(item.id, revision, key)
+          setHydrated((previous) => updateCommitmentHydration(previous, item, response, 'remove'))
+        }
+        showToast('已删除')
+        return { ok: true }
+      } catch (error: unknown) {
+        return failWrite(error, '删除失败')
+      }
+    },
+    [api, failWrite, showToast],
+  )
+
+  const handlePatchTime = useCallback(
+    async (item: TimelineItem, startUtc: string, endUtc: string): Promise<ActionOutcome> => {
+      if (item.category !== 'commitment') {
+        showToast('睡眠时段暂不支持直接拖动，可锁定、解锁或删除', 'error')
+        return { ok: false }
+      }
+      const revision = hydrationRef.current.state?.input_revision ?? 0
+      const key = makeIdempotencyKey('patch-commitment')
+      try {
+        const response = await api.patchCommitment(
+          item.id,
+          { startUtc, endUtc },
+          revision,
+          key,
+        )
+        setHydrated((previous) => updateCommitmentHydration(previous, item, response, 'upsert'))
+        showToast('时间已调整')
+        return { ok: true }
+      } catch (error: unknown) {
+        return failWrite(error, '调整时间失败')
+      }
+    },
+    [api, failWrite, showToast],
+  )
+
+  const handleToggleLock = useCallback(
+    (item: TimelineItem): Promise<ActionOutcome> => {
+      if (item.locked || item.visualState === 'fixed') {
+        return handleUnlockItem(item)
+      }
+      return handleLockItem(item)
+    },
+    [handleLockItem, handleUnlockItem],
+  )
+
+  const handleOpenDetail = useCallback((item: TimelineItem) => {
+    setDetailItemId(item.id)
+  }, [])
+
   const handleVisibleRangeChange = useCallback(
     (startMs: number) => {
       const day = localDateString(startMs, timeZone)
@@ -476,7 +906,7 @@ export function RoosterApp({
       <main className="flex-1 min-h-0 w-full overflow-hidden relative">
         {userId ? (
           <CalibratedTimeline
-            items={hydrated.items}
+            items={timelineItems}
             selectedCategory={selectedCategory}
             originMs={originMs}
             nowMs={nowMs}
@@ -484,6 +914,11 @@ export function RoosterApp({
             timeZone={timeZone}
             jumpRequest={jumpRequest}
             onVisibleRangeChange={handleVisibleRangeChange}
+            onLockItem={handleLockItem}
+            onDeleteItem={handleDeleteItem}
+            onDragItem={handlePatchTime}
+            onUnlockItem={handleUnlockItem}
+            onOpenDetail={handleOpenDetail}
           />
         ) : (
           <div className="h-full w-full flex flex-col items-center justify-center gap-3 px-6 text-center">
@@ -563,15 +998,37 @@ export function RoosterApp({
         onSelectCategory={setSelectedCategory}
       />
 
-      {toastMessage && (
+      {detailItem && (
+        <DetailDrawer
+          item={detailItem}
+          timeZone={timeZone}
+          onClose={() => setDetailItemId(null)}
+          onSaveTime={handlePatchTime}
+          onToggleLock={handleToggleLock}
+          onDelete={handleDeleteItem}
+        />
+      )}
+
+      {toast && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] glass-card-elevated px-4 py-2 rounded-full border border-[#006564]/30 text-xs font-medium text-[#006564] flex items-center gap-2 shadow-xl whitespace-nowrap"
+          role="status"
+          data-testid="app-toast"
+          data-tone={toast.tone}
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] glass-card-elevated px-4 py-2 rounded-full border text-xs font-medium flex items-center gap-2 shadow-xl whitespace-nowrap ${
+            toast.tone === 'error'
+              ? 'border-rose-300/60 text-rose-700'
+              : 'border-[#006564]/30 text-[#006564]'
+          }`}
         >
-          <Check className="w-3.5 h-3.5 text-emerald-600" />
-          <span>{toastMessage}</span>
+          {toast.tone === 'error' ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+          ) : (
+            <Check className="w-3.5 h-3.5 text-emerald-600" />
+          )}
+          <span>{toast.message}</span>
         </motion.div>
       )}
     </div>
