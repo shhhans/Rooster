@@ -879,7 +879,9 @@ describe('bottom detail/action drawer', () => {
       expect.any(String),
     )
     await waitFor(() => {
-      expect(screen.getByTestId('timeline-strip-c-fixed').style.height).toBe('120px')
+      // Sunk embedded strips stay 34px tall; the left time marker carries the real 120px span.
+      expect(screen.getByTestId('timeline-strip-c-fixed').style.height).toBe('34px')
+      expect(screen.getByTestId('timeline-marker-c-fixed').style.height).toBe('120px')
     })
     expect(api.lockCommitment).not.toHaveBeenCalled()
     expect(screen.getByTestId('revision-indicator')).toHaveTextContent('输入版本 8')

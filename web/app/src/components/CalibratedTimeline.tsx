@@ -19,6 +19,7 @@ import {
   HOUR_PIXEL_HEIGHT,
   MIN_STRIP_HEIGHT,
   TOTAL_HOURS,
+  formatDuration,
   formatMonthDay,
   formatRange,
   getZonedParts,
@@ -59,18 +60,31 @@ interface CardLayout {
   lane: number
 }
 
-interface StripPlacement {
-  leftPercent: number
-  widthPercent: number
+interface SunkStripPlacement {
+  topPx: number
+  isAdjusted: boolean
 }
 
 const LONG_PRESS_MS = 320
 const LONG_PRESS_MOVE_CANCEL_PX = 10
-const STRIP_LANE_GAP_PX = 4
+
+/** Layer 2 sunk embedded strip geometry (matches Coflight STRIP_HEIGHT = 34). */
+const SUNK_STRIP_HEIGHT = 34
+const SUNK_HALF_HOUR_HEIGHT = HOUR_PIXEL_HEIGHT / 2
+const SUNK_HALF_HOUR_CENTER_OFFSET = SUNK_HALF_HOUR_HEIGHT / 2 - SUNK_STRIP_HEIGHT / 2
+const SUNK_MIN_GAP_PX = SUNK_STRIP_HEIGHT + 2
+
+/** Layer 1 ultra-slim time markers: one 5px column per category beside the axis. */
+const MARKER_WIDTH_PX = 5
+const MARKER_GAP_PX = 1
+const MARKER_LANE_COUNT = 4
+const MAIN_RAIL_OFFSET_PX = MARKER_LANE_COUNT * (MARKER_WIDTH_PX + MARKER_GAP_PX) + 3
 
 function stripClass(item: TimelineItem): string {
   if (item.actual) return 'strip-fixed-sleep'
-  if (item.category === 'duty') return 'strip-duty'
+  if (item.category === 'duty') {
+    return item.rawKind === 'flight' ? 'strip-duty strip-flight' : 'strip-duty'
+  }
   if (item.category === 'commute') return 'strip-commute'
   if (item.category === 'sleep') {
     if (item.visualState === 'baseline') return 'strip-baseline-sleep'
@@ -81,63 +95,88 @@ function stripClass(item: TimelineItem): string {
   return 'strip-flexible-commitment'
 }
 
+function sunkStripToneClass(item: TimelineItem): string {
+  if (item.category === 'duty') {
+    return item.rawKind === 'flight'
+      ? 'bg-sky-600/[0.08] border-sky-600/35 text-sky-800'
+      : 'bg-violet-600/[0.08] border-violet-600/35 text-violet-800'
+  }
+  if (item.category === 'commute') {
+    return 'bg-blue-600/[0.08] border-blue-600/35 text-blue-800'
+  }
+  if (item.category === 'sleep' && item.visualState === 'baseline') {
+    return 'bg-[#0e7490]/[0.07] border-[#0e7490]/25 border-dashed text-[#0e7490]'
+  }
+  return 'bg-[#006564]/[0.09] border-[#006564]/35 text-[#004b49]'
+}
+
+function markerLaneLeft(category: TimelineCategory): number {
+  const lane =
+    category === 'duty'
+      ? 0
+      : category === 'commute'
+        ? 1
+        : category === 'sleep'
+          ? 2
+          : 3
+  return lane * (MARKER_WIDTH_PX + MARKER_GAP_PX)
+}
+
 /**
- * Lay overlapping strips side by side in equal-width columns so every
- * time occupation stays visible instead of hiding under a later strip.
+ * Sunk embedded strip placement, inspired by Coflight's
+ * calculateSunkStripPositions: align to the first half-hour center, then
+ * stagger colliding strips downwards into the next half-hour slot so single-
+ * line labels never cover each other.
  */
-function computeStripPlacements(items: RenderableItem[]): Map<string, StripPlacement> {
-  const placements = new Map<string, StripPlacement>()
-  const sorted = [...items].sort(
-    (a, b) => a.topPx - b.topPx || b.heightPx - a.heightPx || a.id.localeCompare(b.id),
-  )
+function computeSunkStripPlacements(
+  items: RenderableItem[],
+): Map<string, SunkStripPlacement> {
+  const placements = new Map<string, SunkStripPlacement>()
+  const sorted = items
+    .filter((item) => item.visualState !== 'flexible')
+    .map((item) => ({
+      item,
+      startY: item.topPx,
+      durationMinutes: item.durationMinutes,
+      topY: item.topPx + SUNK_HALF_HOUR_CENTER_OFFSET,
+      slotIndex: 0,
+      isAdjusted: false,
+    }))
+    .sort(
+      (a, b) =>
+        a.startY - b.startY ||
+        b.durationMinutes - a.durationMinutes ||
+        a.item.id.localeCompare(b.item.id),
+    )
 
-  let cluster: RenderableItem[] = []
-  let clusterEnd = Number.NEGATIVE_INFINITY
-
-  const flushCluster = () => {
-    if (cluster.length === 0) return
-    const laneEnds: number[] = []
-    const laneByItem = new Map<string, number>()
-    for (const item of cluster) {
-      const top = item.topPx
-      const bottom = item.topPx + Math.max(item.heightPx, 8)
-      let lane = laneEnds.findIndex((end) => top >= end + STRIP_LANE_GAP_PX)
-      if (lane === -1) {
-        lane = laneEnds.length
-        laneEnds.push(Number.NEGATIVE_INFINITY)
-      }
-      laneEnds[lane] = bottom
-      laneByItem.set(item.id, lane)
+  let cursorTop = Number.NEGATIVE_INFINITY
+  for (const entry of sorted) {
+    let topY = entry.topY
+    if (topY < cursorTop + SUNK_MIN_GAP_PX) {
+      entry.isAdjusted = true
+      const requiredTop = cursorTop + SUNK_MIN_GAP_PX
+      const slotIndex = Math.max(
+        1,
+        Math.ceil(
+          (requiredTop - entry.startY - SUNK_HALF_HOUR_CENTER_OFFSET) /
+            SUNK_HALF_HOUR_HEIGHT,
+        ),
+      )
+      entry.slotIndex = slotIndex
+      const slotTop =
+        entry.startY + slotIndex * SUNK_HALF_HOUR_HEIGHT + SUNK_HALF_HOUR_CENTER_OFFSET
+      topY = Math.max(slotTop, requiredTop)
     }
-    const laneCount = Math.max(1, laneEnds.length)
-    for (const item of cluster) {
-      const lane = laneByItem.get(item.id) ?? 0
-      placements.set(item.id, {
-        leftPercent: (lane / laneCount) * 100,
-        widthPercent: 100 / laneCount,
-      })
-    }
-    cluster = []
-    clusterEnd = Number.NEGATIVE_INFINITY
+    placements.set(entry.item.id, { topPx: topY, isAdjusted: entry.isAdjusted })
+    cursorTop = topY
   }
-
-  for (const item of sorted) {
-    const top = item.topPx
-    const bottom = item.topPx + Math.max(item.heightPx, 8)
-    if (cluster.length > 0 && top >= clusterEnd + STRIP_LANE_GAP_PX) {
-      flushCluster()
-    }
-    cluster.push(item)
-    clusterEnd = Math.max(clusterEnd, bottom)
-  }
-  flushCluster()
   return placements
 }
 
 function stripZIndex(state: VisualState): number {
-  if (state === 'flexible') return 30
   if (state === 'fixed') return 20
-  return 10
+  if (state === 'baseline') return 10
+  return 15
 }
 
 function stripIcon(item: TimelineItem): React.ReactNode {
@@ -153,6 +192,13 @@ function stripIcon(item: TimelineItem): React.ReactNode {
     return <Clock className={iconClass} aria-hidden="true" />
   }
   if (item.category === 'sleep') {
+    if (item.visualState === 'baseline') {
+      return (
+        <span className="text-xs leading-none" aria-hidden="true">
+          🌙
+        </span>
+      )
+    }
     if (item.visualState === 'fixed' && item.unlockable) {
       return <Lock className={iconClass} aria-hidden="true" />
     }
@@ -173,9 +219,11 @@ function hapticFeedback() {
 interface TimelineStripProps {
   item: RenderableItem
   timeZone: string
+  variant: 'sunk' | 'marker'
   style: React.CSSProperties
   className: string
   canLongPressUnlock: boolean
+  overlapAdjusted?: boolean
   onUnlock: (item: TimelineItem) => void
   onOpenDetail: (item: TimelineItem) => void
 }
@@ -183,9 +231,11 @@ interface TimelineStripProps {
 const TimelineStrip: React.FC<TimelineStripProps> = ({
   item,
   timeZone,
+  variant,
   style,
   className,
   canLongPressUnlock,
+  overlapAdjusted = false,
   onUnlock,
   onOpenDetail,
 }) => {
@@ -250,7 +300,7 @@ const TimelineStrip: React.FC<TimelineStripProps> = ({
   }
 
   const rangeLabel = formatRange(item.visibleStartUtc, item.visibleEndUtc, timeZone)
-  const contentAlignClass = item.heightPx >= 56 ? 'items-start pt-1.5' : 'items-center'
+  const durationLabel = formatDuration(item.durationMinutes)
 
   return (
     <div
@@ -267,6 +317,7 @@ const TimelineStrip: React.FC<TimelineStripProps> = ({
       data-unlockable={item.unlockable ? 'true' : 'false'}
       data-cropped={item.cropped}
       data-long-press-unlockable={canLongPressUnlock ? 'true' : 'false'}
+      data-overlap-adjusted={overlapAdjusted ? 'true' : 'false'}
       style={{ ...style, touchAction: 'pan-y' }}
       className={className}
       onPointerDown={handlePointerDown}
@@ -284,19 +335,30 @@ const TimelineStrip: React.FC<TimelineStripProps> = ({
         if (canLongPressUnlock) event.preventDefault()
       }}
     >
-      <div
-        className={`pointer-events-none flex h-full w-full gap-1.5 overflow-hidden whitespace-nowrap px-2 ${contentAlignClass}`}
-      >
-        <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-          {stripIcon(item)}
+      {variant === 'sunk' ? (
+        <div className="pointer-events-none flex h-full w-full items-center gap-1.5 overflow-hidden whitespace-nowrap">
+          <span className="flex h-4 w-4 shrink-0 items-center justify-center text-current">
+            {stripIcon(item)}
+          </span>
+          <span className="min-w-0 truncate text-[11px] font-semibold leading-none">
+            {item.title}
+          </span>
+          {item.external && (
+            <span className="shrink-0 rounded-full border border-current/15 bg-white/55 px-1.5 py-0.5 text-[9px] font-medium leading-none opacity-80">
+              外部
+            </span>
+          )}
+          <span className="ml-auto flex shrink-0 items-center gap-1 font-mono-numbers text-[10px] font-medium leading-none opacity-80">
+            <span>{rangeLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>{durationLabel}</span>
+          </span>
+        </div>
+      ) : (
+        <span className="sr-only">
+          {item.title} {rangeLabel}
         </span>
-        <span className="min-w-0 truncate text-[11px] font-semibold leading-none">
-          {item.title}
-        </span>
-        <span className="ml-auto shrink-0 font-mono-numbers text-[10px] font-medium leading-none opacity-90">
-          {rangeLabel}
-        </span>
-      </div>
+      )}
     </div>
   )
 }
@@ -461,8 +523,8 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
     return result
   }, [filteredItems, originMs, originEndMs])
 
-  const stripPlacements = useMemo(
-    () => computeStripPlacements(renderableItems),
+  const sunkStripPlacements = useMemo(
+    () => computeSunkStripPlacements(renderableItems),
     [renderableItems],
   )
 
@@ -547,26 +609,27 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
             })}
           </div>
 
-          {/* Compact readable strips spanning the timeline body */}
+          {/* Two-layer Cathay timeline:
+              Layer 1 = slim time occupation markers beside the hour axis;
+              Layer 2 = 34px translucent sunk embedded strips / floating cards */}
           <div
             data-testid="strip-rail"
             className="absolute left-11 right-1 top-0 bottom-0"
           >
             {renderableItems.map((item) => {
-              const placement = stripPlacements.get(item.id) ?? {
-                leftPercent: 0,
-                widthPercent: 100,
-              }
               const canLongPressUnlock =
                 item.visualState === 'fixed' &&
                 item.unlockable &&
                 !item.external &&
                 !item.actual &&
                 (item.category === 'commitment' || item.category === 'sleep')
-              const geometry = {
-                left: `${placement.leftPercent}%`,
-                width: `calc(${placement.widthPercent}% - 2px)`,
+              const markerLeft = markerLaneLeft(item.category)
+              const markerGeometry = {
+                left: `${markerLeft}px`,
+                width: `${MARKER_WIDTH_PX}px`,
               }
+              const isFlexible = item.visualState === 'flexible'
+              const sunkPlacement = sunkStripPlacements.get(item.id)
               return (
                 <React.Fragment key={item.id}>
                   {item.ghostTopPx !== null && item.ghostHeightPx !== null && (
@@ -576,28 +639,65 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
                       data-crop-side={item.cropped}
                       aria-hidden="true"
                       style={{
-                        ...geometry,
+                        ...markerGeometry,
                         top: `${item.ghostTopPx}px`,
                         height: `${item.ghostHeightPx}px`,
                         zIndex: 5,
                       }}
-                      className="absolute rounded-lg strip-cropped-ghost"
+                      className="absolute rounded-full strip-cropped-ghost"
                     />
                   )}
-                  <TimelineStrip
-                    item={item}
-                    timeZone={timeZone}
-                    style={{
-                      ...geometry,
-                      top: `${item.topPx}px`,
-                      height: `${item.heightPx}px`,
-                      zIndex: stripZIndex(item.visualState),
-                    }}
-                    className={`absolute rounded-lg timeline-strip cursor-pointer ${stripClass(item)}`}
-                    canLongPressUnlock={canLongPressUnlock}
-                    onUnlock={handleUnlock}
-                    onOpenDetail={onOpenDetail ?? (() => {})}
-                  />
+                  {isFlexible ? (
+                    <TimelineStrip
+                      item={item}
+                      timeZone={timeZone}
+                      variant="marker"
+                      style={{
+                        ...markerGeometry,
+                        top: `${item.topPx}px`,
+                        height: `${item.heightPx}px`,
+                        zIndex: 15,
+                      }}
+                      className={`absolute rounded-full timeline-strip cursor-pointer ${stripClass(item)}`}
+                      canLongPressUnlock={false}
+                      onUnlock={handleUnlock}
+                      onOpenDetail={onOpenDetail ?? (() => {})}
+                    />
+                  ) : (
+                    <>
+                      <div
+                        data-testid={`timeline-marker-${item.id}`}
+                        data-state={item.visualState}
+                        data-category={item.category}
+                        data-external={item.external ? 'true' : 'false'}
+                        aria-hidden="true"
+                        style={{
+                          ...markerGeometry,
+                          top: `${item.topPx}px`,
+                          height: `${item.heightPx}px`,
+                          zIndex: 6,
+                        }}
+                        className={`pointer-events-none absolute rounded-full timeline-marker ${stripClass(item)}`}
+                      />
+                      <TimelineStrip
+                        item={item}
+                        timeZone={timeZone}
+                        variant="sunk"
+                        overlapAdjusted={sunkPlacement?.isAdjusted ?? false}
+                        style={{
+                          left: `${MAIN_RAIL_OFFSET_PX}px`,
+                          right: 0,
+                          top: `${sunkPlacement?.topPx ?? item.topPx + SUNK_HALF_HOUR_CENTER_OFFSET}px`,
+                          height: `${SUNK_STRIP_HEIGHT}px`,
+                          zIndex: stripZIndex(item.visualState),
+                        }}
+                        className={`absolute rounded-xl border px-3 shadow-2xs timeline-strip cursor-pointer ${sunkStripToneClass(item)} ${stripClass(item)}`}
+                        canLongPressUnlock={canLongPressUnlock}
+                        onUnlock={handleUnlock}
+                        onOpenDetail={onOpenDetail ?? (() => {})}
+                      />
+                    </>
+                  )}
                 </React.Fragment>
               )
             })}
@@ -618,7 +718,10 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
           )}
 
           {/* Floating card slots for Flexible items only */}
-          <div className="absolute left-11 right-1 top-0 bottom-0 z-30 overflow-hidden pointer-events-none">
+          <div
+            className="absolute right-1 top-0 bottom-0 z-30 overflow-hidden pointer-events-none"
+            style={{ left: `calc(2.75rem + ${MAIN_RAIL_OFFSET_PX}px)` }}
+          >
             {cardLayouts.map(({ item, top, lane }) => (
               <TinderSwipeCard
                 key={`card-${item.id}`}
