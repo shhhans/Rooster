@@ -75,11 +75,6 @@ def reset_isolated_db() -> None:
                 except OSError:
                     time.sleep(0.05)
     _service = TimelineService(db_path=db_path)
-    try:
-        from app.services.schedule_proposals import reset_all_proposal_stores
-        reset_all_proposal_stores()
-    except Exception:
-        pass
 
 def close() -> None:
     """Release the underlying SQLite connection. Idempotent."""

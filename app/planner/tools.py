@@ -2916,7 +2916,8 @@ class PlannerToolSession:
     # search
     # ------------------------------------------------------------------
     def _warm_config(self, max_evaluations: int,
-                     max_proposals_per_parent: int) -> EventSearchConfig:
+                     max_proposals_per_parent: int,
+                     max_blocks: int = 8) -> EventSearchConfig:
         total = int(max_evaluations)
         repair_reserve = min(total, max(1, total // 4))
         remaining = total - repair_reserve
@@ -2929,6 +2930,7 @@ class PlannerToolSession:
             window_reanchor_moves=True,
             clip_to_spontaneous=True,
             max_proposals_per_parent=int(max_proposals_per_parent),
+            max_blocks=int(max_blocks),
             repair_reserved_evaluations=repair_reserve,
             hot_neighborhood_reserved_evaluations=hot_reserve,
             cold_reserved_evaluations=cold_reserve,
@@ -3148,6 +3150,7 @@ class PlannerToolSession:
         allowed = {
             'cold_start', 'max_evaluations',
             'max_proposals_per_parent', 'refine_evaluations',
+            'max_blocks',
         }
         unknown = sorted(set(args) - allowed)
         if unknown:
@@ -3168,6 +3171,10 @@ class PlannerToolSession:
         if isinstance(refine_evaluations, bool) or not isinstance(
                 refine_evaluations, int) or refine_evaluations < 1:
             raise ValueError('refine_evaluations must be a positive integer')
+        max_blocks = args.get('max_blocks', 8)
+        if isinstance(max_blocks, bool) or not isinstance(max_blocks, int) \
+                or max_blocks < 1:
+            raise ValueError('max_blocks must be a positive integer')
 
         sleep_state_before = self._sleep_conflict_state()
         if sleep_state_before['pinned_sleep_conflict'] is not None:
@@ -3217,7 +3224,8 @@ class PlannerToolSession:
         landscape = self.landscape
         if use_warm:
             assert seed is not None
-            config = self._warm_config(max_evaluations, max_proposals)
+            config = self._warm_config(max_evaluations, max_proposals,
+                                       max_blocks=max_blocks)
             result = run_event_search(
                 self.kernel, config=config, warm_seeds=[seed],
                 landscape=landscape)
@@ -3228,6 +3236,7 @@ class PlannerToolSession:
                 window_reanchor_moves=True,
                 clip_to_spontaneous=True,
                 max_proposals_per_parent=int(max_proposals),
+                max_blocks=int(max_blocks),
             )
             cold_initial_blocks: list[list[dict[str, Any]]] = []
             if pinned_descriptors:

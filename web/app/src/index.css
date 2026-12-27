@@ -1,0 +1,207 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: #f8f7f4;
+    font-family: 'Plus Jakarta Sans', 'WenQuanYi Micro Hei', 'WenQuanYi Zen Hei', 'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-serif-luxury {
+  font-family: 'Noto Serif SC', serif;
+}
+
+.font-mono-numbers {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cathay glassmorphism & micro-elevation */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 101, 100, 0.08);
+}
+
+.glass-panel-subtle {
+  background: rgba(248, 247, 244, 0.65);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.glass-card-elevated {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 16px 36px -12px rgba(0, 75, 73, 0.12), 0 4px 12px -2px rgba(0, 0, 0, 0.04);
+}
+
+/* Custom scrollbars for the calibrated timeline */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 101, 100, 0.15);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 101, 100, 0.28);
+}
+
+/* Cathay lightweight timeline strips: translucent sunk bars + slim time markers */
+.timeline-strip {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  overflow: hidden;
+  border: 1px solid transparent;
+  transition: height 0.2s ease;
+}
+
+/* Layer 1: ultra-slim time occupation marker next to the hour axis */
+.timeline-marker {
+  border-width: 1px;
+  border-style: solid;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+/* External read-only Duty / Flight / Commute: pale translucent Cathay bars */
+.strip-duty {
+  background-color: rgba(124, 58, 237, 0.08);
+  border-color: rgba(124, 58, 237, 0.35);
+  color: #5b21b6;
+}
+
+.strip-flight {
+  background-color: rgba(2, 132, 199, 0.08);
+  border-color: rgba(2, 132, 199, 0.35);
+  color: #075985;
+}
+
+.strip-commute {
+  background-color: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.35);
+  color: #1e40af;
+}
+
+/* Unlockable Fixed personal commitments / locked sleep blocks */
+.strip-fixed-commitment,
+.strip-fixed-sleep {
+  background-color: rgba(0, 101, 100, 0.09);
+  border-color: rgba(0, 101, 100, 0.35);
+  color: #004b49;
+}
+
+/* Untouched baseline sleep: soft but clearly visible translucent strip */
+.strip-baseline-sleep {
+  background-color: rgba(14, 116, 144, 0.07);
+  border-color: rgba(14, 116, 144, 0.25);
+  border-style: dashed;
+  color: #0e7490;
+  box-shadow: 0 1px 2px rgba(14, 116, 144, 0.06);
+}
+
+/* Flexible personal commitments, newly proposed or unlocked items */
+.strip-flexible-commitment {
+  background-color: rgba(197, 160, 89, 0.85);
+  border-color: rgba(154, 107, 22, 0.55);
+  color: #8a5a10;
+}
+
+.strip-flexible-sleep {
+  background-color: rgba(8, 145, 178, 0.85);
+  border-color: rgba(14, 116, 144, 0.55);
+  color: #0e7490;
+}
+
+/* Single-side cropped remainder: dashed thin ghost segment on the marker rail */
+.strip-cropped-ghost {
+  border: 1px dashed rgba(154, 107, 22, 0.65);
+  background-color: rgba(197, 160, 89, 0.14);
+  box-shadow: none;
+}
+
+/* Layer 1: 14px rounded translucent time ribbons with a crisp same-hue hairline */
+.timeline-marker.strip-duty,
+.timeline-marker.strip-flight,
+.timeline-marker.strip-commute,
+.timeline-marker.strip-fixed-commitment,
+.timeline-marker.strip-fixed-sleep,
+.timeline-marker.strip-flexible-commitment,
+.timeline-marker.strip-flexible-sleep,
+.timeline-marker.strip-baseline-sleep {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-width: 1px;
+  border-style: solid;
+  box-shadow: none;
+}
+
+.timeline-marker.strip-duty {
+  background-color: rgba(124, 58, 237, 0.25);
+  border-color: rgba(124, 58, 237, 0.55);
+}
+
+.timeline-marker.strip-flight {
+  background-color: rgba(2, 132, 199, 0.25);
+  border-color: rgba(2, 132, 199, 0.55);
+}
+
+.timeline-marker.strip-commute {
+  background-color: rgba(37, 99, 235, 0.25);
+  border-color: rgba(37, 99, 235, 0.55);
+}
+
+.timeline-marker.strip-fixed-commitment,
+.timeline-marker.strip-fixed-sleep {
+  background-color: rgba(0, 101, 100, 0.25);
+  border-color: rgba(0, 101, 100, 0.55);
+}
+
+.timeline-marker.strip-flexible-commitment {
+  background-color: rgba(197, 160, 89, 0.25);
+  border-color: rgba(154, 107, 22, 0.55);
+}
+
+.timeline-marker.strip-flexible-sleep {
+  background-color: rgba(8, 145, 178, 0.25);
+  border-color: rgba(14, 116, 144, 0.55);
+}
+
+.timeline-marker.strip-baseline-sleep {
+  background-color: rgba(14, 116, 144, 0.14);
+  border-color: rgba(14, 116, 144, 0.35);
+  border-style: dashed;
+}
+
+@keyframes snapSink {
+  0% {
+    transform: scale(1.02) translateY(-2px);
+    box-shadow: 0 12px 28px -6px rgba(0, 75, 73, 0.25);
+  }
+  45% {
+    transform: scale(0.96) translateY(3px);
+    box-shadow: inset 0 4px 7px rgba(0, 75, 73, 0.25);
+  }
+  100% {
+    transform: scale(0.99) translateY(1px);
+    box-shadow: inset 0 2px 5px 0 rgba(0, 75, 73, 0.14), inset 0 1px 2px 0 rgba(0, 0, 0, 0.08),
+      0 1px 0 0 rgba(255, 255, 255, 0.9);
+  }
+}
+
+.animate-snap-sink {
+  animation: snapSink 0.38s cubic-bezier(0.2, 0.85, 0.35, 1.2) forwards;
+}
