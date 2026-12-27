@@ -12,6 +12,10 @@ import type {
   CommitmentRecord,
   ImportResult,
   MutationMeta,
+  PendingReplanSegment,
+  PendingReplanSummary,
+  ProposeCommitmentDiff,
+  ProposeResult,
   RoosterProfile,
   RosterParseProgress,
   RosterParsingState,
@@ -27,6 +31,7 @@ import { DetailDrawer } from './components/DetailDrawer'
 import { MobileHeader } from './components/MobileHeader'
 import { RosterParsingStatus } from './components/RosterParsingStatus'
 import { RosterPreviewModal } from './components/RosterPreviewModal'
+import { ScheduleControlBar } from './components/ScheduleControlBar'
 import { buildTimelineItems } from './timeline/buildTimelineItems'
 import type { ActionOutcome, TimelineCategory, TimelineItem } from './types/schedule'
 import {
@@ -306,6 +311,213 @@ function describeConflictItem(conflict: Record<string, unknown>): string {
   return '其它安排'
 }
 
+function errorDetail(error: RoosterApiError): Record<string, unknown> | undefined {
+  if (!error.payload || typeof error.payload !== 'object') return undefined
+  const payload = error.payload as Record<string, unknown>
+  if (payload.detail && typeof payload.detail === 'object') {
+    return payload.detail as Record<string, unknown>
+  }
+  return payload
+}
+
+function proposeFailureMessage(error: unknown): string {
+  if (error instanceof RoosterApiError) {
+    const detail = errorDetail(error)
+    const code =
+      (typeof detail?.error_code === 'string' ? detail.error_code : undefined) ?? error.code
+    if (code === 'stale_input_revision' || /stale/i.test(error.message)) {
+      return '输入版本已过期，已保留当前时间轴，请重试'
+    }
+    return error.message || '排程失败，请稍后重试'
+  }
+  return errorMessage(error, '排程失败，请稍后重试')
+}
+
+function replanFailureMessage(error: unknown): string {
+  if (error instanceof RoosterApiError) {
+    const detail = errorDetail(error)
+    const code =
+      (typeof detail?.error_code === 'string' ? detail.error_code : undefined) ?? error.code
+    const reason = typeof detail?.reason_code === 'string' ? detail.reason_code : undefined
+    const serverMessage =
+      (typeof detail?.message === 'string' && detail.message) || error.message
+    if (
+      code === 'replan_infeasible' ||
+      detail?.status === 'infeasible' ||
+      detail?.failure_classification === 'infeasible'
+    ) {
+      const reasonText = reason && reason !== 'no_feasible_plan' ? `（${reason}）` : ''
+      return `重排睡眠不可行${reasonText}：${serverMessage || '当前约束下无法生成可行睡眠方案'}。已保留待重排分段，可调整附近安排后重试。`
+    }
+    if (code === 'stale_input_revision' || /stale/i.test(error.message)) {
+      return '输入版本已过期，已保留待重排分段，请刷新页面后重试。'
+    }
+    return `${serverMessage || '重排睡眠失败'}。已保留待重排分段，请稍后重试。`
+  }
+  return `${errorMessage(error, '重排睡眠失败')}。已保留待重排分段，请稍后重试。`
+}
+
+function commitmentFromDiff(diff: ProposeCommitmentDiff): CommitmentRecord {
+  const timing: 'fixed' | 'flexible' =
+    diff.timing === 'fixed' || diff.locked === true ? 'fixed' : 'flexible'
+  return {
+    id: diff.id,
+    commitment_id: diff.commitment_id ?? diff.id,
+    title: diff.title ?? '个人日程',
+    kind: 'commitment',
+    timing,
+    locked: diff.locked ?? timing === 'fixed',
+    flexible: diff.flexible ?? timing === 'flexible',
+    start_utc:
+      diff.start_utc ?? diff.effective_start_utc ?? diff.visible_start_utc ?? null,
+    end_utc: diff.end_utc ?? diff.effective_end_utc ?? diff.visible_end_utc ?? null,
+    duration_minutes:
+      typeof diff.duration_minutes === 'number' ? diff.duration_minutes : undefined,
+    timezone: diff.timezone ?? 'UTC',
+    original_start_utc: diff.original_start_utc ?? null,
+    original_end_utc: diff.original_end_utc ?? null,
+    requested_start_utc: diff.requested_start_utc ?? null,
+    requested_end_utc: diff.requested_end_utc ?? null,
+    intrusion_status: diff.intrusion_status ?? null,
+  }
+}
+
+function applyProposeResultToState(
+  state: ScheduleState,
+  response: ProposeResult,
+): ScheduleState {
+  const diffs =
+    response.commitments ?? response.commitment_changes ?? response.commitment_diffs ?? []
+  const byId = new Map(diffs.map((diff) => [diff.id, diff]))
+  const deleted = new Set(
+    diffs.filter((diff) => diff.action === 'delete').map((diff) => diff.id),
+  )
+  const commitments: CommitmentRecord[] = []
+  for (const record of state.commitments) {
+    if (deleted.has(record.id) || deleted.has(record.commitment_id)) continue
+    const diff = byId.get(record.id) ?? byId.get(record.commitment_id)
+    if (!diff || diff.action === 'delete') {
+      commitments.push(record)
+      continue
+    }
+    const next: CommitmentRecord = { ...record }
+    const timing = diff.timing
+    if (timing === 'fixed' || timing === 'flexible') next.timing = timing
+    if (typeof diff.locked === 'boolean') next.locked = diff.locked
+    if (typeof diff.flexible === 'boolean') next.flexible = diff.flexible
+    if (diff.title) next.title = diff.title
+    const visibleStart =
+      diff.start_utc ?? diff.effective_start_utc ?? diff.visible_start_utc
+    const visibleEnd = diff.end_utc ?? diff.effective_end_utc ?? diff.visible_end_utc
+    if (visibleStart) next.start_utc = visibleStart
+    if (visibleEnd) next.end_utc = visibleEnd
+    if (typeof diff.duration_minutes === 'number') {
+      next.duration_minutes = diff.duration_minutes
+    }
+    if (diff.timezone) next.timezone = diff.timezone
+    if (diff.original_start_utc) next.original_start_utc = diff.original_start_utc
+    if (diff.original_end_utc) next.original_end_utc = diff.original_end_utc
+    if (diff.requested_start_utc) next.requested_start_utc = diff.requested_start_utc
+    if (diff.requested_end_utc) next.requested_end_utc = diff.requested_end_utc
+    if (diff.intrusion_status !== undefined) {
+      next.intrusion_status = diff.intrusion_status
+    }
+    commitments.push(next)
+  }
+  for (const diff of diffs) {
+    if (diff.action === 'delete') continue
+    const exists = commitments.some(
+      (record) =>
+        record.id === diff.id ||
+        record.commitment_id === diff.id ||
+        record.id === diff.commitment_id ||
+        (diff.commitment_id !== undefined && record.commitment_id === diff.commitment_id),
+    )
+    if (!exists) commitments.push(commitmentFromDiff(diff))
+  }
+
+  const sleepBlocks = [...state.sleep_blocks]
+  const proposedSleepBlocks = Array.isArray(response.sleep_blocks)
+    ? response.sleep_blocks
+    : []
+  for (const proposed of proposedSleepBlocks) {
+    if (!proposed || !proposed.start_utc || !proposed.end_utc) continue
+    const proposedIds = [proposed.id, proposed.event_id, proposed.block_id].filter(
+      (value): value is string => typeof value === 'string' && value.length > 0,
+    )
+    const index = sleepBlocks.findIndex((block) =>
+      [block.id, block.event_id, block.block_id].some(
+        (value) => typeof value === 'string' && proposedIds.includes(value),
+      ),
+    )
+    if (index >= 0) {
+      const existing = sleepBlocks[index]
+      const timing: 'fixed' | 'flexible' =
+        proposed.timing === 'fixed' ? 'fixed' : 'flexible'
+      sleepBlocks[index] = {
+        ...existing,
+        role: proposed.role ?? existing.role,
+        timing,
+        locked: proposed.locked ?? timing === 'fixed',
+        flexible: proposed.flexible ?? timing === 'flexible',
+        pinned:
+          typeof proposed.pinned === 'boolean' ? proposed.pinned : existing.pinned,
+        start_utc: proposed.start_utc,
+        end_utc: proposed.end_utc,
+        duration_minutes:
+          typeof proposed.duration_minutes === 'number'
+            ? proposed.duration_minutes
+            : existing.duration_minutes,
+      }
+      continue
+    }
+    const fallbackId = proposed.block_id ?? proposed.id ?? `proposed-sleep-${sleepBlocks.length}`
+    const timing: 'fixed' | 'flexible' =
+      proposed.timing === 'fixed' ? 'fixed' : 'flexible'
+    sleepBlocks.push({
+      id: proposed.id ?? fallbackId,
+      event_id: proposed.event_id ?? proposed.id ?? fallbackId,
+      block_id: proposed.block_id ?? fallbackId,
+      track: 'sleep',
+      title: 'sleep',
+      role: proposed.role ?? 'main',
+      timing,
+      locked: proposed.locked ?? timing === 'fixed',
+      flexible: proposed.flexible ?? timing === 'flexible',
+      pinned: Boolean(proposed.pinned),
+      start_utc: proposed.start_utc,
+      end_utc: proposed.end_utc,
+      duration_minutes:
+        typeof proposed.duration_minutes === 'number'
+          ? proposed.duration_minutes
+          : (Date.parse(proposed.end_utc) - Date.parse(proposed.start_utc)) / 60000,
+      timezone: proposed.timezone ?? commitments[0]?.timezone ?? 'UTC',
+      realization: 'planned',
+      source: 'agent',
+    })
+  }
+
+  return {
+    ...state,
+    input_revision:
+      typeof response.input_revision === 'number'
+        ? response.input_revision
+        : state.input_revision,
+    commitments,
+    sleep_blocks: sleepBlocks,
+  }
+}
+
+function summarizeSegments(segments: PendingReplanSegment[]): PendingReplanSummary {
+  return {
+    active: segments.length > 0,
+    count: segments.length,
+    segments,
+    window_start_utc: segments[0]?.start_utc ?? null,
+    window_end_utc: segments.length ? segments[segments.length - 1].end_utc : null,
+  }
+}
+
 function classifyWriteError(
   error: unknown,
   fallback: string,
@@ -400,6 +612,12 @@ export function RoosterApp({
   const [timelineStatus, setTimelineStatus] = useState('')
   const [toast, setToast] = useState<ToastState | null>(null)
   const [detailItemId, setDetailItemId] = useState<string | null>(null)
+  const [nlMessage, setNlMessage] = useState('')
+  const [nlBusy, setNlBusy] = useState(false)
+  const [nlError, setNlError] = useState<string | null>(null)
+  const [replanBusy, setReplanBusy] = useState(false)
+  const [replanError, setReplanError] = useState<string | null>(null)
+  const [floatingSleepIds, setFloatingSleepIds] = useState<Set<string> | null>(null)
   const [rosterParsing, setRosterParsing] = useState<RosterParsingState | null>(null)
   const [rosterPreview, setRosterPreview] = useState<RosterPreview | null>(null)
   const [previewCoverageMonth, setPreviewCoverageMonth] = useState<string | null>(null)
@@ -457,8 +675,9 @@ export function RoosterApp({
         scheduleEvents: hydrated.scheduleEvents,
         sleepEvents: hydrated.sleepEvents,
         state: hydrated.state,
+        floatingSleepIds,
       }),
-    [hydrated],
+    [hydrated, floatingSleepIds],
   )
 
   const detailItem = useMemo(
@@ -723,6 +942,20 @@ export function RoosterApp({
         if (isSleep) {
           const response = await api.unlockSleepBlock(item.id, revision, key)
           setHydrated((previous) => updateSleepHydration(previous, item, response, 'upsert'))
+          setFloatingSleepIds((previous) => {
+            if (previous === null) return previous
+            const next = new Set(previous)
+            for (const identifier of [
+              item.id,
+              item.eventId,
+              response.id,
+              response.event_id,
+              response.block_id,
+            ]) {
+              if (typeof identifier === 'string' && identifier) next.add(identifier)
+            }
+            return next
+          })
         } else {
           const response = await api.unlockCommitment(item.id, revision, key)
           setHydrated((previous) => updateCommitmentHydration(previous, item, response, 'upsert'))
@@ -792,6 +1025,138 @@ export function RoosterApp({
     },
     [handleLockItem, handleUnlockItem],
   )
+
+  const handleSubmitNl = useCallback(async () => {
+    const message = nlMessage.trim()
+    if (!message || nlBusy || !userId) return
+    const revision = hydrationRef.current.state?.input_revision ?? 0
+    const idempotencyKey = makeIdempotencyKey('propose-schedule')
+    setNlBusy(true)
+    setNlError(null)
+    try {
+      const response = await api.proposeSchedule(
+        userId,
+        message,
+        revision,
+        idempotencyKey,
+      )
+      const [state, scheduleEvents, sleepEvents] = await Promise.all([
+        api.getScheduleState(userId),
+        api.listScheduleEvents(userId, fetchStartIso, fetchEndIso),
+        api.listSleepEvents(userId, fetchStartIso, fetchEndIso),
+      ])
+      setHydrated({
+        state: applyProposeResultToState(state, response),
+        scheduleEvents,
+        sleepEvents,
+      })
+      const changedSleepIds = response.changed_sleep_ids ?? []
+      if (response.sleep_changes?.has_changes || changedSleepIds.length > 0) {
+        setFloatingSleepIds(new Set(changedSleepIds))
+      }
+      setNlMessage('')
+      const reply =
+        response.assistant_message ?? response.reply ?? response.message ?? ''
+      showToast(reply || '已更新日程')
+    } catch (error: unknown) {
+      const messageText = proposeFailureMessage(error)
+      setNlError(messageText)
+      showToast(messageText, 'error')
+    } finally {
+      setNlBusy(false)
+    }
+  }, [
+    api,
+    fetchEndIso,
+    fetchStartIso,
+    nlBusy,
+    nlMessage,
+    showToast,
+    userId,
+  ])
+
+  const handleReplan = useCallback(async () => {
+    const current = hydrationRef.current.state
+    const segments = current?.pending_replan_segments ?? []
+    if (!current || segments.length === 0 || replanBusy || !userId) return
+    const windows = segments.map((segment) => ({
+      window_start_utc: segment.start_utc,
+      window_end_utc: segment.end_utc,
+    }))
+    const revision = current.input_revision
+    const idempotencyKey = makeIdempotencyKey('replan-sleep')
+    setReplanBusy(true)
+    setReplanError(null)
+    try {
+      const response = await api.replanSchedule(
+        userId,
+        windows,
+        revision,
+        idempotencyKey,
+      )
+      setHydrated((previous) => {
+        if (!previous.state) return previous
+        const nextSegments =
+          response.pending_replan_segments ?? previous.state.pending_replan_segments
+        const nextSummary =
+          response.pending_replan ??
+          (response.pending_replan_segments
+            ? summarizeSegments(nextSegments)
+            : previous.state.pending_replan ?? summarizeSegments(nextSegments))
+        const hasPending =
+          typeof response.has_pending_replan === 'boolean'
+            ? response.has_pending_replan
+            : Boolean(nextSummary.active)
+        let nextSleepBlocks = previous.state.sleep_blocks
+        if (response.sleep_blocks) {
+          nextSleepBlocks = response.sleep_blocks
+        } else if (
+          response.changed_sleep_blocks ||
+          response.unchanged_sleep_blocks
+        ) {
+          const removed = new Set(response.removed_sleep_ids ?? [])
+          const kept = previous.state.sleep_blocks.filter(
+            (block) =>
+              !removed.has(block.id) &&
+              !removed.has(block.event_id) &&
+              !removed.has(block.block_id),
+          )
+          nextSleepBlocks = [
+            ...kept,
+            ...(response.unchanged_sleep_blocks ?? []),
+            ...(response.changed_sleep_blocks ?? []),
+          ]
+        }
+        return {
+          ...previous,
+          state: {
+            ...previous.state,
+            input_revision:
+              typeof response.input_revision === 'number'
+                ? response.input_revision
+                : previous.state.input_revision,
+            pending_replan_segments: nextSegments,
+            pending_replan: nextSummary,
+            has_pending_replan: hasPending,
+            sleep_blocks: nextSleepBlocks,
+          },
+        }
+      })
+      const changedIds = response.changed_sleep_ids ?? []
+      setFloatingSleepIds(new Set(changedIds))
+      showToast(
+        changedIds.length > 0
+          ? `已重排睡眠 · ${changedIds.length} 处变化`
+          : '睡眠已重排',
+      )
+    } catch (error: unknown) {
+      const messageText = replanFailureMessage(error)
+      setReplanError(messageText)
+      showToast(messageText, 'error')
+    } finally {
+      setReplanBusy(false)
+    }
+  }, [api, replanBusy, showToast, userId])
 
   const handleOpenDetail = useCallback((item: TimelineItem) => {
     setDetailItemId(item.id)
@@ -956,6 +1321,24 @@ export function RoosterApp({
         )}
       </main>
 
+      {userId && (
+        <ScheduleControlBar
+          nlMessage={nlMessage}
+          onNlMessageChange={setNlMessage}
+          onSubmitNl={() => {
+            void handleSubmitNl()
+          }}
+          nlBusy={nlBusy}
+          nlError={nlError}
+          pendingSegmentCount={pendingSegments.length}
+          onReplan={() => {
+            void handleReplan()
+          }}
+          replanBusy={replanBusy}
+          replanError={replanError}
+        />
+      )}
+
       {rosterPreview && (
         <RosterPreviewModal
           preview={rosterPreview}
@@ -1017,7 +1400,7 @@ export function RoosterApp({
           role="status"
           data-testid="app-toast"
           data-tone={toast.tone}
-          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] glass-card-elevated px-4 py-2 rounded-full border text-xs font-medium flex items-center gap-2 shadow-xl whitespace-nowrap ${
+          className={`fixed bottom-28 left-1/2 -translate-x-1/2 z-[70] glass-card-elevated px-4 py-2 rounded-full border text-xs font-medium flex items-center gap-2 shadow-xl whitespace-nowrap ${
             toast.tone === 'error'
               ? 'border-rose-300/60 text-rose-700'
               : 'border-[#006564]/30 text-[#006564]'

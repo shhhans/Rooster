@@ -11,6 +11,12 @@ interface BuildTimelineInput {
   scheduleEvents: TimelineEvent[]
   sleepEvents: TimelineEvent[]
   state: ScheduleState | null
+  /**
+   * When provided, only flexible sleep blocks matching one of these
+   * identifiers (id / event_id / block_id) float as swipe cards; every other
+   * sleep block renders as a quiet strip.
+   */
+  floatingSleepIds?: Set<string> | null
 }
 
 interface SleepInterval {
@@ -152,12 +158,49 @@ function computeSingleSideCrop(
 
 function commitmentItem(record: CommitmentRecord): TimelineItem | null {
   if (!record.start_utc || !record.end_utc) return null
-  const startMs = parseInstant(record.start_utc, record.timezone || 'UTC')
-  const endMs = parseInstant(record.end_utc, record.timezone || 'UTC')
+  const timeZone = record.timezone || 'UTC'
+  const startMs = parseInstant(record.start_utc, timeZone)
+  const endMs = parseInstant(record.end_utc, timeZone)
   if (startMs === null || endMs === null || endMs <= startMs) return null
   const timing: 'fixed' | 'flexible' = record.timing === 'fixed' ? 'fixed' : 'flexible'
   const visualState: VisualState = timing === 'fixed' ? 'fixed' : 'flexible'
   const title = asText(record.title) ?? '个人日程'
+
+  let displayStartMs = startMs
+  let displayEndMs = endMs
+  let cropped: CropSide = 'none'
+  let cropInfo: TimelineItem['cropInfo']
+  if (timing === 'flexible' && record.original_start_utc && record.original_end_utc) {
+    const originalStartMs = parseInstant(record.original_start_utc, timeZone)
+    const originalEndMs = parseInstant(record.original_end_utc, timeZone)
+    if (
+      originalStartMs !== null &&
+      originalEndMs !== null &&
+      originalEndMs > originalStartMs &&
+      (originalStartMs !== startMs || originalEndMs !== endMs)
+    ) {
+      displayStartMs = originalStartMs
+      displayEndMs = originalEndMs
+      if (startMs > originalStartMs) {
+        cropped = 'left'
+        cropInfo = {
+          originalStartUtc: toIso(originalStartMs),
+          originalEndUtc: toIso(originalEndMs),
+          hiddenStartUtc: toIso(originalStartMs),
+          hiddenEndUtc: toIso(startMs),
+        }
+      } else {
+        cropped = 'right'
+        cropInfo = {
+          originalStartUtc: toIso(originalStartMs),
+          originalEndUtc: toIso(originalEndMs),
+          hiddenStartUtc: toIso(endMs),
+          hiddenEndUtc: toIso(originalEndMs),
+        }
+      }
+    }
+  }
+
   return {
     id: record.id,
     eventId: record.commitment_id || record.id,
@@ -166,8 +209,8 @@ function commitmentItem(record: CommitmentRecord): TimelineItem | null {
     kindLabel: '个人日程',
     title,
     subtitle: '个人日程',
-    startUtc: toIso(startMs),
-    endUtc: toIso(endMs),
+    startUtc: toIso(displayStartMs),
+    endUtc: toIso(displayEndMs),
     visibleStartUtc: toIso(startMs),
     visibleEndUtc: toIso(endMs),
     durationMinutes: (endMs - startMs) / 60000,
@@ -175,27 +218,45 @@ function commitmentItem(record: CommitmentRecord): TimelineItem | null {
     external: false,
     unlockable: true,
     locked: timing === 'fixed',
-    cropped: 'none',
+    cropped,
+    cropInfo,
     source: 'commitment',
-    timezone: record.timezone || 'UTC',
+    timezone: timeZone,
   }
 }
 
-function sleepBlockItem(block: SleepBlockRecord): TimelineItem | null {
+function sleepBlockItem(
+  block: SleepBlockRecord,
+  floatingSleepIds: Set<string> | null,
+): TimelineItem | null {
   if (!block.start_utc || !block.end_utc) return null
   const startMs = parseInstant(block.start_utc, block.timezone || 'UTC')
   const endMs = parseInstant(block.end_utc, block.timezone || 'UTC')
   if (startMs === null || endMs === null || endMs <= startMs) return null
   const timing: 'fixed' | 'flexible' = block.timing === 'fixed' ? 'fixed' : 'flexible'
   const source = block.source ?? 'planned'
-  const { visualState, unlockable, locked } = classifySleep(timing, source, false)
+  const matchesFloating =
+    floatingSleepIds === null ||
+    [block.id, block.event_id, block.block_id].some(
+      (candidate) => typeof candidate === 'string' && floatingSleepIds.has(candidate),
+    )
+  const quietFlexible =
+    timing !== 'fixed' &&
+    (source === 'baseline' || (floatingSleepIds !== null && !matchesFloating))
+  const { visualState, unlockable, locked } = quietFlexible
+    ? { visualState: 'baseline' as VisualState, unlockable: false, locked: false }
+    : classifySleep(timing, source, false)
+  const title =
+    visualState === 'baseline' && source !== 'baseline'
+      ? '睡眠安排'
+      : sleepTitle(visualState, false)
   return {
     id: block.id,
     eventId: block.event_id || block.id,
     category: 'sleep',
     rawKind: 'sleep',
     kindLabel: '睡眠',
-    title: sleepTitle(visualState, false),
+    title,
     subtitle: '计划睡眠',
     startUtc: toIso(startMs),
     endUtc: toIso(endMs),
@@ -314,7 +375,12 @@ function rawSleepItem(event: TimelineEvent): TimelineItem | null {
   }
 }
 
-export function buildTimelineItems({ scheduleEvents, sleepEvents, state }: BuildTimelineInput): TimelineItem[] {
+export function buildTimelineItems({
+  scheduleEvents,
+  sleepEvents,
+  state,
+  floatingSleepIds = null,
+}: BuildTimelineInput): TimelineItem[] {
   const items: TimelineItem[] = []
   const commitments = state?.commitments ?? []
   const sleepBlocks = state?.sleep_blocks ?? []
@@ -331,7 +397,8 @@ export function buildTimelineItems({ scheduleEvents, sleepEvents, state }: Build
   for (const block of sleepBlocks) {
     sleepIds.add(block.id)
     if (block.event_id) sleepIds.add(block.event_id)
-    const item = sleepBlockItem(block)
+    if (block.block_id) sleepIds.add(block.block_id)
+    const item = sleepBlockItem(block, floatingSleepIds)
     if (item) items.push(item)
   }
 
@@ -356,6 +423,11 @@ export function buildTimelineItems({ scheduleEvents, sleepEvents, state }: Build
   for (const event of sleepEvents) {
     if (event.retracted || event.superseded_by) continue
     if (sleepIds.has(event.event_id)) continue
+    const isActual =
+      event.realization === 'actual' || event.status === 'occurred'
+    // When schedule state is present it is authoritative for planned sleep
+    // rows; cached planned sleep events missing from it are stale/retracted.
+    if (state && !isActual) continue
     const item = rawSleepItem(event)
     if (item) items.push(item)
   }

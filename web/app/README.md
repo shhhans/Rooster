@@ -51,6 +51,8 @@ pnpm preview     # preview the production build
 | Delete a Commitment | `DELETE /api/v1/commitments/{id}` |
 | Lock / unlock a Sleep Block | `POST /api/v1/sleep/blocks/{id}/lock`, `POST /api/v1/sleep/blocks/{id}/unlock` |
 | Delete a Sleep Block | `DELETE /api/v1/sleep/blocks/{id}` |
+| Natural-language scheduling | `POST /api/v1/schedule/propose` |
+| Deterministic local sleep replan | `POST /api/v1/schedule/replan` |
 
 Every write sends the current `input_revision` plus a fresh
 `Idempotency-Key` (header and body) and applies the returned revision and
@@ -97,5 +99,21 @@ pending-replan segments to the hydrated state.
   Delete (the #107 backend has no Sleep Block interval `PATCH`); `Duty` and
   `Commute` are strictly read-only with no edit/unlock/delete controls.
 
-Natural-language scheduling input and the bottom "重排睡眠" trigger remain out
-of scope for #109 and land in #110.
+## Natural-language scheduling & local sleep replan (#110)
+
+- **Bottom compact NL input** sends one sentence to `POST /api/v1/schedule/propose`
+  with the current `input_revision` and a fresh `Idempotency-Key`. Loading and
+  error states are explicit; failures leave the timeline untouched. Committed
+  Agent-determined `Fixed` items land immediately as settled strips while new
+  `Flexible` commitments and changed sleep blocks render as floating
+  `TinderSwipeCard`s. There is no global Accept Proposal button or whole-turn
+  undo.
+- **Server-persisted pending-replan prompt**: active segments hydrate from
+  `GET /api/v1/schedule/state` on load/refresh. The bottom "重排睡眠" button only
+  illuminates after `unfix`, `drag`, or `refuse` mutations (never after no-op or
+  `Fix`) and submits each pending segment as a separate authorized window.
+- **Deterministic local replan**: tapping "重排睡眠" calls
+  `POST /api/v1/schedule/replan`; only `changed_sleep_ids` float as swipe cards
+  while unchanged and baseline sleep stay quiet strips. Infeasible or failed
+  responses leave the timeline and pending-replan indicator intact with a clear
+  actionable message.

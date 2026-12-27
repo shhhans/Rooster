@@ -105,6 +105,19 @@ function makeApi(overrides: Partial<RoosterApi> = {}): RoosterApi {
       ): Promise<RosterPreview> => rosterPreview,
     ),
     confirmRoster: vi.fn(async () => importResult),
+    proposeSchedule: vi.fn(async () => ({
+      status: 'committed',
+      input_revision: 8,
+      commitments: [],
+    })),
+    replanSchedule: vi.fn(async () => ({
+      ok: true,
+      status: 'replanned',
+      input_revision: 8,
+      changed_sleep_ids: [],
+      sleep_blocks: [],
+      pending_replan_segments: [],
+    })),
     lockCommitment: vi.fn(async (id: string) => ({
       id,
       commitment_id: id,

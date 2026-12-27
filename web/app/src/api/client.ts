@@ -7,6 +7,9 @@ import type {
   ConfirmRosterInput,
   ImportResult,
   ParsedRosterItem,
+  ProposeResult,
+  ReplanResult,
+  ReplanWindow,
   RoosterProfile,
   RosterParseProgress,
   RosterPreview,
@@ -59,6 +62,18 @@ export interface RoosterApi {
     onProgress?: (progress: RosterParseProgress) => void,
   ): Promise<RosterPreview>
   confirmRoster(input: ConfirmRosterInput): Promise<ImportResult>
+  proposeSchedule(
+    userId: string,
+    message: string,
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<ProposeResult>
+  replanSchedule(
+    userId: string,
+    windows: ReplanWindow[],
+    inputRevision: number,
+    idempotencyKey: string,
+  ): Promise<ReplanResult>
   lockCommitment(
     commitmentId: string,
     inputRevision: number,
@@ -342,6 +357,26 @@ export const roosterApi: RoosterApi = {
         profile: input.profile,
       }),
     })
+  },
+
+  proposeSchedule(userId, message, inputRevision, idempotencyKey) {
+    return mutationRequest<ProposeResult>(
+      '/api/v1/schedule/propose',
+      'POST',
+      { user_id: userId, message },
+      inputRevision,
+      idempotencyKey,
+    )
+  },
+
+  replanSchedule(userId, windows, inputRevision, idempotencyKey) {
+    return mutationRequest<ReplanResult>(
+      '/api/v1/schedule/replan',
+      'POST',
+      { user_id: userId, windows },
+      inputRevision,
+      idempotencyKey,
+    )
   },
 
   lockCommitment(commitmentId, inputRevision, idempotencyKey) {

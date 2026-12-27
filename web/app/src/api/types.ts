@@ -48,6 +48,11 @@ export interface CommitmentRecord {
   duration_minutes?: number
   timezone: string
   linked_peak_id?: string | null
+  original_start_utc?: string | null
+  original_end_utc?: string | null
+  requested_start_utc?: string | null
+  requested_end_utc?: string | null
+  intrusion_status?: string | null
 }
 
 export interface SleepBlockRecord {
@@ -129,6 +134,98 @@ export interface CommitmentPatch {
   startUtc?: string
   endUtc?: string
   title?: string
+}
+
+export interface ProposeCommitmentDiff {
+  action: 'create' | 'update' | 'delete' | string
+  id: string
+  commitment_id?: string
+  title?: string
+  timing?: 'fixed' | 'flexible'
+  proposed_timing?: 'fixed' | 'flexible'
+  locked?: boolean
+  flexible?: boolean
+  start_utc?: string | null
+  end_utc?: string | null
+  effective_start_utc?: string | null
+  effective_end_utc?: string | null
+  visible_start_utc?: string | null
+  visible_end_utc?: string | null
+  requested_start_utc?: string | null
+  requested_end_utc?: string | null
+  original_start_utc?: string | null
+  original_end_utc?: string | null
+  intrusion_status?: string | null
+  duration_minutes?: number | null
+  timezone?: string
+}
+
+export interface ProposedSleepBlock {
+  id?: string
+  event_id?: string
+  block_id?: string
+  track?: string
+  title?: string
+  role?: string
+  pinned?: boolean
+  timing?: 'fixed' | 'flexible'
+  locked?: boolean
+  flexible?: boolean
+  start_utc?: string | null
+  end_utc?: string | null
+  duration_minutes?: number | null
+  timezone?: string
+}
+
+export interface ProposeResult {
+  status?: string
+  user_id?: string
+  base_revision?: number
+  previous_input_revision?: number
+  input_revision: number
+  applied?: boolean
+  written?: boolean
+  commitments?: ProposeCommitmentDiff[]
+  commitment_changes?: ProposeCommitmentDiff[]
+  commitment_diffs?: ProposeCommitmentDiff[]
+  applied_commitments?: ProposeCommitmentDiff[]
+  sleep_blocks?: ProposedSleepBlock[]
+  sleep_plan_blocks?: ProposedSleepBlock[]
+  changed_sleep_ids?: string[]
+  unchanged_sleep_ids?: string[]
+  removed_sleep_ids?: string[]
+  sleep_changes?: { has_changes?: boolean }
+  assistant_message?: string
+  reply?: string
+  message?: string
+  has_changes?: boolean
+  [key: string]: unknown
+}
+
+export interface ReplanWindow {
+  window_start_utc: string
+  window_end_utc: string
+}
+
+export interface ReplanResult {
+  ok?: boolean
+  status?: string
+  user_id?: string
+  base_revision?: number
+  previous_input_revision?: number
+  input_revision: number
+  applied?: boolean
+  written?: boolean
+  windows?: ReplanWindow[]
+  changed_sleep_ids?: string[]
+  unchanged_sleep_ids?: string[]
+  removed_sleep_ids?: string[]
+  sleep_blocks?: SleepBlockRecord[]
+  changed_sleep_blocks?: SleepBlockRecord[]
+  unchanged_sleep_blocks?: SleepBlockRecord[]
+  pending_replan_segments?: PendingReplanSegment[]
+  pending_replan?: PendingReplanSummary
+  has_pending_replan?: boolean
 }
 
 export interface TimelineEvent {
