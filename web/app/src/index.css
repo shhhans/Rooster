@@ -64,7 +64,10 @@
 
 /* Three visual states for timeline strips */
 .timeline-strip {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+  border: 1px solid transparent;
+  transition: height 0.2s ease;
 }
 
 /* Settled Fixed: solid colored strips. Duty / Commute are external and read-only. */
@@ -73,8 +76,10 @@
   background-image: repeating-linear-gradient(
     135deg,
     rgba(255, 255, 255, 0.28) 0 2px,
-    transparent 2px 6px
+    transparent 2px 7px
   );
+  border-color: rgba(69, 54, 112, 0.9);
+  color: #ffffff;
 }
 
 .strip-commute {
@@ -82,41 +87,54 @@
   background-image: repeating-linear-gradient(
     90deg,
     rgba(255, 255, 255, 0.34) 0 2px,
-    transparent 2px 5px
+    transparent 2px 6px
   );
+  border-color: rgba(29, 78, 216, 0.9);
+  color: #ffffff;
 }
 
 /* Unlockable Fixed personal commitments / locked sleep blocks. */
 .strip-fixed-commitment {
   background-color: #006564;
+  border-color: #004b49;
+  color: #ffffff;
 }
 
 .strip-fixed-sleep {
   background-color: #0e7490;
+  border-color: #075985;
+  color: #ffffff;
 }
 
-/* Untouched baseline sleep: soft pale strips, never floating cards. */
+/* Untouched baseline sleep: soft but clearly visible strip, never a floating card. */
 .strip-baseline-sleep {
-  background-color: rgba(14, 116, 144, 0.16);
-  border: 1px solid rgba(14, 116, 144, 0.26);
-  box-shadow: none;
+  background-color: #d7eff3;
+  border: 1px solid rgba(14, 116, 144, 0.55);
+  border-left: 4px solid #0e7490;
+  color: #0b4f5c;
+  box-shadow: 0 1px 2px rgba(14, 116, 144, 0.14);
 }
 
 /* Flexible personal commitments, newly proposed or unlocked items. */
 .strip-flexible-commitment {
   background-color: #c5a059;
+  border-color: rgba(154, 107, 22, 0.85);
+  color: #ffffff;
 }
 
 .strip-flexible-sleep {
   background-color: #0891b2;
+  border-color: #0e7490;
+  color: #ffffff;
 }
 
 /* Single-side cropped remainder of a flexible commitment. */
 .strip-cropped-ghost {
-  border: 1px dashed rgba(154, 107, 22, 0.55);
+  border: 1px dashed rgba(154, 107, 22, 0.65);
+  background-color: rgba(197, 160, 89, 0.12);
   background-image: repeating-linear-gradient(
     45deg,
-    rgba(154, 107, 22, 0.14) 0 4px,
+    rgba(154, 107, 22, 0.16) 0 4px,
     transparent 4px 8px
   );
 }

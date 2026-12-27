@@ -413,6 +413,9 @@ describe('RoosterApp live timeline hydration', () => {
     expect(fixedSleep).toHaveAttribute('data-state', 'fixed')
     expect(fixedSleep).toHaveClass('strip-fixed-sleep')
     expect(fixedSleep).toHaveAttribute('data-unlockable', 'true')
+    expect(fixedSleep).toHaveTextContent('锁定睡眠')
+    expect(fixedSleep).toHaveTextContent('22:00')
+    expect(fixedSleep).toHaveTextContent('06:00')
 
     const actualSleep = screen.getByTestId('timeline-strip-sleep-actual')
     expect(actualSleep).toHaveAttribute('data-state', 'fixed')
@@ -422,6 +425,9 @@ describe('RoosterApp live timeline hydration', () => {
     const baseline = screen.getByTestId('timeline-strip-sleep-base')
     expect(baseline).toHaveAttribute('data-state', 'baseline')
     expect(baseline).toHaveClass('strip-baseline-sleep')
+    expect(baseline).toHaveTextContent('基线睡眠')
+    expect(baseline).toHaveTextContent('22:00')
+    expect(baseline).toHaveTextContent('06:00')
     expect(screen.queryByTestId('flexible-card-sleep-base')).not.toBeInTheDocument()
 
     // State 3 — flexible items render colored strips paired with floating card slots.
