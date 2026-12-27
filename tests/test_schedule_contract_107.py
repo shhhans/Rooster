@@ -863,3 +863,108 @@ def test_legacy_proposal_routes_removed_and_errors_are_sanitized(tmp_path):
         }, headers={'Idempotency-Key': 'bad-window'})
         assert bad.status_code == 400, bad.text
         assert_privacy_clean(bad.json())
+
+
+# ---------------------------------------------------------------------------
+# 8. Unchanged / protected sleep blocks survive propose without rebuild
+# ---------------------------------------------------------------------------
+def test_propose_with_unchanged_sleep_signature_preserves_locked_block(
+        tmp_path, fast_ablation):
+    app, client = _client(tmp_path)
+    with client:
+        store = app.state.timeline_service.store
+        _seed_planned_sleep(store, 'sleep-locked',
+                            '2026-06-02T14:00:00Z', '2026-06-02T16:00:00Z',
+                            block_id='locked-block')
+        locked = _post_sleep_lock(
+            client, 'locked-block', input_revision=_revision(app),
+            key='sleep-lock-unchanged')
+        assert locked.status_code == 200, locked.text
+        script = [
+            {'tool_calls': [
+                {'name': 'modify_commitment', 'arguments': {
+                    'action': 'create', 'title': 'gym',
+                    'timing': 'flexible',
+                    'start_utc': '2026-06-02T18:00:00Z',
+                    'end_utc': '2026-06-02T19:00:00Z',
+                    'target_pct': 150,
+                }},
+            ]},
+            '已加入健身安排。',
+        ]
+        response = _propose(client, app, input_revision=_revision(app),
+                            key='prop-sleep-unchanged', script=script)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert_privacy_clean(payload)
+        assert payload['sleep_plan']['has_changes'] is False
+        assert payload['changed_sleep_ids'] == []
+        assert payload['removed_sleep_ids'] == []
+        blocks_response = client.get(
+            '/api/v1/sleep/blocks', params={'user_id': 'Eva'})
+        assert blocks_response.status_code == 200, blocks_response.text
+        blocks = blocks_response.json()['sleep_blocks']
+        assert len(blocks) == 1
+        block = blocks[0]
+        assert block['block_id'] == 'locked-block'
+        assert block['event_id'] == 'sleep-locked'
+        assert block['timing'] == 'fixed'
+        assert block['locked'] is True
+        assert block['pinned'] is True
+
+
+def test_propose_modifying_other_sleep_block_preserves_locked_block(
+        tmp_path, fast_ablation):
+    app, client = _client(tmp_path)
+    with client:
+        store = app.state.timeline_service.store
+        _seed_planned_sleep(store, 'sleep-locked',
+                            '2026-06-02T14:00:00Z', '2026-06-02T16:00:00Z',
+                            block_id='locked-block')
+        _seed_planned_sleep(store, 'sleep-other',
+                            '2026-06-02T20:00:00Z', '2026-06-02T21:30:00Z',
+                            block_id='other-block')
+        locked = _post_sleep_lock(
+            client, 'locked-block', input_revision=_revision(app),
+            key='sleep-lock-other-change')
+        assert locked.status_code == 200, locked.text
+        script = [
+            {'tool_calls': [{'name': 'modify_sleep', 'arguments': {
+                'blocks': [
+                    {'block_id': 'locked-block',
+                     'start_utc': '2026-06-02T14:00:00Z',
+                     'end_utc': '2026-06-02T16:00:00Z',
+                     'role': 'main'},
+                    {'block_id': 'other-block',
+                     'start_utc': '2026-06-02T20:30:00Z',
+                     'end_utc': '2026-06-02T22:00:00Z',
+                     'role': 'main'},
+                ],
+            }}]},
+            '已调整另一段睡眠。',
+        ]
+        response = _propose(client, app, input_revision=_revision(app),
+                            key='prop-sleep-partial', script=script)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert_privacy_clean(payload)
+        assert payload['sleep_plan']['has_changes'] is True
+        assert payload['changed_sleep_ids'] == ['other-block']
+        blocks_response = client.get(
+            '/api/v1/sleep/blocks', params={'user_id': 'Eva'})
+        assert blocks_response.status_code == 200, blocks_response.text
+        blocks = {b['block_id']: b
+                  for b in blocks_response.json()['sleep_blocks']}
+        assert set(blocks) == {'locked-block', 'other-block'}
+        locked_block = blocks['locked-block']
+        assert locked_block['event_id'] == 'sleep-locked'
+        assert locked_block['timing'] == 'fixed'
+        assert locked_block['locked'] is True
+        assert locked_block['pinned'] is True
+        assert locked_block['start_utc'] == '2026-06-02T14:00:00Z'
+        assert locked_block['end_utc'] == '2026-06-02T16:00:00Z'
+        other = blocks['other-block']
+        assert other['start_utc'] == '2026-06-02T20:30:00Z'
+        assert other['end_utc'] == '2026-06-02T22:00:00Z'
+        assert other['timing'] == 'flexible'
+        assert other['locked'] is False

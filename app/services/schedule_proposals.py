@@ -93,30 +93,78 @@ def _sleep_signature(block: Mapping[str, Any]) -> Tuple[str, str, str]:
             str(block.get('role', 'main')))
 
 
+def _pair_sleep_blocks(original: List[Dict[str, Any]],
+                       final: List[Dict[str, Any]]
+                       ) -> Tuple[List[Tuple[int, int]],
+                                  List[Dict[str, Any]],
+                                  List[Dict[str, Any]]]:
+    """Pair original/final sleep blocks by signature multiset.
+
+    Exact ``block_id`` + signature matches are preferred first, then remaining
+    blocks are paired by signature alone.  Returns ``(pairs, added, removed)``
+    where ``pairs`` are ``(original_index, final_index)`` unchanged blocks.
+    """
+    remaining_original: List[Optional[int]] = list(range(len(original)))
+    final_by_id: Dict[str, List[int]] = {}
+    for index, block in enumerate(final):
+        block_id = block.get('block_id')
+        if block_id is not None:
+            final_by_id.setdefault(str(block_id), []).append(index)
+    matched_final: set[int] = set()
+    pairs: List[Tuple[int, int]] = []
+    for o_index, block in enumerate(original):
+        block_id = block.get('block_id')
+        if block_id is None:
+            continue
+        for f_index in final_by_id.get(str(block_id), []):
+            if f_index in matched_final:
+                continue
+            if _sleep_signature(block) == _sleep_signature(final[f_index]):
+                pairs.append((o_index, f_index))
+                remaining_original[o_index] = None
+                matched_final.add(f_index)
+                break
+    original_by_signature: Dict[Tuple[str, str, str], List[int]] = {}
+    for o_index, block in enumerate(original):
+        if remaining_original[o_index] is None:
+            continue
+        original_by_signature.setdefault(
+            _sleep_signature(block), []).append(o_index)
+    unmatched_final: List[int] = []
+    for f_index, block in enumerate(final):
+        if f_index in matched_final:
+            continue
+        signature = _sleep_signature(block)
+        candidates = original_by_signature.get(signature)
+        if candidates:
+            o_index = candidates.pop(0)
+            remaining_original[o_index] = None
+            matched_final.add(f_index)
+            pairs.append((o_index, f_index))
+        else:
+            unmatched_final.append(f_index)
+    added = [final[index] for index in unmatched_final]
+    removed = [
+        original[index] for index, value in enumerate(remaining_original)
+        if value is not None
+    ]
+    return pairs, added, removed
+
+
+def _sleep_row_protected(row: Any, block: Mapping[str, Any]) -> bool:
+    if bool(block.get('pinned', False)):
+        return True
+    raw = getattr(row, 'payload', None)
+    payload = _row_payload({'payload': raw})
+    timing = payload.get('timing')
+    return (str(timing or '') == 'fixed'
+            or bool(payload.get('locked'))
+            or bool(payload.get('pinned')))
+
+
 def _sleep_diff(original: List[Dict[str, Any]],
                 final: List[Dict[str, Any]]) -> Dict[str, Any]:
-    original_sigs: Dict[Tuple[str, str, str], int] = {}
-    for block in original:
-        key = _sleep_signature(block)
-        original_sigs[key] = original_sigs.get(key, 0) + 1
-    final_sigs: Dict[Tuple[str, str, str], int] = {}
-    for block in final:
-        key = _sleep_signature(block)
-        final_sigs[key] = final_sigs.get(key, 0) + 1
-    added = []
-    remaining_final = dict(final_sigs)
-    for block in final:
-        key = _sleep_signature(block)
-        if remaining_final.get(key, 0) > original_sigs.get(key, 0):
-            added.append(block)
-            remaining_final[key] -= 1
-    remaining_original: Dict[Tuple[str, str, str], int] = dict(original_sigs)
-    removed = []
-    for block in original:
-        key = _sleep_signature(block)
-        if remaining_original.get(key, 0) > 0:
-            removed.append(block)
-            remaining_original[key] -= 1
+    _pairs, added, removed = _pair_sleep_blocks(original, final)
     changed: List[Dict[str, Any]] = []
     original_by_id = {
         str(block.get('block_id')): block for block in original
@@ -135,8 +183,7 @@ def _sleep_diff(original: List[Dict[str, Any]],
             })
     added_public = [_public_sleep_block(block) for block in added]
     removed_public = [_public_sleep_block(block) for block in removed]
-    has_changes = bool(added_public or removed_public or changed
-                       or len(original) != len(final))
+    has_changes = bool(added_public or removed_public or changed)
     return {
         'added': added_public,
         'removed': removed_public,
@@ -672,13 +719,40 @@ def propose_schedule_commit(store, *, user_id: str, message: str,
         if ctx.replay is not None:
             return ctx.replay
         rows = effective_event_rows(store, user_id)
+        planned_sleep_ids = set(
+            timeline_context.get('planned_sleep_event_ids', []))
+        original_sleep_internal = list(
+            timeline_context.get('planned_sleep_blocks') or [])
+        sleep_pairs, added_sleep_blocks, removed_sleep_blocks = (
+            _pair_sleep_blocks(original_sleep_internal, final_sleep_blocks))
+        retained_sleep_block_ids: set[str] = set()
+        for o_index, _f_index in sleep_pairs:
+            block_id = original_sleep_internal[o_index].get('block_id')
+            if block_id is not None:
+                retained_sleep_block_ids.add(str(block_id))
+        retract_sleep_event_ids: List[str] = []
+        protected_sleep_event_ids: set[str] = set()
+        for old_block in removed_sleep_blocks:
+            old_event_id = old_block.get('event_id')
+            if old_event_id is None:
+                continue
+            old_event_id = str(old_event_id)
+            existing = store.get_by_id(old_event_id)
+            if existing is None or existing.retracted:
+                continue
+            if _sleep_row_protected(existing, old_block):
+                protected_sleep_event_ids.add(old_event_id)
+                old_block_id = old_block.get('block_id')
+                if old_block_id is not None:
+                    retained_sleep_block_ids.add(str(old_block_id))
+            else:
+                retract_sleep_event_ids.append(old_event_id)
         conflicts = _validate_combined_state(
             rows,
             final_commitments_internal,
             final_sleep_blocks,
             excluded_commitment_ids=set(original_commitment_ids),
-            excluded_sleep_ids=set(
-                timeline_context.get('planned_sleep_event_ids', [])),
+            excluded_sleep_ids=planned_sleep_ids - protected_sleep_event_ids,
         )
         if conflicts:
             raise ScheduleApiError(
@@ -832,7 +906,7 @@ def propose_schedule_commit(store, *, user_id: str, message: str,
                 })
 
         if sleep_changes['has_changes']:
-            for old_id in timeline_context.get('planned_sleep_event_ids', []):
+            for old_id in retract_sleep_event_ids:
                 existing = store.get_by_id(old_id)
                 if existing is None or existing.retracted:
                     continue
@@ -845,7 +919,10 @@ def propose_schedule_commit(store, *, user_id: str, message: str,
                      old_id))
                 impacted_times.append(existing.local_time
                                       or _iso_z(existing.occurred_at_utc))
-            for index, block in enumerate(final_sleep_blocks):
+            for block in added_sleep_blocks:
+                block_id = block.get('block_id')
+                if block_id is None or str(block_id) in retained_sleep_block_ids:
+                    continue
                 start_dt = dt(block['start_utc'])
                 end_dt = dt(block['end_utc'])
                 timezone_name = str(block.get('timezone')
@@ -857,7 +934,7 @@ def propose_schedule_commit(store, *, user_id: str, message: str,
                     'sleep_start': local_start,
                     'sleep_end': local_end,
                     'role': block.get('role', 'main'),
-                    'block_id': block['block_id'],
+                    'block_id': block_id,
                     'pinned': bool(block.get('pinned', False)),
                     'timing': 'flexible',
                     'locked': False,

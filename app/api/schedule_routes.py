@@ -79,7 +79,8 @@ def _header_value(request: Request, name: str) -> Optional[str]:
 
 def _idempotency_value(request: Request, body_value: Any) -> Any:
     if body_value is not None:
-        return body_value
+        if not isinstance(body_value, str) or body_value.strip():
+            return body_value
     header = _header_value(request, 'Idempotency-Key')
     if header is not None:
         return header
