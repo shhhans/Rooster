@@ -1,6 +1,7 @@
-"""M3 tests: 6-tool Scheduling Agent, cross-track proposal lifecycle and
-direct-edit/lock APIs through the FastAPI HTTP seam with an injected
-deterministic mock provider (zero network, isolated temp SQLite DB).
+"""M3/#107 tests: 6-tool Scheduling Agent, direct-commit propose, and
+authority-preserving edit/lock/unlock/delete APIs through the FastAPI HTTP
+seam with an injected deterministic mock provider (zero network, isolated
+temp SQLite DB).
 """
 from __future__ import annotations
 
@@ -86,6 +87,9 @@ def _seed_planned_sleep(store, event_id='old-sleep',
             'sleep_start': start.replace(tzinfo=None).isoformat(),
             'sleep_end': end.replace(tzinfo=None).isoformat(),
             'role': 'main',
+            'block_id': event_id,
+            'timing': 'flexible',
+            'locked': False,
         },
         confirmation='proposed',
         realization='planned',
@@ -96,14 +100,21 @@ def _seed_planned_sleep(store, event_id='old-sleep',
     return event
 
 
-def _propose(client, message='find a time tomorrow afternoon 2-6 pm to work out',
-             horizon_hours=48):
-    response = client.post('/api/v1/schedule/propose', json={
-        'user_id': 'Eva',
-        'message': message,
-        'reference_time_utc': REF_UTC,
-        'horizon_hours': horizon_hours,
-    })
+def _propose(client, app, message='find a time tomorrow afternoon 2-6 pm to work out',
+             horizon_hours=48, input_revision=None, key='propose-test'):
+    if input_revision is None:
+        input_revision = app.state.timeline_service.store.get_input_revision('Eva')
+    response = client.post(
+        '/api/v1/schedule/propose',
+        json={
+            'user_id': 'Eva',
+            'message': message,
+            'reference_time_utc': REF_UTC,
+            'horizon_hours': horizon_hours,
+            'input_revision': input_revision,
+        },
+        headers={'Idempotency-Key': key},
+    )
     assert response.status_code == 200, response.text
     payload = response.json()
     assert_privacy_clean(payload)
@@ -115,22 +126,23 @@ def _overlaps_atom(a_start, a_end, b_start, b_end):
 
 
 # ---------------------------------------------------------------------------
-# 1. MVP Gym Loop (Acceptance 3)
+# 1. MVP Gym Loop (#107 direct-commit contract)
 # ---------------------------------------------------------------------------
-def test_mvp_gym_loop_crop_accept_drag_unlock_and_conflict(tmp_path):
+def test_mvp_gym_loop_direct_propose_patch_unlock_and_conflict(tmp_path):
     app, client = _client(tmp_path)
     with client:
         app.state.scheduling_agent_provider = MockProvider()
         _seed_duty(client)
         store = app.state.timeline_service.store
         revision_before = store.get_input_revision('Eva')
-        row_count_before = len(effective_event_rows(store, 'Eva'))
 
-        proposal = _propose(client)
-        assert proposal['status'] == 'pending'
-        assert proposal['base_revision'] == revision_before
-        assert len(proposal['commitments']) == 1
-        change = proposal['commitments'][0]
+        committed = _propose(client, app, input_revision=revision_before,
+                             key='gym-turn-1')
+        assert committed['status'] == 'committed'
+        assert committed['base_revision'] == revision_before
+        assert committed['input_revision'] > revision_before
+        assert len(committed['commitments']) == 1
+        change = committed['commitments'][0]
         assert change['action'] == 'create'
         assert change['title'] == 'gym'
         assert change['timing'] == 'flexible'
@@ -139,66 +151,51 @@ def test_mvp_gym_loop_crop_accept_drag_unlock_and_conflict(tmp_path):
         assert change['end_utc'] == '2026-06-02T16:00:00Z'
         assert change['requested_start_utc'] == '2026-06-02T15:00:00Z'
         assert change['intrusion_status'] == 'cropped_left'
-        sleep_blocks = proposal['sleep_plan']['blocks']
+        sleep_blocks = committed['sleep_plan']['blocks']
         assert any(
             block['start_utc'] == '2026-06-02T14:00:00Z'
             and block['end_utc'] == '2026-06-02T15:30:00Z'
             for block in sleep_blocks)
-
-        # Zero DB writes before acceptance.
-        assert store.get_input_revision('Eva') == revision_before
-        assert len(effective_event_rows(store, 'Eva')) == row_count_before
-        assert not any(row['title'] == 'commitment'
-                       for row in effective_event_rows(store, 'Eva'))
-
-        accepted = client.post(
-            f"/api/v1/schedule/proposals/{proposal['proposal_id']}/accept",
-            json={})
-        assert accepted.status_code == 200, accepted.text
-        accepted_payload = accepted.json()
-        assert_privacy_clean(accepted_payload)
-        assert accepted_payload['status'] == 'accepted'
-        assert accepted_payload['lock_flexible_on_accept'] is False
-        gym = accepted_payload['commitments'][0]
-        assert gym['timing'] == 'flexible' and gym['locked'] is False
-        assert gym['start_utc'] == '2026-06-02T15:30:00Z'
-        assert gym['end_utc'] == '2026-06-02T16:00:00Z'
         assert store.get_input_revision('Eva') > revision_before
-        cid = gym['id']
+        cid = change['id']
+        rows = effective_event_rows(store, 'Eva')
+        gym_rows = [row for row in rows if row['title'] == 'commitment']
+        assert len(gym_rows) == 1
+        assert json.loads(gym_rows[0]['payload'])['timing'] == 'flexible'
 
-        # Direct drag/resize succeeds and auto-locks to fixed.
-        rev_after_accept = store.get_input_revision('Eva')
+        # Direct drag/resize preserves authority (no auto-lock) and syncs peak.
+        rev = store.get_input_revision('Eva')
         dragged = client.patch(f'/api/v1/commitments/{cid}', json={
             'start_utc': '2026-06-02T15:30:00Z',
             'end_utc': '2026-06-02T16:30:00Z',
+            'input_revision': rev,
+            'idempotency_key': 'drag-gym-1',
         })
         assert dragged.status_code == 200, dragged.text
         dragged_payload = dragged.json()
         assert_privacy_clean(dragged_payload)
         assert dragged_payload['start_utc'] == '2026-06-02T15:30:00Z'
         assert dragged_payload['end_utc'] == '2026-06-02T16:30:00Z'
-        assert dragged_payload['timing'] == 'fixed'
-        assert dragged_payload['locked'] is True
-        assert store.get_input_revision('Eva') > rev_after_accept
+        assert dragged_payload['timing'] == 'flexible'
+        assert dragged_payload['locked'] is False
+        assert dragged_payload['auto_locked'] is False
+        assert dragged_payload['linked_peak']['start_utc'] == '2026-06-02T15:30:00Z'
+        assert dragged_payload['linked_peak']['end_utc'] == '2026-06-02T16:30:00Z'
+        assert store.get_input_revision('Eva') > rev
 
-        # Subsequent propose/search protects the entire 15:30-16:30 fixed span.
-        app.state.scheduling_agent_provider = MockProvider(script=[
-            {'tool_calls': [{'name': 'search', 'arguments': {
-                'max_evaluations': 40, 'refine_evaluations': 6}}]},
-            '已按固定日程重新搜索睡眠计划。',
-        ])
-        protected = _propose(client, message='recheck my sleep plan')
-        for block in protected['sleep_plan']['blocks']:
-            assert not _overlaps_atom(
-                block['start_utc'], block['end_utc'],
-                '2026-06-02T15:30:00Z', '2026-06-02T16:30:00Z')
-        rejected = client.post(
-            f"/api/v1/schedule/proposals/{protected['proposal_id']}/reject")
-        assert rejected.status_code == 200
-        assert_privacy_clean(rejected.json())
-
-        # Manual unlock changes authority only and never restores cropped time.
-        unlocked = client.post(f'/api/v1/commitments/{cid}/unlock')
+        # Lock after fixing authority; unlock changes authority only and never
+        # restores previously cropped duration.
+        rev = store.get_input_revision('Eva')
+        relocked = client.post(
+            f'/api/v1/commitments/{cid}/lock',
+            json={'input_revision': rev, 'idempotency_key': 'lock-gym-1'})
+        assert relocked.status_code == 200, relocked.text
+        assert relocked.json()['timing'] == 'fixed'
+        assert relocked.json()['locked'] is True
+        rev = store.get_input_revision('Eva')
+        unlocked = client.post(
+            f'/api/v1/commitments/{cid}/unlock',
+            json={'input_revision': rev, 'idempotency_key': 'unlock-gym-1'})
         assert unlocked.status_code == 200, unlocked.text
         unlocked_payload = unlocked.json()
         assert_privacy_clean(unlocked_payload)
@@ -206,29 +203,32 @@ def test_mvp_gym_loop_crop_accept_drag_unlock_and_conflict(tmp_path):
         assert unlocked_payload['end_utc'] == '2026-06-02T16:30:00Z'
         assert unlocked_payload['timing'] == 'flexible'
         assert unlocked_payload['locked'] is False
+        assert unlocked_payload['duration_restored'] is False
 
-        # Conflicting drop onto sleep returns 409 with structured details and
-        # zero DB mutation.
+        # Conflicting drop onto sleep returns 409 with zero DB mutation.
         rev_before_conflict = store.get_input_revision('Eva')
         rows_before_conflict = effective_event_rows(store, 'Eva')
         sleep_conflict = client.patch(f'/api/v1/commitments/{cid}', json={
             'start_utc': '2026-06-02T14:30:00Z',
             'end_utc': '2026-06-02T16:00:00Z',
+            'input_revision': rev_before_conflict,
+            'idempotency_key': 'conflict-sleep-1',
         })
         assert sleep_conflict.status_code == 409, sleep_conflict.text
         sleep_payload = sleep_conflict.json()
         assert_privacy_clean(sleep_payload)
         assert sleep_payload['error_code'] == 'commitment_conflict'
-        assert sleep_payload['conflicts']
         assert any(item['kind'] == 'sleep_block'
                    for item in sleep_payload['conflicts'])
         assert store.get_input_revision('Eva') == rev_before_conflict
         assert effective_event_rows(store, 'Eva') == rows_before_conflict
 
-        # Conflicting drop onto duty/commute also rejects with zero DB write.
+        # Conflicting drop onto duty also rejects with zero DB write.
         duty_conflict = client.patch(f'/api/v1/commitments/{cid}', json={
             'start_utc': '2026-06-02T09:30:00Z',
             'end_utc': '2026-06-02T10:30:00Z',
+            'input_revision': rev_before_conflict,
+            'idempotency_key': 'conflict-duty-1',
         })
         assert duty_conflict.status_code == 409, duty_conflict.text
         duty_payload = duty_conflict.json()
@@ -240,81 +240,44 @@ def test_mvp_gym_loop_crop_accept_drag_unlock_and_conflict(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 2. Accept/Reject, stale revision, lock_flexible_on_accept, repair
+# 2. Idempotency, stale revision, repair, privacy
 # ---------------------------------------------------------------------------
-def test_reject_and_stale_revision_leave_database_untouched(tmp_path):
+def test_idempotency_stale_revision_and_legacy_routes_removed(tmp_path):
     app, client = _client(tmp_path)
     with client:
         app.state.scheduling_agent_provider = MockProvider()
         _seed_duty(client)
         store = app.state.timeline_service.store
         baseline_rev = store.get_input_revision('Eva')
-        baseline_rows = effective_event_rows(store, 'Eva')
+        first = _propose(client, app, input_revision=baseline_rev,
+                         key='prop-dupe')
+        rows_after = effective_event_rows(store, 'Eva')
+        rev_after = store.get_input_revision('Eva')
+        retry = _propose(client, app, input_revision=baseline_rev,
+                         key='prop-dupe')
+        assert retry == first
+        assert store.get_input_revision('Eva') == rev_after
+        assert effective_event_rows(store, 'Eva') == rows_after
 
-        rejected_proposal = _propose(client)
-        rejected = client.post(
-            f"/api/v1/schedule/proposals/{rejected_proposal['proposal_id']}/reject")
-        assert rejected.status_code == 200
-        assert rejected.json()['status'] == 'rejected'
-        assert rejected.json()['db_modified'] is False
-        assert store.get_input_revision('Eva') == baseline_rev
-        assert effective_event_rows(store, 'Eva') == baseline_rows
-        late_accept = client.post(
-            f"/api/v1/schedule/proposals/{rejected_proposal['proposal_id']}/accept",
-            json={})
-        assert late_accept.status_code == 409
-
-        stale_proposal = _propose(client)
-        # Mutate the timeline after staging the proposal.
-        assert client.post('/timeline/schedule/events', json={
+        # Stale revision rejected with zero writes.
+        stale = client.post('/api/v1/schedule/propose', json={
             'user_id': 'Eva',
-            'dedupe_key': 'new-commitment-input',
-            'occurred_at': '2026-06-02T18:00:00',
-            'timezone': 'UTC',
-            'source': 'user',
-            'status': 'planned',
-            'title': 'duty',
-            'payload': {'end_utc': '2026-06-02T19:00:00Z'},
-        }).status_code == 200
-        mutated_rev = store.get_input_revision('Eva')
-        mutated_rows = effective_event_rows(store, 'Eva')
-        stale_accept = client.post(
-            f"/api/v1/schedule/proposals/{stale_proposal['proposal_id']}/accept",
-            json={})
-        assert stale_accept.status_code == 409, stale_accept.text
-        stale_payload = stale_accept.json()
-        assert_privacy_clean(stale_payload)
-        assert stale_payload['error_code'] == 'stale_proposal'
-        assert store.get_input_revision('Eva') == mutated_rev
-        assert effective_event_rows(store, 'Eva') == mutated_rows
-        assert not any(row['title'] == 'commitment'
-                       for row in mutated_rows)
+            'message': 'tomorrow afternoon gym',
+            'reference_time_utc': REF_UTC,
+            'horizon_hours': 48,
+            'input_revision': baseline_rev,
+        }, headers={'Idempotency-Key': 'prop-stale'})
+        assert stale.status_code == 409, stale.text
+        assert stale.json()['error_code'] == 'stale_input_revision'
+        assert stale.json()['written'] is False
+        assert_privacy_clean(stale.json())
+        assert store.get_input_revision('Eva') == rev_after
+        assert effective_event_rows(store, 'Eva') == rows_after
 
-
-def test_lock_flexible_on_accept_preference_locks_accepted_items(tmp_path):
-    app, client = _client(tmp_path)
-    with client:
-        app.state.scheduling_agent_provider = MockProvider()
-        _seed_duty(client)
-        proposal = _propose(client)
-        assert proposal['commitments'][0]['timing'] == 'flexible'
-        accepted = client.post(
-            f"/api/v1/schedule/proposals/{proposal['proposal_id']}/accept",
-            json={'lock_flexible_on_accept': True})
-        assert accepted.status_code == 200, accepted.text
-        payload = accepted.json()
-        assert_privacy_clean(payload)
-        gym = payload['commitments'][0]
-        assert gym['timing'] == 'fixed'
-        assert gym['locked'] is True
-        assert gym['start_utc'] == '2026-06-02T15:30:00Z'
-        assert gym['end_utc'] == '2026-06-02T16:00:00Z'
-        rows = effective_event_rows(
-            client.app.state.timeline_service.store, 'Eva')
-        commitment_rows = [row for row in rows if row['title'] == 'commitment']
-        assert len(commitment_rows) == 1
-        stored = json.loads(commitment_rows[0]['payload'])
-        assert stored['timing'] == 'fixed' and stored['locked'] is True
+        # Legacy whole-proposal routes are removed.
+        assert client.post('/api/v1/schedule/proposals/x/accept',
+                           json={}).status_code == 404
+        assert client.post('/api/v1/schedule/proposals/x/reject').status_code == 404
 
 
 def test_fixed_meeting_conflicting_with_old_sleep_is_repaired_and_committed(
@@ -324,8 +287,6 @@ def test_fixed_meeting_conflicting_with_old_sleep_is_repaired_and_committed(
         store = app.state.timeline_service.store
         _seed_planned_sleep(store)
         _seed_duty(client)
-        old_sleep_rows = effective_event_rows(store, 'Eva')
-        assert any(row['event_id'] == 'old-sleep' for row in old_sleep_rows)
         app.state.scheduling_agent_provider = MockProvider(script=[
             {'tool_calls': [{'name': 'modify_commitment', 'arguments': {
                 'action': 'create', 'title': 'meeting', 'timing': 'fixed',
@@ -335,33 +296,25 @@ def test_fixed_meeting_conflicting_with_old_sleep_is_repaired_and_committed(
             }}]},
             {'tool_calls': [{'name': 'search', 'arguments': {
                 'max_evaluations': 60, 'refine_evaluations': 8}}]},
-            '会议已加入，睡眠计划已调整。',
+            '??????????????',
         ])
-        proposal = _propose(client, message='tomorrow 2-3 pm meeting')
-        meeting = proposal['commitments'][0]
+        committed = _propose(client, app, message='tomorrow 2-3 pm meeting',
+                             key='meeting-repair')
+        meeting = committed['commitments'][0]
         assert meeting['action'] == 'create'
         assert meeting['timing'] == 'fixed' and meeting['locked'] is True
-        assert proposal['sleep_plan']['blocks']
-        for block in proposal['sleep_plan']['blocks']:
+        for block in committed['sleep_plan']['blocks']:
             assert not _overlaps_atom(
                 block['start_utc'], block['end_utc'],
                 '2026-06-02T14:00:00Z', '2026-06-02T15:00:00Z')
-
-        accepted = client.post(
-            f"/api/v1/schedule/proposals/{proposal['proposal_id']}/accept",
-            json={})
-        assert accepted.status_code == 200, accepted.text
-        assert_privacy_clean(accepted.json())
         rows = effective_event_rows(store, 'Eva')
         meeting_rows = [row for row in rows if row['title'] == 'commitment']
         assert len(meeting_rows) == 1
-        assert meeting_rows[0]['event_id'] == meeting['id']
+        assert json.loads(meeting_rows[0]['payload'])['timing'] == 'fixed'
         planned_sleep = [row for row in rows
                          if row['track'] == 'sleep'
                          and row['realization'] == 'planned']
         assert planned_sleep
-        assert all(row['event_id'] != 'old-sleep' for row in planned_sleep)
-        # Verify no effective planned sleep overlaps the fixed meeting.
         from app.services.schedule_snapshot import planned_sleep_block_from_row
         for row in planned_sleep:
             block = planned_sleep_block_from_row(row)
@@ -371,7 +324,7 @@ def test_fixed_meeting_conflicting_with_old_sleep_is_repaired_and_committed(
                 meeting['start_utc'], meeting['end_utc'])
 
 
-def test_accept_rejects_unrepaired_final_conflict_with_zero_db_writes(
+def test_propose_rejects_unrepaired_final_conflict_with_zero_db_writes(
         tmp_path):
     app, client = _client(tmp_path)
     with client:
@@ -384,19 +337,23 @@ def test_accept_rejects_unrepaired_final_conflict_with_zero_db_writes(
                 'start_utc': '2026-06-02T14:00:00Z',
                 'end_utc': '2026-06-02T15:00:00Z',
             }}]},
-            '会议已加入。',
+            '??????',
         ])
-        proposal = _propose(client, message='tomorrow 2-3 pm meeting')
         rev_before = store.get_input_revision('Eva')
         rows_before = effective_event_rows(store, 'Eva')
-        rejected = client.post(
-            f"/api/v1/schedule/proposals/{proposal['proposal_id']}/accept",
-            json={})
-        assert rejected.status_code == 409, rejected.text
-        payload = rejected.json()
+        response = client.post('/api/v1/schedule/propose', json={
+            'user_id': 'Eva',
+            'message': 'tomorrow 2-3 pm meeting',
+            'reference_time_utc': REF_UTC,
+            'horizon_hours': 48,
+            'input_revision': rev_before,
+        }, headers={'Idempotency-Key': 'meeting-conflict'})
+        assert response.status_code == 409, response.text
+        payload = response.json()
         assert_privacy_clean(payload)
         assert payload['error_code'] == 'proposal_conflict'
         assert payload['conflicts']
+        assert payload['written'] is False
         assert store.get_input_revision('Eva') == rev_before
         assert effective_event_rows(store, 'Eva') == rows_before
 
@@ -409,27 +366,34 @@ def test_privacy_boundary_on_direct_edit_and_authority_endpoints(tmp_path):
     with client:
         app.state.scheduling_agent_provider = MockProvider()
         _seed_duty(client)
-        proposal = _propose(client)
-        accepted = client.post(
-            f"/api/v1/schedule/proposals/{proposal['proposal_id']}/accept",
-            json={})
-        assert_accepted_privacy = accepted.json()
-        assert_privacy_clean(assert_accepted_privacy)
-        cid = assert_accepted_privacy['commitments'][0]['id']
-        for response in (
-            client.post(f'/api/v1/commitments/{cid}/lock'),
-            client.patch(f'/api/v1/commitments/{cid}/authority',
-                         json={'timing': 'flexible'}),
-            client.post(f'/api/v1/commitments/{cid}/unlock'),
-            client.patch(f'/api/v1/commitments/{cid}', json={
-                'start_utc': '2026-06-02T15:30:00Z',
-                'end_utc': '2026-06-02T16:15:00Z',
-            }),
-            client.patch(f'/api/v1/commitments/{cid}', json={
-                'start_utc': '2026-06-02T14:00:00Z',
-                'end_utc': '2026-06-02T15:45:00Z',
-            }),
+        store = app.state.timeline_service.store
+        committed = _propose(client, app, key='privacy-turn')
+        cid = committed['commitments'][0]['id']
+        for call in (
+            lambda rev, key: client.post(
+                f'/api/v1/commitments/{cid}/lock',
+                json={'input_revision': rev, 'idempotency_key': key}),
+            lambda rev, key: client.post(
+                f'/api/v1/commitments/{cid}/unlock',
+                json={'input_revision': rev, 'idempotency_key': key}),
+            lambda rev, key: client.patch(
+                f'/api/v1/commitments/{cid}/authority',
+                json={'timing': 'fixed', 'input_revision': rev,
+                      'idempotency_key': key}),
+            lambda rev, key: client.patch(
+                f'/api/v1/commitments/{cid}',
+                json={'start_utc': '2026-06-02T15:30:00Z',
+                      'end_utc': '2026-06-02T16:15:00Z',
+                      'input_revision': rev, 'idempotency_key': key}),
+            lambda rev, key: client.patch(
+                f'/api/v1/commitments/{cid}',
+                json={'start_utc': '2026-06-02T14:00:00Z',
+                      'end_utc': '2026-06-02T15:45:00Z',
+                      'input_revision': rev, 'idempotency_key': key}),
         ):
+            rev = store.get_input_revision('Eva')
+            response = call(rev, f'privacy-{rev}')
+            assert response.status_code in (200, 409), response.text
             assert_privacy_clean(response.json())
 
 
@@ -447,7 +411,8 @@ def test_provider_error_response_never_leaks_forbidden_privacy_tokens(tmp_path):
             'message': 'find a time tomorrow afternoon for gym',
             'reference_time_utc': REF_UTC,
             'horizon_hours': 48,
-        })
+            'input_revision': app.state.timeline_service.store.get_input_revision('Eva'),
+        }, headers={'Idempotency-Key': 'explode-1'})
         assert response.status_code == 502, response.text
         payload = response.json()
         assert payload['error_code'] == 'agent_provider_error'

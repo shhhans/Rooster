@@ -1,5 +1,6 @@
 """FastAPI entry point for timeline and roster preview."""
 from contextlib import asynccontextmanager
+import json
 import os
 import uuid
 import asyncio
@@ -7,13 +8,13 @@ import logging
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from app.api import sleep_router, timeline_router
 from app.api.roster_routes import router as roster_router
 from app.api.baseline_routes import router as baseline_router
 from app.api.commute_routes import router as commute_router
 from app.api.schedule_routes import router as schedule_router
-from app.services.schedule_proposals import ProposalStore
+from app.services.public_privacy import sanitize_public
 from app.services.timeline_service import TimelineService
 
 
@@ -41,12 +42,38 @@ def create_app(timeline_db_path: str | None = None, *, scheduling_provider=None,
                 pass
             app.state.timeline_service.close()
     app = FastAPI(title="Rooster Backend", version="0.1.0", lifespan=lifespan)
-    app.state.proposal_store = ProposalStore()
     selected_provider = (scheduling_provider if scheduling_provider is not None
                          else scheduling_agent_provider if scheduling_agent_provider is not None
                          else agent_provider)
     if selected_provider is not None:
         app.state.scheduling_agent_provider = selected_provider
+
+    @app.middleware("http")
+    async def privacy_sanitize_all_json_responses(request: Request, call_next):
+        response = await call_next(request)
+        content_type = response.headers.get('content-type', '').lower()
+        if 'application/json' not in content_type:
+            return response
+        body = b''
+        async for chunk in response.body_iterator:
+            body += chunk
+        if not body:
+            return response
+        try:
+            parsed = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
+            return Response(content=body, status_code=response.status_code,
+                            headers={k: v for k, v in response.headers.items()
+                                     if k.lower() != 'content-length'},
+                            media_type=response.media_type)
+        cleaned = sanitize_public(parsed)
+        new_body = json.dumps(cleaned, ensure_ascii=False).encode('utf-8')
+        headers = {k: v for k, v in response.headers.items()
+                   if k.lower() != 'content-length'}
+        return Response(content=new_body, status_code=response.status_code,
+                        headers=headers,
+                        media_type=response.media_type or 'application/json')
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         errors = exc.errors()
@@ -56,7 +83,8 @@ def create_app(timeline_db_path: str | None = None, *, scheduling_provider=None,
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
         if isinstance(exc.detail, dict) and 'error_code' in exc.detail:
-            return JSONResponse(status_code=exc.status_code, content=exc.detail)
+            return JSONResponse(status_code=exc.status_code,
+                                content=sanitize_public(exc.detail))
         return JSONResponse(status_code=exc.status_code, content={'error_code': 'validation_error', 'message': str(exc.detail), 'field': None, 'request_id': str(uuid.uuid4())})
     origins = os.environ.get("ROOSTER_CORS_ORIGINS", "").strip()
     if origins:
@@ -71,5 +99,6 @@ def create_app(timeline_db_path: str | None = None, *, scheduling_provider=None,
     def healthz():
         return {"status": "ok"}
     return app
+
 
 app = create_app()

@@ -175,6 +175,35 @@ CREATE TABLE IF NOT EXISTS input_state (
 -- distinguishes real input changes ('input') from an apply's own writes
 -- ('apply') — the latter must not invalidate the coverage written by the
 -- same atomic apply.
+-- Server-persisted pending-replan state (Ticket #107).  One row per
+-- affected old/new time span; nearby/overlapping spans merge within a
+-- bounded gap while distant days stay separate segments.
+CREATE TABLE IF NOT EXISTS pending_replan_segments (
+    segment_id  TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    start_utc   TEXT NOT NULL,
+    end_utc     TEXT NOT NULL,
+    actions_json TEXT NOT NULL DEFAULT '[]',
+    item_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pending_replan_user_window
+    ON pending_replan_segments (user_id, start_utc);
+
+-- Write-endpoint idempotency records stored in the same SQLite transaction
+-- as the mutation so duplicate retries never double-apply or drift state.
+CREATE TABLE IF NOT EXISTS idempotency_records (
+    user_id         TEXT NOT NULL,
+    scope           TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    fingerprint     TEXT NOT NULL,
+    status_code     INTEGER NOT NULL,
+    response_json   TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    PRIMARY KEY (user_id, scope, idempotency_key)
+);
+
 CREATE TABLE IF NOT EXISTS input_mutations (
     user_id     TEXT NOT NULL,
     revision    INTEGER NOT NULL,

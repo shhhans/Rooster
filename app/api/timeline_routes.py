@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.domain.timeline.errors import (
@@ -173,6 +173,7 @@ def retract_event(
 
 @router.get("/events", response_model=List[Dict[str, Any]])
 def list_events(
+    response: Response,
     user_id: str = Query(...),
     window_start: str = Query(...),
     window_end: str = Query(...),
@@ -188,7 +189,31 @@ def list_events(
         )
     except InvalidInputError as exc:
         raise _map_error(exc) from exc
+    if response is not None:
+        import json as _json
+        from app.services.schedule_edits import get_schedule_state
+        state = get_schedule_state(svc.store, user_id)
+        response.headers['X-Input-Revision'] = str(state['input_revision'])
+        response.headers['X-Rooster-Input-Revision'] = str(state['input_revision'])
+        response.headers['X-Pending-Replan-Segments'] = _json.dumps(
+            state['pending_replan_segments'])
     return [_event_dict(e) for e in events]
+
+
+@router.get("/state", response_model=Dict[str, Any])
+def schedule_state(request: Request, user_id: Optional[str] = Query(None)):
+    from app.services.public_privacy import sanitize_public
+    from app.services.schedule_edits import get_schedule_state
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "invalid_user", "error": "INVALID_USER",
+                    "message": "user_id is required", "written": False})
+    svc = getattr(request.app.state, "timeline_service", None)
+    if svc is None:
+        svc = TimelineService()
+        request.app.state.timeline_service = svc
+    return sanitize_public(get_schedule_state(svc.store, user_id.strip()))
 
 
 @router.get("/events/{event_id}", response_model=Dict[str, Any])
