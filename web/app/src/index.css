@@ -1,0 +1,142 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: #f8f7f4;
+    font-family: 'Plus Jakarta Sans', 'WenQuanYi Micro Hei', 'WenQuanYi Zen Hei', 'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-serif-luxury {
+  font-family: 'Noto Serif SC', serif;
+}
+
+.font-mono-numbers {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cathay glassmorphism & micro-elevation */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 101, 100, 0.08);
+}
+
+.glass-panel-subtle {
+  background: rgba(248, 247, 244, 0.65);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.glass-card-elevated {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 16px 36px -12px rgba(0, 75, 73, 0.12), 0 4px 12px -2px rgba(0, 0, 0, 0.04);
+}
+
+/* Custom scrollbars for the calibrated timeline */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 101, 100, 0.15);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 101, 100, 0.28);
+}
+
+/* Three visual states for timeline strips */
+.timeline-strip {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* Settled Fixed: solid colored strips. Duty / Commute are external and read-only. */
+.strip-duty {
+  background-color: #5b4b8a;
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.28) 0 2px,
+    transparent 2px 6px
+  );
+}
+
+.strip-commute {
+  background-color: #2563eb;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.34) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+/* Unlockable Fixed personal commitments / locked sleep blocks. */
+.strip-fixed-commitment {
+  background-color: #006564;
+}
+
+.strip-fixed-sleep {
+  background-color: #0e7490;
+}
+
+/* Untouched baseline sleep: soft pale strips, never floating cards. */
+.strip-baseline-sleep {
+  background-color: rgba(14, 116, 144, 0.16);
+  border: 1px solid rgba(14, 116, 144, 0.26);
+  box-shadow: none;
+}
+
+/* Flexible personal commitments, newly proposed or unlocked items. */
+.strip-flexible-commitment {
+  background-color: #c5a059;
+}
+
+.strip-flexible-sleep {
+  background-color: #0891b2;
+}
+
+/* Single-side cropped remainder of a flexible commitment. */
+.strip-cropped-ghost {
+  border: 1px dashed rgba(154, 107, 22, 0.55);
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(154, 107, 22, 0.14) 0 4px,
+    transparent 4px 8px
+  );
+}
+
+@keyframes snapSink {
+  0% {
+    transform: scale(1.02) translateY(-2px);
+    box-shadow: 0 12px 28px -6px rgba(0, 75, 73, 0.25);
+  }
+  45% {
+    transform: scale(0.96) translateY(3px);
+    box-shadow: inset 0 4px 7px rgba(0, 75, 73, 0.25);
+  }
+  100% {
+    transform: scale(0.99) translateY(1px);
+    box-shadow: inset 0 2px 5px 0 rgba(0, 75, 73, 0.14), inset 0 1px 2px 0 rgba(0, 0, 0, 0.08),
+      0 1px 0 0 rgba(255, 255, 255, 0.9);
+  }
+}
+
+.animate-snap-sink {
+  animation: snapSink 0.38s cubic-bezier(0.2, 0.85, 0.35, 1.2) forwards;
+}
