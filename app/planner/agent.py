@@ -563,9 +563,51 @@ def _session_state_fingerprint(session: PlannerToolSession) -> str:
     })
 
 
-def _fallback_summary_content() -> str:
-    return ('I have applied the requested schedule changes and refreshed '
-            'your sleep plan for review.')
+def _fallback_summary_content(*, mutations_applied: bool,
+                              mutation_rejected: bool) -> str:
+    if mutation_rejected:
+        if mutations_applied:
+            return ('I could not apply the requested change because it '
+                    'conflicts with your existing duty, flight, commute, or '
+                    'fixed schedule; that rejected change was not applied, '
+                    'and your sleep plan remains as previously proposed.')
+        return ('I could not apply the requested change because it conflicts '
+                'with your existing duty, flight, commute, or fixed schedule; '
+                'nothing was changed and your sleep plan remains unchanged.')
+    if mutations_applied:
+        return ('I have applied the requested changes and refreshed your '
+                'sleep plan for review.')
+    return ('No schedule changes were applied; your current sleep plan is '
+            'ready for review.')
+
+
+_MUTATION_TOOLS = ('modify_commitment', 'modify_landscape', 'modify_sleep')
+_CONFLICT_CODES = frozenset({
+    'schedule_overlap',
+    'fully_covered_by_hard_spans',
+    'outside_personal_waking_domain',
+    'commitment_linked_peak',
+})
+
+
+def _is_mutation_rejection(tool_name: str,
+                           result: Mapping[str, Any]) -> bool:
+    if tool_name not in _MUTATION_TOOLS:
+        return False
+    if result.get('ok') is not False:
+        return False
+    if result.get('status') == 'conflict':
+        return True
+    return (result.get('code') in _CONFLICT_CODES
+            or result.get('conflict_code') in _CONFLICT_CODES)
+
+
+def _mutation_applied(tool_name: str, result: Mapping[str, Any]) -> bool:
+    if tool_name not in _MUTATION_TOOLS or result.get('ok') is not True:
+        return False
+    if tool_name == 'modify_sleep':
+        return result.get('status') == 'sleep_draft_updated'
+    return result.get('written') is True
 
 
 class SchedulingAgent:
@@ -619,6 +661,8 @@ class SchedulingAgent:
         steps = 0
         last_search_output_fingerprint: Optional[str] = None
         last_search_result: Optional[Dict[str, Any]] = None
+        mutations_applied = False
+        mutation_rejected = False
         provider_key = key if key is not None else ('schedule-agent', session.snapshot_id)
         for step in range(self.max_steps):
             steps = step + 1
@@ -643,6 +687,7 @@ class SchedulingAgent:
                 stop_reason = 'final'
                 break
             redundant_search_this_step = False
+            search_succeeded_this_step = False
             for call_index, call in enumerate(completion.tool_calls):
                 function = call.get('function') or {}
                 tool_name = str(function.get('name') or '')
@@ -684,6 +729,7 @@ class SchedulingAgent:
                                 'search; reuse the previous Sleep Plan and '
                                 'finish with a concise summary.')
                             redundant_search_this_step = True
+                            search_succeeded_this_step = True
                         else:
                             result = session.execute(tool_name, arguments)
                             if tool_name == 'search' \
@@ -693,9 +739,15 @@ class SchedulingAgent:
                                     last_search_output_fingerprint = (
                                         _session_state_fingerprint(session))
                                     last_search_result = deepcopy(dict(result))
+                                    search_succeeded_this_step = True
                                 else:
                                     last_search_output_fingerprint = None
                                     last_search_result = None
+                if isinstance(result, Mapping):
+                    if _mutation_applied(tool_name, result):
+                        mutations_applied = True
+                    elif _is_mutation_rejection(tool_name, result):
+                        mutation_rejected = True
                 tool_results.append({
                     'step': step,
                     'tool': tool_name,
@@ -717,22 +769,28 @@ class SchedulingAgent:
                 })
 
             current_fingerprint = _session_state_fingerprint(session)
+            fallback_summary = None
             if (
                 redundant_search_this_step
                 and last_search_output_fingerprint is not None
                 and current_fingerprint == last_search_output_fingerprint
             ):
-                final_content = _fallback_summary_content()
-                stop_reason = 'final'
-                break
-            if (
+                fallback_summary = _fallback_summary_content(
+                    mutations_applied=mutations_applied,
+                    mutation_rejected=mutation_rejected)
+            elif (
                 step == self.max_steps - 1
+                and search_succeeded_this_step
                 and last_search_result is not None
                 and last_search_result.get('ok') is True
                 and last_search_result.get('main') is not None
                 and last_search_output_fingerprint == current_fingerprint
             ):
-                final_content = _fallback_summary_content()
+                fallback_summary = _fallback_summary_content(
+                    mutations_applied=mutations_applied,
+                    mutation_rejected=mutation_rejected)
+            if fallback_summary is not None:
+                final_content = fallback_summary
                 stop_reason = 'final'
                 break
 

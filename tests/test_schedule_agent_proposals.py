@@ -550,6 +550,8 @@ def test_agent_reuses_search_on_unchanged_state_and_finishes_cleanly():
     assert result.stop_reason == 'final'
     assert result.steps == 3
     assert result.content
+    assert 'have applied' not in result.content.lower()
+    assert 'no schedule changes were applied' in result.content.lower()
     assert 'landscape' not in result.content.lower()
     assert 'target_pct' not in result.content.lower()
     searches = [item['result'] for item in result.tool_results
@@ -607,3 +609,63 @@ def test_agent_final_step_after_valid_search_returns_clean_summary():
     assert 'target_pct' not in result.content.lower()
     assert result.tool_trace and result.tool_trace[0]['tool'] == 'search'
     assert result.tool_trace[0]['ok'] is True
+
+
+def test_agent_redundant_search_after_rejected_conflict_reports_honest_summary():
+    session = _steady_agent_session()
+    fast = {'max_evaluations': 6, 'refine_evaluations': 1}
+    provider = MockProvider(script=[
+        {'tool_calls': [{'name': 'search', 'arguments': dict(fast)}]},
+        {'tool_calls': [{'name': 'modify_commitment', 'arguments': {
+            'action': 'create',
+            'title': 'exam',
+            'timing': 'fixed',
+            'start_utc': '2026-06-01T10:00:00Z',
+            'end_utc': '2026-06-01T11:00:00Z',
+            'target_pct': 150.0,
+        }}]},
+        {'tool_calls': [{'name': 'search', 'arguments': dict(fast)}]},
+        'This final turn must not be reached.',
+    ])
+    result = SchedulingAgent(provider, max_steps=6).run(
+        session, 'schedule a mandatory exam during duty')
+    assert result.steps == 3
+    assert result.stop_reason == 'final'
+    content = result.content.lower()
+    assert 'could not apply' in content
+    assert 'conflict' in content
+    assert any(word in content
+               for word in ('duty', 'flight', 'commute', 'fixed'))
+    assert 'nothing was changed' in content
+    assert 'have applied' not in content
+    assert 'applied the requested' not in content
+    rejected = [item['result'] for item in result.tool_results
+                if item['tool'] == 'modify_commitment']
+    assert len(rejected) == 1
+    assert rejected[0]['ok'] is False
+    assert rejected[0]['status'] == 'conflict'
+    assert rejected[0]['code'] == 'schedule_overlap'
+    searches = [item['result'] for item in result.tool_results
+                if item['tool'] == 'search']
+    assert len(searches) == 2
+    assert searches[1].get('redundant_search') is True
+    assert session.observe()['schedule']['commitments'] == []
+
+
+def test_agent_final_step_trailing_failure_is_not_masked_as_final():
+    session = _steady_agent_session()
+    fast = {'max_evaluations': 6, 'refine_evaluations': 1}
+    provider = MockProvider(script=[
+        {'tool_calls': [{'name': 'search', 'arguments': dict(fast)}]},
+        {'tool_calls': [{'name': 'inspect_landscape', 'arguments': {
+            'start_us': -1, 'end_us': 100}}]},
+    ])
+    result = SchedulingAgent(provider, max_steps=2).run(
+        session, 'plan my sleep')
+    assert result.steps == 2
+    assert result.stop_reason == 'max_steps'
+    assert result.content == (
+        'The schedule proposal is ready for your review. '
+        'No further changes were requested.')
+    assert result.tool_trace[-1]['tool'] == 'inspect_landscape'
+    assert result.tool_trace[-1]['ok'] is False
