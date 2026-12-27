@@ -134,26 +134,56 @@
   box-shadow: none;
 }
 
-/* Keep layer-1 time markers readable even though layer-2 strips are translucent */
+/* Layer 1: 14px rounded translucent time ribbons with a crisp same-hue hairline */
+.timeline-marker.strip-duty,
+.timeline-marker.strip-flight,
+.timeline-marker.strip-commute,
+.timeline-marker.strip-fixed-commitment,
+.timeline-marker.strip-fixed-sleep,
+.timeline-marker.strip-flexible-commitment,
+.timeline-marker.strip-flexible-sleep,
+.timeline-marker.strip-baseline-sleep {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-width: 1px;
+  border-style: solid;
+  box-shadow: none;
+}
+
 .timeline-marker.strip-duty {
-  background-color: rgba(124, 58, 237, 0.55);
+  background-color: rgba(124, 58, 237, 0.25);
+  border-color: rgba(124, 58, 237, 0.55);
 }
 
 .timeline-marker.strip-flight {
-  background-color: rgba(2, 132, 199, 0.55);
+  background-color: rgba(2, 132, 199, 0.25);
+  border-color: rgba(2, 132, 199, 0.55);
 }
 
 .timeline-marker.strip-commute {
-  background-color: rgba(37, 99, 235, 0.55);
+  background-color: rgba(37, 99, 235, 0.25);
+  border-color: rgba(37, 99, 235, 0.55);
 }
 
 .timeline-marker.strip-fixed-commitment,
 .timeline-marker.strip-fixed-sleep {
-  background-color: rgba(0, 101, 100, 0.5);
+  background-color: rgba(0, 101, 100, 0.25);
+  border-color: rgba(0, 101, 100, 0.55);
+}
+
+.timeline-marker.strip-flexible-commitment {
+  background-color: rgba(197, 160, 89, 0.25);
+  border-color: rgba(154, 107, 22, 0.55);
+}
+
+.timeline-marker.strip-flexible-sleep {
+  background-color: rgba(8, 145, 178, 0.25);
+  border-color: rgba(14, 116, 144, 0.55);
 }
 
 .timeline-marker.strip-baseline-sleep {
-  background-color: rgba(14, 116, 144, 0.42);
+  background-color: rgba(14, 116, 144, 0.14);
+  border-color: rgba(14, 116, 144, 0.35);
+  border-style: dashed;
 }
 
 @keyframes snapSink {

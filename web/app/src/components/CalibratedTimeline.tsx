@@ -74,11 +74,13 @@ const SUNK_HALF_HOUR_HEIGHT = HOUR_PIXEL_HEIGHT / 2
 const SUNK_HALF_HOUR_CENTER_OFFSET = SUNK_HALF_HOUR_HEIGHT / 2 - SUNK_STRIP_HEIGHT / 2
 const SUNK_MIN_GAP_PX = SUNK_STRIP_HEIGHT + 2
 
-/** Layer 1 ultra-slim time markers: one 5px column per category beside the axis. */
-const MARKER_WIDTH_PX = 5
-const MARKER_GAP_PX = 1
-const MARKER_LANE_COUNT = 4
-const MAIN_RAIL_OFFSET_PX = MARKER_LANE_COUNT * (MARKER_WIDTH_PX + MARKER_GAP_PX) + 3
+/** Layer 1 time bands: 14px translucent rounded ribbons laid out in collision-free lanes. */
+const MARKER_WIDTH_PX = 14
+const MARKER_LANE_GAP_PX = 4
+const MARKER_LANE_STEP_PX = MARKER_WIDTH_PX + MARKER_LANE_GAP_PX
+const MARKER_MIN_TRACK_WIDTH_PX = 20
+const MARKER_MAX_LANES = 4
+const MARKER_TRACK_GAP_PX = 8
 
 function stripClass(item: TimelineItem): string {
   if (item.actual) return 'strip-fixed-sleep'
@@ -110,16 +112,65 @@ function sunkStripToneClass(item: TimelineItem): string {
   return 'bg-[#006564]/[0.09] border-[#006564]/35 text-[#004b49]'
 }
 
-function markerLaneLeft(category: TimelineCategory): number {
-  const lane =
-    category === 'duty'
-      ? 0
-      : category === 'commute'
-        ? 1
-        : category === 'sleep'
-          ? 2
-          : 3
-  return lane * (MARKER_WIDTH_PX + MARKER_GAP_PX)
+interface MarkerLaneLayout {
+  lanes: Map<string, number>
+  maxLanes: number
+  trackWidthPx: number
+}
+
+/**
+ * Interval lane assignment for the left time ribbons. Overlapping items are
+ * placed side by side in adjacent 14px columns (18px step incl. 4px gap) so
+ * concurrent obligations never collapse into one line. Cropped ghosts share
+ * their parent item's lane and reserve the hidden span too.
+ */
+function computeMarkerLaneLayout(items: RenderableItem[]): MarkerLaneLayout {
+  const spans = items
+    .map((item) => {
+      const hasGhost = item.ghostTopPx !== null && item.ghostHeightPx !== null
+      const start = hasGhost ? Math.min(item.topPx, item.ghostTopPx as number) : item.topPx
+      const end = hasGhost
+        ? Math.max(item.topPx + item.heightPx, (item.ghostTopPx as number) + (item.ghostHeightPx as number))
+        : item.topPx + item.heightPx
+      return { item, start, end }
+    })
+    .sort(
+      (a, b) =>
+        a.start - b.start ||
+        b.end - a.end ||
+        a.item.id.localeCompare(b.item.id),
+    )
+
+  const laneEnds: number[] = []
+  const lanes = new Map<string, number>()
+  for (const { item, start, end } of spans) {
+    let lane = laneEnds.findIndex((laneEnd) => start >= laneEnd)
+    if (lane === -1) {
+      if (laneEnds.length < MARKER_MAX_LANES) {
+        lane = laneEnds.length
+        laneEnds.push(end)
+      } else {
+        lane = 0
+        for (let index = 1; index < laneEnds.length; index += 1) {
+          if (laneEnds[index] < laneEnds[lane]) lane = index
+        }
+        laneEnds[lane] = Math.max(laneEnds[lane], end)
+      }
+    } else {
+      laneEnds[lane] = end
+    }
+    lanes.set(item.id, lane)
+  }
+
+  const maxLanes = Math.max(1, laneEnds.length)
+  return {
+    lanes,
+    maxLanes,
+    trackWidthPx: Math.max(
+      MARKER_MIN_TRACK_WIDTH_PX,
+      maxLanes * MARKER_LANE_STEP_PX + MARKER_LANE_GAP_PX,
+    ),
+  }
 }
 
 /**
@@ -523,6 +574,13 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
     return result
   }, [filteredItems, originMs, originEndMs])
 
+  const markerLaneLayout = useMemo(
+    () => computeMarkerLaneLayout(renderableItems),
+    [renderableItems],
+  )
+  const markerTrackWidthPx = markerLaneLayout.trackWidthPx
+  const mainRailOffsetPx = markerTrackWidthPx + MARKER_TRACK_GAP_PX
+
   const sunkStripPlacements = useMemo(
     () => computeSunkStripPlacements(renderableItems),
     [renderableItems],
@@ -623,9 +681,9 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
                 !item.external &&
                 !item.actual &&
                 (item.category === 'commitment' || item.category === 'sleep')
-              const markerLeft = markerLaneLeft(item.category)
+              const markerLane = markerLaneLayout.lanes.get(item.id) ?? 0
               const markerGeometry = {
-                left: `${markerLeft}px`,
+                left: `${markerLane * MARKER_LANE_STEP_PX}px`,
                 width: `${MARKER_WIDTH_PX}px`,
               }
               const isFlexible = item.visualState === 'flexible'
@@ -658,7 +716,7 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
                         height: `${item.heightPx}px`,
                         zIndex: 15,
                       }}
-                      className={`absolute rounded-full timeline-strip cursor-pointer ${stripClass(item)}`}
+                      className={`absolute rounded-full timeline-strip timeline-marker cursor-pointer ${stripClass(item)}`}
                       canLongPressUnlock={false}
                       onUnlock={handleUnlock}
                       onOpenDetail={onOpenDetail ?? (() => {})}
@@ -685,7 +743,7 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
                         variant="sunk"
                         overlapAdjusted={sunkPlacement?.isAdjusted ?? false}
                         style={{
-                          left: `${MAIN_RAIL_OFFSET_PX}px`,
+                          left: `${mainRailOffsetPx}px`,
                           right: 0,
                           top: `${sunkPlacement?.topPx ?? item.topPx + SUNK_HALF_HOUR_CENTER_OFFSET}px`,
                           height: `${SUNK_STRIP_HEIGHT}px`,
@@ -720,7 +778,7 @@ export const CalibratedTimeline: React.FC<CalibratedTimelineProps> = ({
           {/* Floating card slots for Flexible items only */}
           <div
             className="absolute right-1 top-0 bottom-0 z-30 overflow-hidden pointer-events-none"
-            style={{ left: `calc(2.75rem + ${MAIN_RAIL_OFFSET_PX}px)` }}
+            style={{ left: `calc(2.75rem + ${mainRailOffsetPx}px)` }}
           >
             {cardLayouts.map(({ item, top, lane }) => (
               <TinderSwipeCard
