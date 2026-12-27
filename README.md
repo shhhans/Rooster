@@ -118,6 +118,7 @@ For running the test suite, see [TESTING.md](TESTING.md).
 | [docs/adr/0002-decouple-physiology-metrics-and-policy.md](docs/adr/0002-decouple-physiology-metrics-and-policy.md) | Decoupled physiology / metrics / policy layers and gate thresholds |
 | [docs/adr/0003-layer1-ump-and-exogenous-melatonin.md](docs/adr/0003-layer1-ump-and-exogenous-melatonin.md) | Layer 1 composition: Forger99 + Breslow13 feeding the UMP Kernel |
 | [docs/adr/0004-physiology-panel-view-model.md](docs/adr/0004-physiology-panel-view-model.md) | Read-only `rooster-panel-v1` view-model contract |
+| [docs/api/mvp-schedule-contract.md](docs/api/mvp-schedule-contract.md) | Code-verified MVP schedule, 3-gesture & local replan HTTP contract |
 | [TESTING.md](TESTING.md) | Test tiers, fixtures, and how to run tests |
 | [rooster_eval/README.md](rooster_eval/README.md) | Offline ablation harness + understanding v2 suite (`Eva A–F × T1–T7`, observe-only) |
 | [LICENSE](LICENSE) | MIT License |
